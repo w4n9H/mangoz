@@ -91,6 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panels?.openSettings()
     }
 
+    @objc private func rebuildProjectionClicked() {
+        Task { @MainActor in await model.rebuildProjection() }
+    }
+
     private func showMenu(from button: NSStatusBarButton) {
         let menu = NSMenu()
         let settingsItem = NSMenuItem(
@@ -100,6 +104,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         settingsItem.target = self
         menu.addItem(settingsItem)
+        let rebuildItem = NSMenuItem(
+            title: "重建投影",
+            action: #selector(rebuildProjectionClicked),
+            keyEquivalent: ""
+        )
+        rebuildItem.target = self
+        menu.addItem(rebuildItem)
         menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(
             title: "退出 MangoZ",

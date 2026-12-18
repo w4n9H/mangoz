@@ -78,6 +78,29 @@ public enum ProjectionSync {
         return Outcome(action: .upToDate, lastSeq: finalLast, skippedLines: skipped)
     }
 
+    /// 手动重建投影（右键「重建投影」，P2 §7）：读全量 → 清库重放 → 追加
+    /// `system(op:"rebuild", detail:"manual")` 并折库。不调模型。
+    @discardableResult
+    public static func rebuildManual(
+        databaseURL: URL,
+        reader: LedgerReader,
+        writer: LedgerWriter,
+        clock: Clock = SystemClock()
+    ) async throws -> LedgerEvent {
+        let events = try reader.readAll().sorted { $0.seq < $1.seq }
+        let projector = try Projector(databaseURL: databaseURL)
+        do {
+            try projector.rebuild(from: events, clock: clock)
+            let event = try await writer.appendSystem(op: "rebuild", detail: "manual")
+            try projector.apply(event)
+            projector.close()
+            return event
+        } catch {
+            projector.close()
+            throw error
+        }
+    }
+
     /// 原库改名 `mangoz.sqlite.bak`（带 -wal / -shm 一并清掉），返回备份路径。
     @discardableResult
     static func moveDatabaseAside(databaseURL: URL) throws -> URL {

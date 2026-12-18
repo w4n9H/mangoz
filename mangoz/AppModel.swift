@@ -117,6 +117,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 右键「重建投影」（P2 §7）：读全量 → 清库重放 → 追加 `system(rebuild, manual)` → 刷新界面。
+    func rebuildProjection() async {
+        guard let session else { return }
+        do {
+            _ = try await ProjectionSync.rebuildManual(
+                databaseURL: AppPaths.databaseURL(root: session.root),
+                reader: session.reader,
+                writer: session.writer
+            )
+            refreshFromProjection()
+        } catch {
+            NSLog("MangoZ rebuild projection failed: \(error)")
+        }
+    }
+
     /// 发一句：成功返回 true（调用方清草稿），失败返回 false（草稿保留）。
     @discardableResult
     func send(_ text: String, channel: String) async -> Bool {

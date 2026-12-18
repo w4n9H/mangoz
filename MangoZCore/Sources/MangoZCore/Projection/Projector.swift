@@ -1,4 +1,5 @@
 import Foundation
+import MangoZKit
 
 /// 投影里的消息读模型（`messages` 表一行）。
 public struct ProjectedMessage: Equatable, Sendable {
@@ -160,6 +161,10 @@ public final class Projector: @unchecked Sendable {
                 seq: event.seq, turn: event.turn, role: "user", kind: "chat",
                 text: payload.text, ts: event.ts, ctxHash: nil
             )
+            try replaceFTS(
+                kind: "message", refID: String(event.seq), seq: event.seq, ts: event.ts,
+                toks: Bigram.index(payload.text)
+            )
         case .assistantMessage:
             let payload = AssistantMessagePayload(json: event.payload)
             try upsertMessage(
@@ -167,9 +172,271 @@ public final class Projector: @unchecked Sendable {
                 text: payload.text, ts: event.ts,
                 ctxHash: payload.ctxHash.isEmpty ? nil : payload.ctxHash
             )
+            try replaceFTS(
+                kind: "message", refID: String(event.seq), seq: event.seq, ts: event.ts,
+                toks: Bigram.index(payload.text)
+            )
+        case .episode:
+            let payload = EpisodePayload(json: event.payload)
+            try box.run("""
+                INSERT OR REPLACE INTO episodes(id, day, title, body, from_seq, to_seq, created_seq, status)
+                VALUES(?, ?, ?, ?, ?, ?, ?, 'active');
+                """, [
+                .text(payload.id), .text(payload.day), .text(payload.title), .text(payload.body),
+                .int(payload.fromSeq), .int(payload.toSeq), .int(event.seq),
+            ])
+            try replaceFTS(
+                kind: "episode", refID: payload.id, seq: event.seq, ts: event.ts,
+                toks: Bigram.index(payload.title + "\n" + payload.body)
+            )
+        case .correction:
+            try applyCorrection(event)
+        case .growth:
+            try applyGrowth(event)
+        case .prospect:
+            try applyProspect(event)
+        case .forget:
+            try applyForget(event)
         default:
             break
         }
+    }
+
+    private func applyCorrection(_ event: LedgerEvent) throws {
+        let payload = CorrectionPayload(json: event.payload)
+        let newID = "f_\(event.seq)"
+        let about = payload.about?.isEmpty == false ? payload.about! : "self"
+        let origin = payload.origin?.isEmpty == false ? payload.origin! : "user_said"
+        let weight = origin == "inference" ? 0.4 : 1.0
+        if let target = payload.targetID, !target.isEmpty {
+            try box.run(
+                "UPDATE facts SET status='superseded', superseded_by=?, updated_seq=? WHERE id=?;",
+                [.int(event.seq), .int(event.seq), .text(target)]
+            )
+        } else if let topic = payload.topic {
+            try box.run(
+                "UPDATE facts SET status='superseded', superseded_by=?, updated_seq=? WHERE about=? AND topic=? AND status='active';",
+                [.int(event.seq), .int(event.seq), .text(about), .text(topic)]
+            )
+        } else {
+            try box.run(
+                "UPDATE facts SET status='superseded', superseded_by=?, updated_seq=? WHERE about=? AND topic IS NULL AND status='active';",
+                [.int(event.seq), .int(event.seq), .text(about)]
+            )
+        }
+        try insertFact(
+            id: newID, about: about, topic: payload.topic, statement: payload.statement,
+            origin: origin, weight: weight, sourceSeq: payload.sourceSeq,
+            observedAt: event.ts, updatedSeq: event.seq
+        )
+        try replaceFTS(
+            kind: about == "self" ? "fact" : "person_fact", refID: newID,
+            seq: payload.sourceSeq, ts: event.ts, toks: Bigram.index(payload.statement)
+        )
+    }
+
+    private func insertFact(
+        id: String, about: String, topic: String?, statement: String,
+        origin: String, weight: Double, sourceSeq: Int64,
+        observedAt: String, updatedSeq: Int64
+    ) throws {
+        try box.run("""
+            INSERT OR REPLACE INTO facts(id, about, topic, statement, origin, status, weight, source_seq, observed_at, superseded_by, updated_seq)
+            VALUES(?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL, ?);
+            """, [
+            .text(id), .text(about), topic.map { .text($0) } ?? .null, .text(statement),
+            .text(origin), .real(weight), .int(sourceSeq), .text(observedAt), .int(updatedSeq),
+        ])
+    }
+
+    private func applyGrowth(_ event: LedgerEvent) throws {
+        let payload = GrowthPayload(json: event.payload)
+        switch payload.op {
+        case "propose":
+            guard !payload.proposalID.isEmpty else { return }
+            let argsText = try LedgerCodec.encodePayloadText(payload.args)
+            let evidenceText = try LedgerCodec.encodePayloadText(.array(payload.evidence.map { .int($0) }))
+            try box.run("""
+                INSERT OR REPLACE INTO growth_proposals(id, tool, args, evidence, status, created_seq, decided_seq)
+                VALUES(?, ?, ?, ?, 'proposed', ?, NULL);
+                """, [
+                .text(payload.proposalID), .text(payload.tool), .text(argsText),
+                .text(evidenceText), .int(event.seq),
+            ])
+        case "apply":
+            try box.run(
+                "UPDATE growth_proposals SET status='accepted', decided_seq=? WHERE id=?;",
+                [.int(event.seq), .text(payload.proposalID)]
+            )
+            try applyGrowthEffect(payload, event: event)
+        case "reject":
+            let status = payload.reason == "expired" ? "expired" : "rejected"
+            try box.run(
+                "UPDATE growth_proposals SET status=?, decided_seq=? WHERE id=?;",
+                [.text(status), .int(event.seq), .text(payload.proposalID)]
+            )
+        default:
+            break
+        }
+    }
+
+    private func applyGrowthEffect(_ payload: GrowthPayload, event: LedgerEvent) throws {
+        let args = payload.args
+        let sourceSeq = payload.evidence.first
+        switch payload.tool {
+        case "user_model.propose", "style.note":
+            let topic: String
+            let statement: String
+            if payload.tool == "user_model.propose" {
+                topic = args.string("topic")
+                statement = args.string("statement")
+            } else {
+                topic = args.string("trait")
+                let note = args.string("note")
+                statement = note.isEmpty ? topic : note
+            }
+            let id = "f_\(event.seq)"
+            try insertFact(
+                id: id, about: "self", topic: topic.isEmpty ? nil : topic,
+                statement: statement, origin: "user_said", weight: 1.0,
+                sourceSeq: sourceSeq ?? event.seq, observedAt: event.ts, updatedSeq: event.seq
+            )
+            try replaceFTS(
+                kind: "fact", refID: id, seq: sourceSeq ?? event.seq, ts: event.ts,
+                toks: Bigram.index(statement)
+            )
+        case "procedural.learn":
+            let id = "pr_\(event.seq)"
+            let name = args.string("name")
+            let when = args.string("when_to_use")
+            let stepsText = try LedgerCodec.encodePayloadText(args["steps"] ?? .array([]))
+            try box.run("""
+                INSERT OR REPLACE INTO procedures(id, name, when_to_use, steps, source_seq, status, updated_seq)
+                VALUES(?, ?, ?, ?, ?, 'active', ?);
+                """, [
+                .text(id), .text(name), .text(when), .text(stepsText),
+                sourceSeq.map { .int($0) } ?? .null, .int(event.seq),
+            ])
+            try replaceFTS(
+                kind: "procedure", refID: id, seq: sourceSeq ?? event.seq, ts: event.ts,
+                toks: Bigram.index(name + "\n" + when)
+            )
+        case "prospective.add":
+            let id = "p_\(event.seq)"
+            let rawKind = args.string("kind")
+            let kind = rawKind.isEmpty ? "promise" : rawKind
+            try box.run("""
+                INSERT OR REPLACE INTO prospects(id, kind, title, due_at, expire_at, status, remind_count, source_seq, created_seq, closed_seq, updated_seq)
+                VALUES(?, ?, ?, ?, ?, 'open', 0, ?, ?, NULL, ?);
+                """, [
+                .text(id), .text(kind), .text(args.string("title")),
+                nonEmptyText(args.optionalString("due_at")),
+                nonEmptyText(args.optionalString("expire_at")),
+                .int(sourceSeq ?? event.seq), .int(event.seq), .int(event.seq),
+            ])
+        case "relationship.propose":
+            let id = "p_\(event.seq)"
+            let rawPrivacy = args.string("privacy")
+            let privacy = rawPrivacy.isEmpty ? "normal" : rawPrivacy
+            try box.run("""
+                INSERT OR REPLACE INTO people(id, name, rel, privacy, created_seq, updated_seq)
+                VALUES(?, ?, ?, ?, ?, ?);
+                """, [
+                .text(id), .text(args.string("name")), .text(args.string("rel")),
+                .text(privacy), .int(event.seq), .int(event.seq),
+            ])
+        default:
+            break
+        }
+    }
+
+    private func applyProspect(_ event: LedgerEvent) throws {
+        let payload = ProspectPayload(json: event.payload)
+        switch payload.op {
+        case "add":
+            guard !payload.id.isEmpty else { return }
+            let rawKind = payload.kind ?? ""
+            let kind = rawKind.isEmpty ? "promise" : rawKind
+            try box.run("""
+                INSERT OR REPLACE INTO prospects(id, kind, title, due_at, expire_at, status, remind_count, source_seq, created_seq, closed_seq, updated_seq)
+                VALUES(?, ?, ?, ?, ?, 'open', 0, ?, ?, NULL, ?);
+                """, [
+                .text(payload.id), .text(kind), .text(payload.title ?? ""),
+                nonEmptyText(payload.dueAt), nonEmptyText(payload.expireAt),
+                .int(event.seq), .int(event.seq), .int(event.seq),
+            ])
+        case "done", "dropped", "expire":
+            guard !payload.id.isEmpty else { return }
+            let status = payload.op == "expire" ? "expired" : payload.op
+            try box.run(
+                "UPDATE prospects SET status=?, closed_seq=?, updated_seq=? WHERE id=?;",
+                [.text(status), .int(event.seq), .int(event.seq), .text(payload.id)]
+            )
+        case "remind":
+            guard !payload.id.isEmpty else { return }
+            try box.run(
+                "UPDATE prospects SET remind_count = remind_count + 1, updated_seq=? WHERE id=?;",
+                [.int(event.seq), .text(payload.id)]
+            )
+        default:
+            break
+        }
+    }
+
+    private func applyForget(_ event: LedgerEvent) throws {
+        let payload = ForgetPayload(json: event.payload)
+        switch payload.op {
+        case "demote":
+            for id in payload.ids {
+                try box.run(
+                    "UPDATE facts SET weight=0.3, updated_seq=? WHERE id=?;",
+                    [.int(event.seq), .text(id)]
+                )
+            }
+        case "expire":
+            for id in payload.ids {
+                try box.run(
+                    "UPDATE facts SET status='expired', updated_seq=? WHERE id=?;",
+                    [.int(event.seq), .text(id)]
+                )
+                try box.run("UPDATE episodes SET status='expired' WHERE id=?;", [.text(id)])
+                try box.run(
+                    "UPDATE procedures SET status='expired', updated_seq=? WHERE id=?;",
+                    [.int(event.seq), .text(id)]
+                )
+            }
+        case "delete":
+            for id in payload.ids {
+                try box.run(
+                    "UPDATE facts SET status='deleted', updated_seq=? WHERE id=?;",
+                    [.int(event.seq), .text(id)]
+                )
+                try box.run("UPDATE episodes SET status='deleted' WHERE id=?;", [.text(id)])
+                try box.run(
+                    "UPDATE procedures SET status='deleted', updated_seq=? WHERE id=?;",
+                    [.int(event.seq), .text(id)]
+                )
+                try box.run(
+                    "DELETE FROM recall_fts WHERE ref_id = ? AND kind IN ('fact', 'person_fact', 'episode', 'procedure');",
+                    [.text(id)]
+                )
+            }
+        default:
+            break
+        }
+    }
+
+    private func nonEmptyText(_ value: String?) -> SQLValue {
+        guard let value, !value.isEmpty else { return .null }
+        return .text(value)
+    }
+
+    private func replaceFTS(kind: String, refID: String, seq: Int64, ts: String, toks: String) throws {
+        try SQLiteRecallIndex.unindex(box: box, kind: kind, refID: refID)
+        try box.run(
+            "INSERT INTO recall_fts(toks, kind, ref_id, seq, ts) VALUES(?, ?, ?, ?, ?);",
+            [.text(toks), .text(kind), .text(refID), .int(seq), .text(ts)]
+        )
     }
 
     private func upsertMessage(
@@ -188,6 +455,20 @@ public final class Projector: @unchecked Sendable {
             .text(ts),
             ctxHash.map { .text($0) } ?? .null,
         ])
+    }
+
+    // MARK: - 锁内访问（召回读 / 写共用同一连接与锁）
+
+    func readLocked<T>(_ body: (SQLiteBox) throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(box)
+    }
+
+    func writeLocked<T>(_ body: (SQLiteBox) throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(box)
     }
 
     // MARK: - 测试支撑（@testable）
