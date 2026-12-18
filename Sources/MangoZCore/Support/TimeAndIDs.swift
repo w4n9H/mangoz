@@ -29,6 +29,11 @@ public enum Timestamp {
         format(date, pattern: "yyyyMMdd-HHmmss-SSS", timeZone: timeZone)
     }
 
+    /// 提示词用：`2026-12-18 09:31`（分钟精度，不带时区后缀）。
+    public static func minuteString(from date: Date, timeZone: TimeZone = .current) -> String {
+        format(date, pattern: "yyyy-MM-dd HH:mm", timeZone: timeZone)
+    }
+
     private static func format(_ date: Date, pattern: String, timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

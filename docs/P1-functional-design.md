@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P1（地基：账本 + 投影 + 最小壳）
 
-> 状态：草案 v1 · 2026-12-18 · 进行中（P1.1 ✅ · P1.2 ✅ · P1.3 ✅ 2026-12-18）
+> 状态：草案 v1 · 2026-12-18 · 进行中（P1.1 ✅ · P1.2 ✅ · P1.3 ✅ · P1.4 ✅ 2026-12-18）
 > 前置：`docs/P0-functional-design.md` v1.1（D1–D10）；出处别名同 P0 §7（`[S]` = 技术方案①存储、`[R]` = ②运行时、`[M]` = ③记忆落地、`[P]`/`[W]`/`[T]`/`[E]`/`[L]`/`[U]`）。
 
 ## 1. 目标与验收
@@ -31,7 +31,7 @@ Sources/
     Support/              Clock · IDGen · Paths（全在 ~/.mangoz/）
     Ledger/               LedgerEvent（8 字段信封 + 15 类）· Payload 编解码 · LedgerWriter · LedgerReader · InstanceLock
     Projection/           Schema（v1 DDL）· SQLiteBox · Projector · ProjectionSync（追平 / 重建）
-    Runtime/              AgentRuntime · ModelClient（协议）· MiniMaxClient · ContextAssembler · Snapshots
+    Runtime/              AgentRuntime · ModelClient（协议）· MiniMaxClient + MiniMaxKeychain · ContextAssembler · SnapshotStore（gzip + 裁剪）
 MangoZApp/                App target 源码（在 Sources/ 外，不进 SPM target）：MangoZApp.swift · AppDelegate.swift · Views/（S · M · Settings）· KeychainStore
 Tests/
   MangoZKitTests/         EventLog 追加 / 尾行修复
@@ -143,7 +143,7 @@ user 输入 → Ledger.append(user_message)
 | P1.1 | 工程骨架：`mangoz.xcodeproj` + `Package.swift`（Kit / Core）+ `scripts/gate.sh` + 占位断言先红 | ✅ 2026-12-18（3 用例绿；断定反例红：`.mangoz-broken` → 2 断言红） |
 | P1.2 | 事件信封 + 15 类枚举 + payload 编解码 + `EventLog`（追加 / 读 / 坏尾行修复）+ `LedgerWriter` + `InstanceLock` + 单测 | ✅ 2026-12-18（34 用例绿 · xcodebuild warnings=0；反例红：按行数取号 → 2 用例 3 断言红） |
 | P1.3 | SQLite v1 DDL + `Projector`（events / messages）+ `meta.last_seq` + 重建 + GoldenTests（逐步 apply == 整库重放） | ✅ 2026-12-18（44 用例绿 · xcodebuild warnings=0；反例红：assistant_message 不折 messages → 5 用例 5 断言红） |
-| P1.4 | `ContextAssembler` + `AgentRuntime`（单回合、非流式）+ `ModelClient`（真 MiniMax + mock）+ 快照 gz 与保留 | 待开工 |
+| P1.4 | `ContextAssembler` + `AgentRuntime`（单回合、非流式）+ `ModelClient`（真 MiniMax + mock）+ 快照 gz 与保留 | ✅ 2026-12-18（71 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：拆回合串行闸 → `testTurnsAreSerialized` 1 断言红；**真 MiniMax 未打**——需 Keychain key） |
 | P1.5 | S 小窗：状态行 + 输入 + 发送 → 回复显示 + 展开 M | 待开工 |
 | P1.6 | M 面板（历史 / 输入 / 缩回 / 钉住 / ESC / 30 s 闲置 / ⌥Space）+ 启动流程（锁 → 修尾 → 取号 → 开库 → 追平 → UI）+ `system(start/stop)` | 待开工 |
 | P1.7 | 最小设置窗（Keychain key）+ 错误文案（无 key / 断网 / 401 / 超时 / 空回复）+ README（功能 + 已知限制） | 待开工 |

@@ -105,7 +105,7 @@ public struct AssistantMessagePayload: Equatable, Sendable {
 }
 
 public struct ContextSnapshotPayload: Equatable, Sendable {
-    public struct Block: Equatable, Sendable {
+    public struct Block: Equatable, Sendable, Codable {
         public var name: String
         public var tokens: Int
 
