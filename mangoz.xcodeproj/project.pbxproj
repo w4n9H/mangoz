@@ -19,6 +19,8 @@
 		A10000000000000000000026 /* MView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000022 /* MView.swift */; };
 		A10000000000000000000027 /* EdgeHandleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000023 /* EdgeHandleView.swift */; };
 		A10000000000000000000028 /* PanelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000024 /* PanelController.swift */; };
+		A1000000000000000000002B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000029 /* SettingsView.swift */; };
+		A1000000000000000000002C /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000002A /* SettingsWindow.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,6 +35,8 @@
 		A10000000000000000000022 /* MView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MView.swift; sourceTree = "<group>"; };
 		A10000000000000000000023 /* EdgeHandleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EdgeHandleView.swift; sourceTree = "<group>"; };
 		A10000000000000000000024 /* PanelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelController.swift; sourceTree = "<group>"; };
+		A10000000000000000000029 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A1000000000000000000002A /* SettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -77,6 +81,8 @@
 				A10000000000000000000022 /* MView.swift */,
 				A10000000000000000000023 /* EdgeHandleView.swift */,
 				A10000000000000000000024 /* PanelController.swift */,
+				A10000000000000000000029 /* SettingsView.swift */,
+				A1000000000000000000002A /* SettingsWindow.swift */,
 			);
 			path = MangoZApp;
 			sourceTree = "<group>";
@@ -168,6 +174,8 @@
 				A10000000000000000000026 /* MView.swift in Sources */,
 				A10000000000000000000027 /* EdgeHandleView.swift in Sources */,
 				A10000000000000000000028 /* PanelController.swift in Sources */,
+				A1000000000000000000002B /* SettingsView.swift in Sources */,
+				A1000000000000000000002C /* SettingsWindow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -237,7 +245,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = moofs.mangoz;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -264,7 +272,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = moofs.mangoz;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

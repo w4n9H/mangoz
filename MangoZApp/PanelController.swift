@@ -16,6 +16,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var mHost: NSHostingView<AnyView>?
     private var edgePanel: FloatingPanel?
     private var edgeHost: NSHostingView<AnyView>?
+    private var settings: SettingsController?
 
     private var modelSink: AnyCancellable?
     private var lastSAutoHide = Date.distantPast
@@ -59,6 +60,12 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: - 菜单栏按钮 / 热键
 
+    /// 设置窗（P1.7）：独立标准窗，右键菜单与 S 的「还没配 key」状态行都走这里。
+    func openSettings() {
+        if settings == nil { settings = SettingsController(model: model) }
+        settings?.show()
+    }
+
     func toggleFromHotKey() {
         if isMOpen {
             closeM(force: true)
@@ -98,8 +105,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func ensureSPanel() -> FloatingPanel {
         if let sPanel { return sPanel }
         let root = AnyView(
-            SView(onExpandM: { [weak self] in self?.openM() })
-                .environmentObject(model)
+            SView(
+                onExpandM: { [weak self] in self?.openM() },
+                onOpenSettings: { [weak self] in self?.openSettings() }
+            )
+            .environmentObject(model)
         )
         let host = FirstMouseHostingView(rootView: root)
         let made = FloatingPanel(

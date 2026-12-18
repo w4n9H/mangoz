@@ -7,6 +7,11 @@ public enum MiniMaxKeychain {
     public static let service = "app.mangoz.minimax"
     public static let account = "apiKey"
 
+    public enum KeychainError: Error, Equatable {
+        case emptyKey
+        case osStatus(OSStatus)
+    }
+
     public static func readAPIKey() -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -23,5 +28,30 @@ public enum MiniMaxKeychain {
               !key.isEmpty
         else { return nil }
         return key
+    }
+
+    /// 写入（已存在则更新）。空串直接拒绝，不碰钥匙串。
+    public static func saveAPIKey(_ raw: String) throws {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw KeychainError.emptyKey }
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let data = Data(key.utf8)
+        let update = SecItemUpdate(
+            base as CFDictionary,
+            [kSecValueData as String: data] as CFDictionary
+        )
+        if update == errSecItemNotFound {
+            var add = base
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            let status = SecItemAdd(add as CFDictionary, nil)
+            guard status == errSecSuccess else { throw KeychainError.osStatus(status) }
+        } else if update != errSecSuccess {
+            throw KeychainError.osStatus(update)
+        }
     }
 }

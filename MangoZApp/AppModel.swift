@@ -18,6 +18,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastReplyTime: String?
     @Published var pinned = false
     @Published private(set) var focusTick = 0
+    @Published private(set) var settingsTick = 0
+    @Published private(set) var hasStoredKey = false
+    /// 最近一次发消息因 401 被拒（设置窗状态行显示「校验失败」）
+    @Published private(set) var keyRejected = false
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
@@ -29,8 +33,21 @@ final class AppModel: ObservableObject {
 
     var statusIsAlert: Bool { status.isAlert }
 
+    /// 设置窗的钥匙串状态行
+    var apiKeyState: APIKeyState {
+        if keyRejected { return .rejected }
+        return hasStoredKey ? .configured : .missing
+    }
+
+    /// S 状态行是否可点开设置（没配 key / key 被 401 拒了）
+    var statusOpensSettings: Bool { status == .missingKey || keyRejected }
+
     func requestInputFocus() {
         focusTick &+= 1
+    }
+
+    func requestSettingsFocus() {
+        settingsTick &+= 1
     }
 
     /// 启动流程（P1 §6）：锁 → 修尾 → 取号 → 写 system(start) → 开库追平 → 装运行时。
@@ -51,6 +68,7 @@ final class AppModel: ObservableObject {
                 model: client
             )
             refreshFromProjection()
+            refreshKeyPresence()
             status = keyMissing() ? .missingKey : .idle
             return .ready
         } catch let error as InstanceLockError {
@@ -89,6 +107,7 @@ final class AppModel: ObservableObject {
         }
         // 没配 key：不落账（P1 §9）
         if keyMissing() {
+            hasStoredKey = false
             status = .missingKey
             return false
         }
@@ -98,10 +117,14 @@ final class AppModel: ObservableObject {
                 // user_message 已落账并折进投影：M 立刻显示用户那句，再等回复
                 self?.refreshFromProjection()
             }
+            keyRejected = false
+            hasStoredKey = true
             status = .idle
             refreshFromProjection()
             return true
         } catch let error as ModelClientError {
+            if error == .missingKey { hasStoredKey = false }
+            if case .unauthorized = error { keyRejected = true }
             status = error == .missingKey ? .missingKey : .failed(error.shortReason)
             refreshFromProjection()
             return false
@@ -109,6 +132,43 @@ final class AppModel: ObservableObject {
             status = .failed(Self.shortReason(error))
             refreshFromProjection()
             return false
+        }
+    }
+
+    /// 保存 key 进钥匙串（空串拒绝）。成功返回 true，并把「还没配 key / 校验失败」状态复位。
+    @discardableResult
+    func saveAPIKey(_ raw: String) -> Bool {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return false }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" {
+            applyKeySaved()
+            return true
+        }
+        #endif
+        do {
+            try MiniMaxKeychain.saveAPIKey(key)
+            applyKeySaved()
+            return true
+        } catch {
+            NSLog("MangoZ save key failed: \(error)")
+            return false
+        }
+    }
+
+    func refreshKeyPresence() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return }
+        #endif
+        hasStoredKey = MiniMaxKeychain.readAPIKey() != nil
+    }
+
+    private func applyKeySaved() {
+        let wasRejected = keyRejected
+        hasStoredKey = true
+        keyRejected = false
+        if status == .missingKey || wasRejected {
+            status = .idle
         }
     }
 

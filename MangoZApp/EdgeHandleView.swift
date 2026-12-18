@@ -1,11 +1,11 @@
 import SwiftUI
+import Foundation
 
 /// 右缘窄标签（展开 M 的第二个入口，对齐原型 `.edge-handle`）：42 pt 宽，垂直居中贴屏幕右缘。
 /// P1 无「等你确认」角标（恒空）；悬停 450 ms 滑出放 P7。
 struct EdgeHandleView: View {
     let onOpen: () -> Void
     @State private var hovered = false
-    @State private var chevronShift = false
 
     var body: some View {
         Button(action: onOpen) {
@@ -31,10 +31,13 @@ struct EdgeHandleView: View {
                             .foregroundStyle(ZTheme.muted)
                     }
                 }
-                Text("‹")
-                    .font(ZTheme.mono(11, .medium))
-                    .foregroundStyle(ZTheme.green)
-                    .offset(x: chevronShift ? -3 : 0)
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+                    let phase = context.date.timeIntervalSinceReferenceDate
+                    Text("‹")
+                        .font(ZTheme.mono(11, .medium))
+                        .foregroundStyle(ZTheme.green)
+                        .offset(x: -1.5 * (1 - cos(2 * .pi * phase / 2.2)))
+                }
             }
             .frame(width: 42)
             .padding(.top, 10)
@@ -50,10 +53,6 @@ struct EdgeHandleView: View {
         .onHover { hovered = $0 }
         .help("展开 MangoZ")
         .accessibilityLabel("展开 MangoZ")
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
-                chevronShift = true
-            }
-        }
+
     }
 }

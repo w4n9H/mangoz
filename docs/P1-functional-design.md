@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P1（地基：账本 + 投影 + 最小壳）
 
-> 状态：草案 v1 · 2026-12-18 · 进行中（P1.1 ✅ · P1.2 ✅ · P1.3 ✅ · P1.4 ✅ · P1.5 ✅ · P1.6 ✅ 2026-12-18）
+> 状态：草案 v1 · 2026-12-18 · 进行中（P1.1 ✅ · P1.2 ✅ · P1.3 ✅ · P1.4 ✅ · P1.5 ✅ · P1.6 ✅ · P1.7 ✅ 2026-12-18）
 > 前置：`docs/P0-functional-design.md` v1.1（D1–D10）；出处别名同 P0 §7（`[S]` = 技术方案①存储、`[R]` = ②运行时、`[M]` = ③记忆落地、`[P]`/`[W]`/`[T]`/`[E]`/`[L]`/`[U]`）。
 
 ## 1. 目标与验收
@@ -32,7 +32,7 @@ Sources/
     Ledger/               LedgerEvent（8 字段信封 + 15 类）· Payload 编解码 · LedgerWriter · LedgerReader · InstanceLock
     Projection/           Schema（v1 DDL）· SQLiteBox · Projector · ProjectionSync（追平 / 重建）
     Runtime/              AgentRuntime · ModelClient（协议）· MiniMaxClient + MiniMaxKeychain · ContextAssembler · SnapshotStore（gzip + 裁剪）
-MangoZApp/                App target 源码（在 Sources/ 外，不进 SPM target）：MangoZApp.swift · AppDelegate.swift · Theme.swift · FloatingPanel.swift · AppModel.swift · SView.swift · Icons.swift · MView.swift · EdgeHandleView.swift · PanelController.swift（P1.7 加 Settings）
+MangoZApp/                App target 源码（在 Sources/ 外，不进 SPM target）：MangoZApp.swift · AppDelegate.swift · Theme.swift · FloatingPanel.swift · AppModel.swift · SView.swift · Icons.swift · MView.swift · EdgeHandleView.swift · PanelController.swift · SettingsView.swift · SettingsWindow.swift
 Tests/
   MangoZKitTests/         EventLog 追加 / 尾行修复
   MangoZCoreTests/        Ledger / Projection / Golden / Runtime / Assembly（mock 模型）
@@ -146,13 +146,13 @@ user 输入 → Ledger.append(user_message)
 | P1.4 | `ContextAssembler` + `AgentRuntime`（单回合、非流式）+ `ModelClient`（真 MiniMax + mock）+ 快照 gz 与保留 | ✅ 2026-12-18（71 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：拆回合串行闸 → `testTurnsAreSerialized` 1 断言红；**真 MiniMax 未打**——需 Keychain key） |
 | P1.5 | S 小窗：状态行 + 输入 + 发送 → 回复显示 + 展开 M | ✅ 2026-12-18（75 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：改坏状态行文案与日期分隔 → 2 用例 4 断言红；真 MiniMax live smoke 已通过 1.5 s） |
 | P1.6 | M 面板（历史 / 输入 / 缩回 / 钉住 / ESC / 30 s 闲置 / ⌥Space）+ 启动流程（锁 → 修尾 → 取号 → 开库 → 追平 → UI）+ `system(start/stop)` | ✅ 2026-12-18（80 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：改坏 `AppSession` 修尾 `detail` → `AppSessionTests` 4 测 1 失败；实机手测：ESC / 点外面 / 钉住 / 30 s 闲置 / ⌥Space / 右缘窄标签 / S 展开 M / 右键退出写 `system(stop)` / 第二实例不写账） |
-| P1.7 | 最小设置窗（Keychain key）+ 错误文案（无 key / 断网 / 401 / 超时 / 空回复）+ README（功能 + 已知限制） | 待开工 |
+| P1.7 | 最小设置窗（Keychain key）+ 错误文案（无 key / 断网 / 401 / 超时 / 空回复）+ README（功能 + 已知限制） | ✅ 2026-12-18（82 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：改坏 `APIKeyState.configured` 文案 → `SettingsKeyTests` 2 测 1 失败；实机：设置窗 380×176 已配/未配状态、输入保存清空、菜单入口与复用、关闭按钮；错误文案沿用 P1.5 `shortReason` 单测全分支） |
 
 ## 11. 门禁与手测
 
 `scripts/gate.sh`：`swift test`（MangoZKitTests + MangoZCoreTests，含 GoldenTests）→ `xcodebuild build`（0 error，warnings 逐条看）→ 打印手测清单。每个新断言**先造一次红** `[P0 D9]`。
 
-必须有的单测（红过的）：`seq` 跳过坏行后继续不重不跳；坏尾行截断后合法行全留；64 MB 换卷后读跨卷连续；`meta.last_seq` 落后追平 == 全量重放；删库重建逐表相等（Golden）；投影失败不回滚账本；同 hash 快照去重；保留 200 份裁剪；`InstanceLock` 二次获取失败；无 key 发消息不落账；S 状态行五种文案 + 短因（`shortReason`）+ 时间文案（`TimeText` 的 `hh:mm` 与日期分隔行）；`AppSession` 启动顺序（锁 → 修尾 → `system(start)` → 追平 → `system(stop)` 幂等、坏尾 detail、第二实例 alreadyLocked 不写账）；`AgentRuntime.send` 的 `onUserAppended` 在 `user_message` 落账之后、模型调用之前触发。
+必须有的单测（红过的）：`seq` 跳过坏行后继续不重不跳；坏尾行截断后合法行全留；64 MB 换卷后读跨卷连续；`meta.last_seq` 落后追平 == 全量重放；删库重建逐表相等（Golden）；投影失败不回滚账本；同 hash 快照去重；保留 200 份裁剪；`InstanceLock` 二次获取失败；无 key 发消息不落账；S 状态行五种文案 + 短因（`shortReason`）+ 时间文案（`TimeText` 的 `hh:mm` 与日期分隔行）；`AppSession` 启动顺序（锁 → 修尾 → `system(start)` → 追平 → `system(stop)` 幂等、坏尾 detail、第二实例 alreadyLocked 不写账）；`AgentRuntime.send` 的 `onUserAppended` 在 `user_message` 落账之后、模型调用之前触发；`APIKeyState` 三态文案与 isAlert；`MiniMaxKeychain.saveAPIKey` 空串拒绝（不碰钥匙串）。
 
 手测 10 项：
 1. 首次启动：目录结构建齐，`ledger-0001.jsonl` 第 1 行是 `system(start)`，`seq` 从 1 起。
@@ -176,5 +176,6 @@ user 输入 → Ledger.append(user_message)
 - **S 小窗不用 `NSPopover` 壳**：系统气泡自带箭头与边框，和原型 `.s-pop` 对不上；改用无边框 `FloatingPanel`（透明窗口自绘圆角 / 边框 / 阴影），居中挂在状态栏图标下方。已实测能成为 key、输入框自动聚焦；`MANGOZ_SHOW_S=1` 启动直弹 S 供手测 / 截图。菜单栏左键开合（点外收起的同一次点击不会把 S 再弹回来）、右键「退出」，ESC / 点外面收起走 `cancelOperation` + `windowDidResignKey`。「展开 M →」直接开 M。
 - **M 面板从 420 pt 改 360×660**：实机首版 420 满高太宽太高，boss 反馈后收敛为 360×660（高 500–660，约 62% 可视高），不改原型文件、只改实现（`ZLayout`）。内容填满面板高度（头部贴顶 / 流撑满 / 输入贴底）——首版误用工具条 `.frame(maxHeight:.infinity)` 导致头部把流挤到中间，已去掉。
 - **非 key 窗口第一下点击**：钉住后点外面 M 失焦（不收起），再点 › / 图钉原本会被第一下点击吃掉；`FirstMouseHostingView` 覆写 `acceptsFirstMouse` 后一次生效。
+- **设置窗落点（P1.7）**：独立标准 `NSWindow`（内容 380×176，窗框 380×204，透明标题栏 `titlebarAppearsTransparent` + 原生关闭按钮，居中、单实例复用，关掉只 orderOut）。入口两处：菜单栏右键「设置… ⌘,」与 S 状态行（`missingKey` 或 `keyRejected` 时整行可点）。key 走 `MiniMaxKeychain.saveAPIKey`（存在则 `SecItemUpdate`，否则 `SecItemAdd`）；状态行「已配 / 未配 / 校验失败」——`keyRejected` 仅由发消息收到 401 置位，保存成功或发送成功清除。`MANGOZ_SHOW_SETTINGS=1` 直开设置窗供截图；DEBUG `MANGOZ_SKIP_KEYCHAIN=1` 下保存只做内存态以便安全演示（不覆盖真实钥匙串）。
 - **⌥Space 走 Carbon `RegisterEventHotKey`**（无需辅助功能权限）；开窗后 0.45 s 宽限期内 `resignKey` 不缩回，0.16 s 补一次 `NSApp.activate()` / `makeKey()` 防止刚开窗就被前台 App 抢走焦点。手测钩子：`MANGOZ_SHOW_S=1` / `MANGOZ_SHOW_M=1` / DEBUG 下 `MANGOZ_SKIP_KEYCHAIN=1`（新签名 App 首次读 Keychain 会弹系统授权框，跳过它才能自动化截图）。
 - 键值存储 / 日志 / 快照里**不得出现 API key**（走 Keychain）；单测用 mock，不联网。

@@ -5,6 +5,7 @@ import SwiftUI
 struct SView: View {
     @EnvironmentObject private var model: AppModel
     let onExpandM: () -> Void
+    let onOpenSettings: () -> Void
     @State private var draft = ""
     @State private var sendHovered = false
     @FocusState private var inputFocused: Bool
@@ -50,12 +51,25 @@ struct SView: View {
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
             Spacer(minLength: 8)
-            Text(model.statusText)
-                .font(ZTheme.mono(9.5, .medium))
-                .foregroundStyle(model.statusIsAlert ? ZTheme.amber : ZTheme.green)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if model.statusOpensSettings {
+                Button(action: onOpenSettings) {
+                    statusLabel
+                }
+                .buttonStyle(.plain)
+                .help("打开设置")
+                .accessibilityLabel("打开设置")
+            } else {
+                statusLabel
+            }
         }
+    }
+
+    private var statusLabel: some View {
+        Text(model.statusText)
+            .font(ZTheme.mono(9.5, .medium))
+            .foregroundStyle(model.statusIsAlert ? ZTheme.amber : ZTheme.green)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     private func replyLine(_ reply: String) -> some View {

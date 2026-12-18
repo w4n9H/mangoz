@@ -58,6 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.panels?.openM()
             }
+        } else if env["MANGOZ_SHOW_SETTINGS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.panels?.openSettings()
+            }
         }
     }
 
@@ -69,8 +73,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func openSettingsClicked() {
+        panels?.openSettings()
+    }
+
     private func showMenu(from button: NSStatusBarButton) {
         let menu = NSMenu()
+        let settingsItem = NSMenuItem(
+            title: "设置…",
+            action: #selector(openSettingsClicked),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(
             title: "退出 MangoZ",
             action: #selector(NSApplication.terminate(_:)),
