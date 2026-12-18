@@ -253,15 +253,15 @@ struct MView: View {
         attr.font = ZTheme.sans(13)
         attr.foregroundColor = baseColor
         let time = TimeText.hhmm(fromISO: message.ts)
-        if !time.isEmpty {
-            var stamp = AttributedString("  \(time)")
-            stamp.font = ZTheme.mono(9)
-            stamp.foregroundColor = ZTheme.muted
-            attr.append(stamp)
-        }
+        let stampText = time.isEmpty ? "  §\(message.seq)" : "  \(time) · §\(message.seq)"
+        var stamp = AttributedString(stampText)
+        stamp.font = ZTheme.mono(9)
+        stamp.foregroundColor = ZTheme.muted
+        attr.append(stamp)
         return Text(attr)
             .lineSpacing(3.5)
             .multilineTextAlignment(.leading)
+            .help("账本第 \(message.seq) 行")
     }
 
     // MARK: - 输入条（P1 仅 input + 发送；麦克风 / 图片 P2a）

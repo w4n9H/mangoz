@@ -11,33 +11,27 @@ public struct TurnContext: Equatable, Sendable {
     public let hash: String
     public let systemVersion: String
     public let blocks: [ContextSnapshotPayload.Block]
+    /// 缓变层（`# 当前画像` 全文，`ContextAssembler` 只拼不读）
+    public let profile: String
+    /// 召回块（`【想起的事】\n…`；0 命中为空串）
+    public let recallBlock: String
 }
 
-/// 每轮装配（P1 §8）：稳定层（占位）+ 最近 10 轮（从 `messages` 投影读）+ 每轮层（【此刻】+【用户说】）。
-/// 纯函数式、只读；P2 换正式人格 / 召回，P1 不接。
+/// 每轮装配（P2 §8.2）：
+/// 稳定层（`PersonaSpec.render()`）+ 缓变层（`Narrative.profile()`）+ 每轮层（最近 10 轮 + 【此刻】/【想起的事】/【用户说】）。
+/// 纯函数、只读；同一版本 stable 前 `stable.count` 字节逐字节相同（prefix cache）。
 public struct ContextAssembler: Sendable {
-    public static let placeholderSystemVersion = "p1-draft"
-    public static let placeholderSystem = """
-    你是 Z，boss 电脑里的个人助理。
-    你是 AI，不假装记得没记住的事。
-    输出约定：短句、直接；不确定就直说。
-    """
+    public static let blockNames = ["persona", "profile", "recall", "history", "current"]
 
-    public let systemVersion: String
-    public let systemText: String
+    public let persona: PersonaSpec
     public let maxTurns: Int
 
-    public init(
-        systemVersion: String = ContextAssembler.placeholderSystemVersion,
-        systemText: String = ContextAssembler.placeholderSystem,
-        maxTurns: Int = 10
-    ) {
-        self.systemVersion = systemVersion
-        self.systemText = systemText
+    public init(persona: PersonaSpec, maxTurns: Int = 10) {
+        self.persona = persona
         self.maxTurns = maxTurns
     }
 
-    /// 字符数估算 token（P1 用 ceil(chars/4)，仅作预算；真实 usage 以模型返回为准）。
+    /// 字符数估算 token（ceil(chars / 4)，仅作预算；真实 usage 以模型返回为准）。
     public static func estimateTokens(_ text: String) -> Int {
         (text.count + 3) / 4
     }
@@ -47,34 +41,82 @@ public struct ContextAssembler: Sendable {
         input: String,
         channel: String,
         history: [ProjectedMessage],
+        profile: String,
+        recalled: [RecallHit] = [],
         now: Date,
         timeZone: TimeZone = .current
     ) -> TurnContext {
         let recent = Self.recentHistory(history, maxTurns: maxTurns)
         let historyMessages = recent.map { ChatMessage(role: $0.role, content: $0.text) }
         let moment = Timestamp.minuteString(from: now, timeZone: timeZone)
-        let dynamic = "【此刻】\(moment) · 渠道 \(channel.uppercased())\n\n【用户说】\(input)"
-        let messages = [ChatMessage(role: "system", content: systemText)]
+        let recallBlock = Self.recallBlock(recalled)
+        var dynamic = "【此刻】\(moment) · 渠道 \(channel.uppercased())"
+        if !recallBlock.isEmpty {
+            dynamic += "\n\n" + recallBlock
+        }
+        dynamic += "\n\n【用户说】\(input)"
+
+        let system = persona.stableText + "\n\n" + profile
+        let messages = [ChatMessage(role: "system", content: system)]
             + historyMessages
             + [ChatMessage(role: "user", content: dynamic)]
 
         let historyText = historyMessages.map(\.content).joined(separator: "\n")
         let blocks = [
-            ContextSnapshotPayload.Block(name: "system", tokens: Self.estimateTokens(systemText)),
+            ContextSnapshotPayload.Block(name: "persona", tokens: Self.estimateTokens(persona.stableText)),
+            ContextSnapshotPayload.Block(name: "profile", tokens: Self.estimateTokens(profile)),
+            ContextSnapshotPayload.Block(name: "recall", tokens: Self.estimateTokens(recallBlock)),
             ContextSnapshotPayload.Block(name: "history", tokens: Self.estimateTokens(historyText)),
             ContextSnapshotPayload.Block(name: "current", tokens: Self.estimateTokens(dynamic)),
         ]
         return TurnContext(
-            system: systemText,
+            system: system,
             history: historyMessages,
             dynamic: dynamic,
             input: input,
             messages: messages,
             hash: Self.hash(messages: messages),
-            systemVersion: systemVersion,
-            blocks: blocks
+            systemVersion: persona.version,
+            blocks: blocks,
+            profile: profile,
+            recallBlock: recallBlock
         )
     }
+
+    // MARK: - 召回块渲染（P2 §8.2）
+
+    public static let recallHeader = "【想起的事】"
+
+    /// 0 命中返回空串（整段【想起的事】不出现，不是留空标题）。
+    public static func recallBlock(_ hits: [RecallHit]) -> String {
+        guard !hits.isEmpty else { return "" }
+        return ([recallHeader] + hits.map(recallLine)).joined(separator: "\n")
+    }
+
+    public static func recallLine(_ hit: RecallHit) -> String {
+        let label: String
+        switch hit.origin {
+        case .userSaid: label = "你说过"
+        case .toolOutput: label = "查到"
+        case .inference: label = "推断"
+        case .assistantSaid: label = "她之前说过 ⚠︎非证据"
+        case .episode: label = "摘要"
+        case .procedure: label = "做法"
+        }
+        var line = "- [seq \(hit.seq) · \(shortTime(hit.ts)) · \(label)] \(hit.quote)"
+        if hit.origin == .inference {
+            line += "（推测，待核）"
+        }
+        return line
+    }
+
+    static func shortTime(_ ts: String) -> String {
+        let chars = Array(ts)
+        guard chars.count >= 16 else { return ts }
+        return String(chars[5..<10]) + " " + String(chars[11..<16])
+    }
+
+    // MARK: - 历史窗口
 
     /// 最近 `maxTurns` 轮（一轮 = 从一条 user 消息起，到下一个 user 之前）。
     static func recentHistory(_ messages: [ProjectedMessage], maxTurns: Int) -> [ProjectedMessage] {
@@ -92,7 +134,7 @@ public struct ContextAssembler: Sendable {
         return Array(ordered[startIndex...])
     }
 
-    /// `hash = sha256(system + 序列化 messages)`：对完整请求 messages（含 system）做确定性 JSON 后取 SHA-256。
+    /// `hash = sha256(序列化 messages)`：对完整请求 messages（含 system）做确定性 JSON 后取 SHA-256。
     static func hash(messages: [ChatMessage]) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

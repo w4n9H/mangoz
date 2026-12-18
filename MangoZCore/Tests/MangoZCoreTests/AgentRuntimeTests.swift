@@ -81,11 +81,13 @@ private final class MockModelClient: ModelClient, @unchecked Sendable {
 final class AgentRuntimeTests: XCTestCase {
     private var root: URL!
     private let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+    private var persona: PersonaSpec!
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory
             .appending(path: "mangoz-runtime-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        persona = try TestFixtures.loadPersona()
     }
 
     override func tearDownWithError() throws {
@@ -104,10 +106,15 @@ final class AgentRuntimeTests: XCTestCase {
         try Projector(databaseURL: AppPaths.databaseURL(root: root))
     }
 
-    private func makeRuntime(model: any ModelClient, writer: LedgerWriter, projector: Projector) -> AgentRuntime {
+    private func makeRuntime(
+        model: any ModelClient,
+        writer: LedgerWriter,
+        projector: Projector,
+        recall: (any RecallIndex)? = nil
+    ) -> AgentRuntime {
         AgentRuntime(
             root: root, writer: writer, projector: projector, model: model,
-            clock: FixedClock(fixedDate)
+            clock: FixedClock(fixedDate), persona: persona, recall: recall
         )
     }
 
@@ -139,15 +146,18 @@ final class AgentRuntimeTests: XCTestCase {
 
         let snapshot = ContextSnapshotPayload(json: events[1].payload)
         XCTAssertEqual(snapshot.hash, result.ctxHash)
-        XCTAssertEqual(snapshot.systemVersion, "p1-draft")
-        XCTAssertEqual(snapshot.blocks.map(\.name), ["system", "history", "current"])
+        XCTAssertEqual(snapshot.systemVersion, "persona@v0.2+seed@v0.2")
+        XCTAssertEqual(snapshot.blocks.map(\.name), ["persona", "profile", "recall", "history", "current"])
 
         let assistant = AssistantMessagePayload(json: events[2].payload)
         XCTAssertEqual(assistant.kind, "chat")
         XCTAssertEqual(assistant.text, "早。")
         XCTAssertEqual(assistant.ctxHash, result.ctxHash)
         XCTAssertEqual(assistant.usage, TokenUsage(prompt: 12, completion: 3))
-        XCTAssertEqual(assistant.grounding, .null)
+        XCTAssertEqual(assistant.grounding, .object([
+            "recall_seqs": .array([]),
+            "evidence_seqs": .array([]),
+        ]))
 
         XCTAssertEqual(try projector.lastSeq(), 3)
         XCTAssertEqual(try projector.messages().map(\.role), ["user", "assistant"])
@@ -167,10 +177,64 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(Array(raw.prefix(2)), [0x1F, 0x8B])
         let document = try XCTUnwrap(try store.read(hash: result.ctxHash))
         XCTAssertEqual(document.hash, result.ctxHash)
-        XCTAssertEqual(document.systemVersion, "p1-draft")
+        XCTAssertEqual(document.systemVersion, "persona@v0.2+seed@v0.2")
         XCTAssertEqual(document.model, "MiniMax-M4")
         XCTAssertEqual(document.messages, request.messages)
         XCTAssertEqual(document.blocks, snapshot.blocks)
+        XCTAssertTrue(request.messages[0].content.hasPrefix(persona.stableText))
+        XCTAssertTrue(request.messages[0].content.contains("# 当前画像"))
+    }
+
+    func testRecallProfileAndGroundingFlowIntoPromptAndAssistantEvent() async throws {
+        let log = makeLog()
+        let writer = makeWriter(log: log)
+        let projector = try makeProjector()
+        let recall = SQLiteRecallIndex(projector: projector, clock: FixedClock(fixedDate))
+        let mock = MockModelClient { request in
+            ModelResponse(text: "你爱喝拿铁。", usage: TokenUsage(prompt: 30, completion: 4))
+        }
+        let runtime = makeRuntime(model: mock, writer: writer, projector: projector, recall: recall)
+
+        // 第一轮：写入「我爱拿铁」（本轮召回先查，不会召回自己）
+        let first = try await runtime.send("我爱拿铁", channel: "s")
+        XCTAssertEqual(mock.requests[0].messages.count, 2)
+        XCTAssertFalse(mock.requests[0].messages[1].content.contains("【想起的事】"))
+
+        // 在投影里加一条 inference fact，验证「推断」标签进上下文、不进 evidence
+        let correction = try await writer.append(
+            type: .correction, source: .user,
+            payload: CorrectionPayload(topic: "饮品", statement: "可能也爱喝拿铁", sourceSeq: first.userSeq, origin: "inference").json
+        )
+        try projector.apply(correction)
+
+        let second = try await runtime.send("我爱喝什么", channel: "m")
+        let secondRequest = mock.requests[1]
+        let system = secondRequest.messages[0].content
+        let user = secondRequest.messages.last?.content ?? ""
+        XCTAssertTrue(system.hasPrefix(persona.stableText + "\n\n# 当前画像"))
+        XCTAssertTrue(system.contains("可能也爱喝拿铁（inference"), "画像带 inference 标注")
+        XCTAssertTrue(user.contains("【想起的事】"), "有召回才有这一段")
+        XCTAssertTrue(user.contains("[seq \(first.userSeq) · "), "召回带账本 seq")
+        XCTAssertTrue(user.contains("· 你说过] 我爱拿铁"))
+        XCTAssertTrue(user.contains("· 推断] 可能也爱喝拿铁（推测，待核）"))
+        XCTAssertTrue(user.hasSuffix("【用户说】我爱喝什么"))
+
+        let events = try LedgerReader(log: log).readAll()
+        let assistant = try XCTUnwrap(events.last { $0.seq == second.assistantSeq })
+        let payload = AssistantMessagePayload(json: assistant.payload)
+        let grounding = payload.grounding
+        let recallSeqs = grounding["recall_seqs"]?.arrayValue?.compactMap(\.intValue) ?? []
+        let evidenceSeqs = grounding["evidence_seqs"]?.arrayValue?.compactMap(\.intValue) ?? []
+        XCTAssertFalse(recallSeqs.isEmpty)
+        XCTAssertTrue(recallSeqs.contains(first.userSeq), "本轮给出的召回带第一轮 user_message 的 seq")
+        XCTAssertTrue(evidenceSeqs.contains(first.userSeq))
+        XCTAssertTrue(recallSeqs.allSatisfy { seq in
+            let ledgerHas = events.contains { $0.seq == seq }
+            let recallHas = recallSeqs.contains(seq)
+            return ledgerHas && recallHas
+        })
+        XCTAssertFalse(recallSeqs.contains(second.userSeq), "不把自己本轮输入当召回")
+        XCTAssertTrue(evidenceSeqs.allSatisfy { recallSeqs.contains($0) })
     }
 
     func testSecondTurnIncludesFirstTurnHistory() async throws {

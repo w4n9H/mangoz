@@ -85,7 +85,9 @@ final class AppModel: ObservableObject {
                 root: root,
                 writer: session.writer,
                 projector: session.projector,
-                model: client
+                model: client,
+                persona: persona,
+                recall: SQLiteRecallIndex(projector: session.projector)
             )
             refreshFromProjection()
             refreshKeyPresence()

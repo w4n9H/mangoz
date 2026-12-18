@@ -24,6 +24,8 @@ public actor AgentRuntime {
     private let clock: Clock
     private let snapshots: SnapshotStore
     private let assembler: ContextAssembler
+    private let narrative: Narrative
+    private let recall: (any RecallIndex)?
 
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -34,14 +36,18 @@ public actor AgentRuntime {
         projector: Projector,
         model: any ModelClient,
         clock: Clock = SystemClock(),
-        assembler: ContextAssembler = ContextAssembler(),
+        persona: PersonaSpec,
+        recall: (any RecallIndex)? = nil,
+        assembler: ContextAssembler? = nil,
         snapshotStore: SnapshotStore? = nil
     ) {
         self.writer = writer
         self.projector = projector
         self.model = model
         self.clock = clock
-        self.assembler = assembler
+        self.assembler = assembler ?? ContextAssembler(persona: persona)
+        self.narrative = Narrative(projector: projector)
+        self.recall = recall
         self.snapshots = snapshotStore ?? SnapshotStore(directory: AppPaths.snapshotsDirectory(root: root))
     }
 
@@ -78,10 +84,19 @@ public actor AgentRuntime {
             await onUserAppended()
         }
 
-        // 2. 装配（历史 = 投影里的旧消息，剔除本轮刚落的这条）
+        // 2. 画像现读投影、召回带 seq（剔除本轮自己刚落的那条，不把本次输入当「你说过」召回）
+        let profile = try narrative.profile()
+        let recalled: [RecallHit]
+        if let recall {
+            let hits = try await recall.plan(RecallQuery(query: text))
+            recalled = hits.filter { !($0.kind == .message && $0.seq == userEvent.seq) }
+        } else {
+            recalled = []
+        }
         let prior = try projector.messages().filter { $0.seq != userEvent.seq }
         let context = assembler.build(
-            input: text, channel: channel, history: prior, now: clock.now()
+            input: text, channel: channel, history: prior,
+            profile: profile, recalled: recalled, now: clock.now()
         )
 
         // 3. 发请求前写 context_snapshot，全文进 snapshots/<hash16>.json.gz
@@ -109,12 +124,13 @@ public actor AgentRuntime {
             throw ModelClientError.emptyReply
         }
 
-        // 5. 成功才落 assistant_message
+        // 5. 成功才落 assistant_message（grounding 只记本轮真实给出的召回 seq）
         let assistantEvent = try await writer.appendAssistantMessage(
             text: reply,
             ctxHash: context.hash,
             usage: response.usage,
-            turn: turn
+            turn: turn,
+            grounding: Self.groundingJSON(recalled: recalled)
         )
         try projector.apply(assistantEvent)
         _ = try? snapshots.prune(now: clock.now())
@@ -128,6 +144,22 @@ public actor AgentRuntime {
             usage: response.usage,
             ctxHash: context.hash
         )
+    }
+
+    // MARK: - grounding（P2 §8.4）
+
+    /// `{recall_seqs, evidence_seqs}`：本轮真实给出的召回 seq 与其中 evidence=true 的 seq。
+    public static func groundingJSON(recalled: [RecallHit]) -> JSONValue {
+        var recallSeqs: [Int64] = []
+        var evidenceSeqs: [Int64] = []
+        for hit in recalled {
+            if !recallSeqs.contains(hit.seq) { recallSeqs.append(hit.seq) }
+            if hit.evidence, !evidenceSeqs.contains(hit.seq) { evidenceSeqs.append(hit.seq) }
+        }
+        return .object([
+            "recall_seqs": .array(recallSeqs.map { .int($0) }),
+            "evidence_seqs": .array(evidenceSeqs.map { .int($0) }),
+        ])
     }
 
     // MARK: - 串行闸（actor 可重入，model.complete 的 await 期间不许别的回合插进来）
