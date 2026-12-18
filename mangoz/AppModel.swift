@@ -27,6 +27,7 @@ final class AppModel: ObservableObject {
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
+    private var nightly: NightlyOrganizer?
     private var booted = false
     /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
     private(set) var persona: PersonaSpec?
@@ -89,9 +90,17 @@ final class AppModel: ObservableObject {
                 persona: persona,
                 recall: SQLiteRecallIndex(projector: session.projector)
             )
+            nightly = NightlyOrganizer(
+                root: root,
+                writer: session.writer,
+                reader: session.reader,
+                projector: session.projector,
+                model: client
+            )
             refreshFromProjection()
             refreshKeyPresence()
             status = keyMissing() ? .missingKey : .idle
+            scheduleNightlyAfterBoot()
             return .ready
         } catch let error as InstanceLockError {
             if case .alreadyLocked = error {
@@ -104,6 +113,45 @@ final class AppModel: ObservableObject {
             NSLog("MangoZ boot failed: \(error)")
             status = .offline
             return .failed
+        }
+    }
+
+    /// 启动后触发夜间整理（P2 §8.5）：DEBUG 下 `MANGOZ_RUN_NIGHTLY=1` 强制对 dueDay（否则今天）跑一次。
+    private func scheduleNightlyAfterBoot() {
+        #if DEBUG
+        let force = ProcessInfo.processInfo.environment["MANGOZ_RUN_NIGHTLY"] == "1"
+        #else
+        let force = false
+        #endif
+        Task { [weak self] in
+            guard let self, let session = self.session, let nightly = self.nightly else { return }
+            if force {
+                let now = Date()
+                let events = (try? session.reader.readAll()) ?? []
+                let day = NightlySchedule.dueDay(now: now, events: events)
+                    ?? NightlySchedule.today(now: now)
+                let outcome = await nightly.run(day: day, force: true)
+                if case .failed(let reason) = outcome.status {
+                    NSLog("MangoZ nightly failed: \(reason)")
+                }
+            } else {
+                let outcome = await nightly.runIfDue()
+                if case .failed(let reason) = outcome.status {
+                    NSLog("MangoZ nightly failed: \(reason)")
+                }
+            }
+        }
+    }
+
+    /// 回合成功结束且不处于写状态时异步触发（失败只 NSLog，不吞回执）。
+    private func scheduleNightlyIfDue() {
+        guard nightly != nil else { return }
+        Task { [weak self] in
+            guard let self, let nightly = self.nightly else { return }
+            let outcome = await nightly.runIfDue()
+            if case .failed(let reason) = outcome.status {
+                NSLog("MangoZ nightly failed: \(reason)")
+            }
         }
     }
 
@@ -158,6 +206,7 @@ final class AppModel: ObservableObject {
             hasStoredKey = true
             status = .idle
             refreshFromProjection()
+            scheduleNightlyIfDue()
             return true
         } catch let error as ModelClientError {
             if error == .missingKey { hasStoredKey = false }

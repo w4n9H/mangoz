@@ -1,0 +1,479 @@
+import XCTest
+import MangoZKit
+@testable import MangoZCore
+
+private final class NightlyMockModel: ModelClient, @unchecked Sendable {
+    typealias Handler = @Sendable (ModelRequest) async throws -> String
+
+    private let lock = NSLock()
+    private var recorded: [ModelRequest] = []
+    private var _calls = 0
+    private let handler: Handler
+
+    init(handler: @escaping Handler) {
+        self.handler = handler
+    }
+
+    var requests: [ModelRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    var callCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _calls
+    }
+
+    func complete(_ request: ModelRequest) async throws -> ModelResponse {
+        lock.lock()
+        recorded.append(request)
+        _calls += 1
+        lock.unlock()
+        let text = try await handler(request)
+        return ModelResponse(text: text, finishReason: "stop", usage: TokenUsage(prompt: 100, completion: 20))
+    }
+}
+
+private final class EntityCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next(prefix: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        value += 1
+        return prefix + String(format: "%04d", value)
+    }
+}
+
+final class NightlyTests: XCTestCase {
+    private var root: URL!
+    private let tz = TimeZone(secondsFromGMT: 8 * 3600)!
+    private let fixedNow: Date = {
+        var c = DateComponents()
+        c.calendar = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        c.year = 2026; c.month = 12; c.day = 18; c.hour = 23; c.minute = 40
+        return c.date!
+    }()
+    private let day = "2026-12-18"
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory
+            .appending(path: "mangoz-nightly-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private struct Harness {
+        let root: URL
+        let log: EventLog
+        let writer: LedgerWriter
+        let reader: LedgerReader
+        let projector: Projector
+        let store: SnapshotStore
+        let mock: NightlyMockModel
+        let organizer: NightlyOrganizer
+    }
+
+    private func harness(handler: @escaping NightlyMockModel.Handler) throws -> Harness {
+        let log = EventLog(directory: AppPaths.ledgerDirectory(root: root))
+        let writer = LedgerWriter(
+            log: log,
+            clock: FixedClock(fixedNow),
+            idGen: IDGen(turn: { "t_0001" }, entity: { NightlyOrganizerTestsID.next(prefix: $0) })
+        )
+        let reader = LedgerReader(log: log)
+        let projector = try Projector(databaseURL: AppPaths.databaseURL(root: root))
+        let store = SnapshotStore(directory: AppPaths.snapshotsDirectory(root: root))
+        let mock = NightlyMockModel(handler: handler)
+        let organizer = NightlyOrganizer(
+            root: root, writer: writer, reader: reader, projector: projector,
+            model: mock, clock: FixedClock(fixedNow), timeZone: tz,
+            idGen: IDGen(turn: { "t_0001" }, entity: { NightlyOrganizerTestsID.next(prefix: $0) })
+        )
+        return Harness(
+            root: root, log: log, writer: writer, reader: reader, projector: projector,
+            store: store, mock: mock, organizer: organizer
+        )
+    }
+
+    /// 种一条「你说 + 我回」的一天（seq1 system / seq2 user / seq3 assistant ctx h1）。
+    @discardableResult
+    private func seedConversation(_ h: Harness, snapshotHash: String? = "h1", writeSnapshot: Bool = true) async throws -> (userSeq: Int64, assistantSeq: Int64) {
+        _ = try await h.writer.appendSystem(op: "start")
+        let user = try await h.writer.appendUserMessage(text: "我爱拿铁", channel: "s", turn: "t_0001")
+        try h.projector.apply(user)
+        if let hash = snapshotHash {
+            let document = SnapshotDocument(
+                hash: hash, systemVersion: "persona@v0.2+seed@v0.2", model: "MiniMax-M4",
+                messages: [
+                    ChatMessage(role: "system", content: "sys"),
+                    ChatMessage(
+                        role: "user",
+                        content: "【此刻】2026-12-18 09:00 · 渠道 S\n\n【想起的事】\n- [seq \(user.seq) · 12-18 09:00 · 你说过] 我爱拿铁\n\n【用户说】我爱喝什么"
+                    ),
+                    ChatMessage(role: "assistant", content: "你爱喝拿铁。"),
+                ],
+                blocks: []
+            )
+            if writeSnapshot { _ = try h.store.write(document) }
+        }
+        let assistant = try await h.writer.appendAssistantMessage(
+            text: "你爱喝拿铁。", ctxHash: snapshotHash ?? "", usage: TokenUsage(prompt: 10, completion: 2), turn: "t_0001"
+        )
+        try h.projector.apply(assistant)
+        return (user.seq, assistant.seq)
+    }
+
+    private func isTask(_ request: ModelRequest, _ name: String) -> Bool {
+        request.messages.last?.content.contains("【任务：\(name)】") ?? false
+    }
+
+    /// 标准 mock：情景 / 提案 / 抽检可按需返回。
+    private func standardHandler(
+        episodes: String = #"{"episodes":[{"title":"聊拿铁","body":"她说爱喝拿铁。","from_seq":2,"to_seq":2}]}"#,
+        proposals: String = #"{"proposals":[{"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]}]}"#,
+        audit: String = #"{"items":[{"seq":2,"unsupported":0,"citations_ok":true}]}"#
+    ) -> NightlyMockModel.Handler {
+        { request in
+            let content = request.messages.last?.content ?? ""
+            if content.contains("【任务：压情景】") { return episodes }
+            if content.contains("【任务：拟提案】") { return proposals }
+            if content.contains("【任务：抽检】") { return audit }
+            XCTFail("未知夜间请求：\(content.prefix(20))")
+            return "{}"
+        }
+    }
+
+    // MARK: - 幂等 / 失败
+
+    func testSameDaySecondRunWritesNoNewEvents() async throws {
+        let h = try harness(handler: standardHandler())
+        try await seedConversation(h)
+        _ = try await h.writer.appendEpisode(id: "ep_seed", day: day, title: "旧情景", body: "已有", fromSeq: 2, toSeq: 2)
+        for value in try h.reader.readAll() { try h.projector.apply(value) }
+
+        let first = await h.organizer.run(day: day)
+        XCTAssertEqual(first.status, .ok)
+        let afterFirst = try h.reader.readAll()
+        XCTAssertEqual(afterFirst.last?.type, .nightly)
+        let callsAfterFirst = h.mock.callCount
+
+        let second = await h.organizer.run(day: day)
+        XCTAssertEqual(second.status, .alreadyDone)
+        XCTAssertEqual(try h.reader.readAll().count, afterFirst.count, "同 day 第二次不写任何新事件")
+        XCTAssertEqual(h.mock.callCount, callsAfterFirst, "幂等路径不调模型")
+    }
+
+    func testFailedNightlySkipsAutoRetryButForceRetries() async throws {
+        final class Toggle: @unchecked Sendable {
+            private let lock = NSLock()
+            private var fail = true
+            func shouldFail() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                let value = fail
+                fail = false
+                return value
+            }
+        }
+        let toggle = Toggle()
+        let base = standardHandler()
+        let h = try harness { request in
+            if toggle.shouldFail() {
+                throw ModelClientError.server(status: 500, message: "boom")
+            }
+            return try await base(request)
+        }
+        try await seedConversation(h)
+
+        let failed = await h.organizer.run(day: day)
+        guard case .failed = failed.status else {
+            return XCTFail("应为 failed，实际 \(failed.status)")
+        }
+        let ledger = try h.reader.readAll()
+        let nightly = try XCTUnwrap(ledger.last { $0.type == .nightly })
+        let payload = NightlyPayload(json: nightly.payload)
+        XCTAssertEqual(payload.status, "failed")
+        XCTAssertEqual(payload.error, "HTTP 500 boom")
+
+        let auto = await h.organizer.runIfDue(now: fixedNow)
+        XCTAssertEqual(auto.status, .notDue, "failed 后自动路径不重跑")
+        let afterAuto = try h.reader.readAll()
+        XCTAssertEqual(afterAuto.filter { $0.type == .nightly }.count, 1)
+
+        let forced = await h.organizer.run(day: day, force: true)
+        XCTAssertEqual(forced.status, .ok)
+        let final = try h.reader.readAll()
+        XCTAssertEqual(final.filter { $0.type == .nightly }.map { NightlyPayload(json: $0.payload).status }, ["failed", "ok"])
+    }
+
+    func testFrozenSkipsProposalModelCallButStillWritesEpisodes() async throws {
+        let h = try harness(handler: standardHandler(proposals: #"{"proposals":[]}"#))
+        try await seedConversation(h)
+        let frozen = try await h.writer.appendGrowth(op: "freeze", source: .user)
+        try h.projector.apply(frozen)
+
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        let promptTypes = h.mock.requests.map { $0.messages.last?.content.contains("【任务：拟提案】") ?? false }
+        XCTAssertFalse(promptTypes.contains(true), "冻结不调拟提案模型")
+        XCTAssertEqual(h.mock.requests.filter { isTask($0, "压情景") }.count, 1)
+        let ledger = try h.reader.readAll()
+        XCTAssertEqual(ledger.filter { $0.type == .episode }.count, 1)
+        XCTAssertTrue(ledger.filter { $0.type == .growth && GrowthPayload(json: $0.payload).op == "propose" }.isEmpty)
+        let payload = NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload)
+        XCTAssertEqual(payload.proposals, 0)
+        XCTAssertEqual(payload.episodes, 1)
+    }
+
+    func testProposalsTruncatedToThree() async throws {
+        let four = """
+        {"proposals":[
+          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
+          {"tool":"style.note","args":{"trait":"说话","note":"先结论"},"evidence":[2]},
+          {"tool":"procedural.learn","args":{"name":"周报","when_to_use":"写周报","steps":["先结论"]},"evidence":[2]},
+          {"tool":"relationship.propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
+        ]}
+        """
+        let h = try harness(handler: standardHandler(proposals: four))
+        try await seedConversation(h)
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        let ledger = try h.reader.readAll()
+        let proposals = ledger.filter { $0.type == .growth && GrowthPayload(json: $0.payload).op == "propose" }
+        XCTAssertEqual(proposals.count, 3, "多于 3 条只取前 3")
+        let payload = NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload)
+        XCTAssertEqual(payload.proposals, 3)
+        let rows = try h.projector.readLocked { box in
+            try box.rows("SELECT status FROM growth_proposals;")
+        }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows.allSatisfy { $0[0].stringValue == "proposed" })
+        // 只提案不生效：facts 表仍空
+        let facts = try h.projector.readLocked { box in try box.scalar("SELECT COUNT(*) FROM facts;").intValue }
+        XCTAssertEqual(facts, 0)
+    }
+
+    func testInvalidOrOrphanEvidenceProposalsDropped() async throws {
+        let proposals = """
+        {"proposals":[
+          {"tool":"user_model.propose","args":{"topic":"无证据","statement":"x"}},
+          {"tool":"user_model.propose","args":{"topic":"孤儿","statement":"y"},"evidence":[999]},
+          {"tool":"question.ask","args":{"question":"?"},"evidence":[2]},
+          {"tool":"user_model.propose","args":{},"evidence":[2]},
+          {"tool":"style.note","args":{"trait":"说话","note":"先结论"},"evidence":[2]}
+        ]}
+        """
+        let h = try harness(handler: standardHandler(proposals: proposals))
+        try await seedConversation(h)
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        let ledger = try h.reader.readAll()
+        let written = ledger.filter { $0.type == .growth && GrowthPayload(json: $0.payload).op == "propose" }
+        XCTAssertEqual(written.count, 1)
+        XCTAssertEqual(GrowthPayload(json: written[0].payload).tool, "style.note")
+        XCTAssertEqual(GrowthPayload(json: written[0].payload).evidence, [2])
+        XCTAssertEqual(NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload).proposals, 1)
+    }
+
+    func testExistingEpisodeSkipsEpisodeModelCall() async throws {
+        let h = try harness(handler: standardHandler())
+        try await seedConversation(h)
+        let existing = try await h.writer.appendEpisode(
+            id: "ep_existing", day: day, title: "已有情景", body: "不重压", fromSeq: 2, toSeq: 2
+        )
+        try h.projector.apply(existing)
+
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        XCTAssertEqual(h.mock.requests.filter { isTask($0, "压情景") }.count, 0, "当天已有 episode 不调情景模型")
+        let ledger = try h.reader.readAll()
+        XCTAssertEqual(ledger.filter { $0.type == .episode }.count, 1)
+        XCTAssertEqual(NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload).episodes, 1)
+    }
+
+    func testProposalModelFailureLeavesNoPartialProposals() async throws {
+        let h = try harness { request in
+            let content = request.messages.last?.content ?? ""
+            if content.contains("【任务：压情景】") {
+                return #"{"episodes":[{"title":"聊拿铁","body":"她说爱喝拿铁。","from_seq":2,"to_seq":2}]}"#
+            }
+            if content.contains("【任务：拟提案】") {
+                return "这不是 JSON"
+            }
+            return "{}"
+        }
+        try await seedConversation(h)
+        let outcome = await h.organizer.run(day: day)
+        guard case .failed = outcome.status else {
+            return XCTFail("应失败")
+        }
+        let ledger = try h.reader.readAll()
+        XCTAssertEqual(ledger.filter { $0.type == .growth }.count, 0, "失败不留半截提案")
+        let payload = NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload)
+        XCTAssertEqual(payload.status, "failed")
+        XCTAssertEqual(payload.proposals, 0)
+        XCTAssertEqual(payload.episodes, 1, "此前已写的情景保留")
+        XCTAssertTrue(payload.error?.contains("提案 JSON 不合法") ?? false)
+    }
+
+    // MARK: - 到期 / due
+
+    func testExpireScanAndDueList() async throws {
+        let h = try harness(handler: standardHandler())
+        _ = try await h.writer.appendSystem(op: "start")
+        let user = try await h.writer.appendUserMessage(text: "我爱拿铁", channel: "s", turn: "t_0001")
+        try h.projector.apply(user)
+        let adds: [(String, String?, String?)] = [
+            ("p_exp", "2026-12-18T10:00:00.000+08:00", "2026-12-18T08:00:00.000+08:00"),
+            ("p_due", "2026-12-18T20:00:00.000+08:00", nil),
+            ("p_later", "2026-12-19T10:00:00.000+08:00", nil),
+            ("p_none", nil, nil),
+        ]
+        for (id, due, expire) in adds {
+            let event = try await h.writer.appendProspect(
+                op: "add", id: id, kind: "promise", title: id, dueAt: due, expireAt: expire, source: .tool
+            )
+            try h.projector.apply(event)
+        }
+
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        let ledger = try h.reader.readAll()
+        let expirations = ledger.filter {
+            $0.type == .prospect && ProspectPayload(json: $0.payload).op == "expire"
+        }
+        XCTAssertEqual(expirations.count, 1)
+        XCTAssertEqual(ProspectPayload(json: expirations[0].payload).id, "p_exp")
+        let statuses = try h.projector.readLocked { box in
+            try box.rows("SELECT id, status FROM prospects ORDER BY id;")
+        }
+        let byID = Dictionary(uniqueKeysWithValues: statuses.map { ($0[0].stringValue ?? "", $0[1].stringValue ?? "") })
+        XCTAssertEqual(byID["p_exp"], "expired")
+        XCTAssertEqual(byID["p_due"], "open")
+        let payload = NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload)
+        XCTAssertEqual(payload.due, ["p_due"])
+    }
+
+    // MARK: - 抽检 / audit / usage
+
+    func testAuditAggregatesSnapshotMissingAndGradesIntoAudit() async throws {
+        let h = try harness { request in
+            let content = request.messages.last?.content ?? ""
+            if content.contains("【任务：压情景】") {
+                return #"{"episodes":[{"title":"聊拿铁","body":"她说爱喝拿铁。","from_seq":2,"to_seq":3}]}"#
+            }
+            if content.contains("【任务：拟提案】") {
+                return #"{"proposals":[]}"#
+            }
+            if content.contains("【任务：抽检】") {
+                return #"{"items":[{"seq":3,"unsupported":2,"citations_ok":true},{"seq":4,"unsupported":1,"citations_ok":false}]}"#
+            }
+            return "{}"
+        }
+        _ = try await h.writer.appendSystem(op: "start")
+        let user = try await h.writer.appendUserMessage(text: "我爱拿铁", channel: "s", turn: "t_0001")
+        try h.projector.apply(user)
+        // 第 1 条 assistant 有快照；第 2 条有快照但判分 citations_ok=false；第 3 条缺快照
+        _ = try h.store.write(SnapshotDocument(
+            hash: "hash_a", systemVersion: "persona@v0.2+seed@v0.2", model: "MiniMax-M4",
+            messages: [ChatMessage(role: "user", content: "【此刻】x\n\n【想起的事】\n- [seq 2 · 12-18 09:00 · 你说过] 我爱拿铁\n\n【用户说】我爱喝什么")],
+            blocks: []
+        ))
+        _ = try h.store.write(SnapshotDocument(
+            hash: "hash_b", systemVersion: "persona@v0.2+seed@v0.2", model: "MiniMax-M4",
+            messages: [ChatMessage(role: "user", content: "【此刻】x\n\n【用户说】再问一句")],
+            blocks: []
+        ))
+        for (text, hash) in [("回复一", "hash_a"), ("回复二", "hash_b"), ("回复三", "hash_missing")] {
+            let event = try await h.writer.appendAssistantMessage(
+                text: text, ctxHash: hash, usage: TokenUsage(prompt: 5, completion: 2), turn: "t_0001"
+            )
+            try h.projector.apply(event)
+        }
+
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        let ledger = try h.reader.readAll()
+        let payload = NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload)
+        XCTAssertEqual(payload.audit, NightlyAudit(checked: 3, unsupported: 3, citationsWrong: 1, snapshotMissing: 1))
+        XCTAssertEqual(payload.status, "ok")
+        XCTAssertEqual(payload.usage, NightlyUsage(prompt: 300, completion: 60, calls: 3))
+        // 抽检 prompt 带了快照里的召回 seq
+        let auditRequest = try XCTUnwrap(h.mock.requests.first { isTask($0, "抽检") })
+        let prompt = auditRequest.messages.last?.content ?? ""
+        XCTAssertTrue(prompt.contains("seq 3"))
+        XCTAssertTrue(prompt.contains("[2]"))
+        XCTAssertEqual(auditRequest.model, ModelCatalog.flash)
+        XCTAssertFalse(auditRequest.stream)
+    }
+
+    func testEmptyDayWritesOkWithoutModelCalls() async throws {
+        let h = try harness(handler: standardHandler())
+        _ = try await h.writer.appendSystem(op: "start")
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        XCTAssertEqual(h.mock.callCount, 0)
+        let ledger = try h.reader.readAll()
+        let payload = NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload)
+        XCTAssertEqual(payload.status, "ok")
+        XCTAssertEqual(payload.proposals, 0)
+        XCTAssertEqual(payload.episodes, 0)
+        XCTAssertEqual(payload.usage, NightlyUsage())
+        XCTAssertEqual(payload.audit, NightlyAudit())
+        XCTAssertEqual(payload.due, [])
+    }
+
+    // MARK: - 触发判定
+
+    func testNightlyScheduleDueDayBoundaries() throws {
+        func date(_ d: Int, _ hour: Int, _ minute: Int) -> Date {
+            var c = DateComponents()
+            c.calendar = Calendar(identifier: .gregorian)
+            c.timeZone = tz
+            c.year = 2026; c.month = 12; c.day = d; c.hour = hour; c.minute = minute
+            return c.date!
+        }
+        let biz = LedgerEvent(
+            seq: 2, ts: "2026-12-18T10:00:00.000+08:00", type: .userMessage, source: .user,
+            payload: UserMessagePayload(text: "早", channel: "s").json
+        )
+        let systemOnly = LedgerEvent(seq: 1, ts: "2026-12-18T09:00:00.000+08:00", type: .system, source: .system,
+                                     payload: SystemPayload(op: "start").json)
+
+        // 23:30 之前 → 候选昨天（12-17 无业务 → nil）
+        XCTAssertNil(NightlySchedule.dueDay(now: date(18, 20, 0), events: [systemOnly, biz], timeZone: tz))
+        XCTAssertNil(NightlySchedule.dueDay(now: date(18, 23, 29), events: [systemOnly, biz], timeZone: tz))
+        // 23:30 之后（含）→ 候选今天
+        XCTAssertEqual(NightlySchedule.dueDay(now: date(18, 23, 30), events: [systemOnly, biz], timeZone: tz), "2026-12-18")
+        XCTAssertEqual(NightlySchedule.dueDay(now: date(18, 23, 31), events: [systemOnly, biz], timeZone: tz), "2026-12-18")
+        // 次日 20:00 仍可补跑昨天 12-18
+        XCTAssertEqual(NightlySchedule.dueDay(now: date(19, 20, 0), events: [systemOnly, biz], timeZone: tz), "2026-12-18")
+        // 无业务事件（只有 system）→ nil
+        XCTAssertNil(NightlySchedule.dueDay(now: date(18, 23, 40), events: [systemOnly], timeZone: tz))
+        // 已有 ok / failed → nil
+        let ok = LedgerEvent(seq: 9, ts: "2026-12-18T23:40:00.000+08:00", type: .nightly, source: .nightly,
+                             payload: NightlyPayload(day: "2026-12-18", status: "ok").json)
+        XCTAssertNil(NightlySchedule.dueDay(now: date(18, 23, 50), events: [systemOnly, biz, ok], timeZone: tz))
+        let failed = LedgerEvent(seq: 9, ts: "2026-12-18T23:40:00.000+08:00", type: .nightly, source: .nightly,
+                                 payload: NightlyPayload(day: "2026-12-18", status: "failed", error: "x").json)
+        XCTAssertNil(NightlySchedule.dueDay(now: date(18, 23, 50), events: [systemOnly, biz, failed], timeZone: tz))
+    }
+}
+
+/// 全局递增的实体 id 计数器（测试内确定性）。
+private enum NightlyOrganizerTestsID {
+    private static let lock = NSLock()
+    private static var value = 0
+    static func next(prefix: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        value += 1
+        return prefix + String(format: "%04d", value)
+    }
+}

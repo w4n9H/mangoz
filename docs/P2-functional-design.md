@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P2（叙事与装配：六层投影 + 召回 + 夜间整理）
 
-> 状态：草案 v1 · 2026-12-18 · 进行中（P2.1 ✅ 2026-12-18 · P2.2–P2.6 ⏳）
+> 状态：草案 v1 · 2026-12-18 · 完成（P2.1–P2.6 ✅ 2026-12-18）
 > 前置：`docs/P0-functional-design.md` v1.1（D3 / D5 / D7 / D8 / D9）、`docs/P1-functional-design.md` v1（已落盘：Schema v1 九表 + `recall_fts`、`Projector` 只折 events / messages、`ContextAssembler` 占位 system、`AgentRuntime` 单回合、`ProjectionSync` 追平/重建、S/M/设置窗）；出处别名同 P0 §7（`[S]`/`[R]`/`[M]`/`[N]`/`[P]`/`[W]`/`[T]`/`[E]`/`[L]`/`[U]`/`[MX]`）。
 
 ## 1. 目标与验收
@@ -272,11 +272,11 @@ public struct RecallHit {
 | 步 | 内容 | 状态 |
 |---|---|---|
 | P2.1 | 底座与只读 spec：`MangoZKit/Bigram`；`mangoz/persona/constitution.md` + `seed.md` 落盘（8 条 / seed v0.2 要点照 `[P §01–§02]`）；`PersonaSpec`（sha256 门 / version / render / 输出契约）；启动门（AppModel + NSAlert）；单测：Bigram 两字词与中文切分、Persona 匹配 / 篡改抛 hashMismatch / 缺失抛 missing、stable ≤ 6k | ✅ 2026-12-18（95 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：Bigram 截断 → BigramTests 4 断言 + Persona 1 断言红，Persona sha 门改恒真 → 1 用例红；实机：篡改 seed.md 启动弹 NSAlert「MangoZ 没有启动 / seed.md 被改过 期望…实际… / 账本未被改动」→ 点「好」进程退出，`MANGOZ_HOME` 临时目录为空无 ledger/db/logs；`Contents/Resources/persona/` 两文件随包且 sha 与源码一致；无 session 退出走 `.terminateNow`） |
-| P2.2 | 事件 payload：`NarrativePayloads`（episode / nightly / growth / prospect / forget / correction 宽松解码 + `.json`）+ `LedgerWriter` 追加方法 + `RevisionState`；`NarrativePayloadTests`（往返、缺字段默认、未知字段忽略） | ⏳ 未开工 |
-| P2.3 | 投影折满九表 + FTS：`Projector` 折叠 §6 全表（含 `growth(apply)` 效果、`forget` 三档、`correction` 超集替换、`recall_fts` index/unindex）；`ProjectionSync.rebuildManual`；GoldenTests 扩全事件类型（逐步 == 重放，九表 + FTS 逐行相等；删库重建不调模型）；右键「重建投影」菜单 | ⏳ 未开工 |
-| P2.4 | 召回与证据：`RecallIndex` / `SQLiteRecallIndex` / `RecallPlanner`（§8.3）；`Narrative` 画像读模型；`RecallTests`（两字词 / 过滤 / 权重 / 孤儿 / 状态排除 / quote 240 / since-until / limit）+ `GroundingTests`（inference 0.4 标推断、不升格、assistant 证据 false 0.6、无源不渲染、seq 可查） | ⏳ 未开工 |
-| P2.5 | 装配升级：`ContextAssembler` 稳定层 +「# 当前画像」缓变层（上限 / 截断 / 空态）+【想起的事】召回块（带 seq / 标签 / 0 命中省略）+ blocks 五块；`AgentRuntime` 接 `Narrative` + `RecallPlanner`、写 `grounding`；M 气泡尾注 `§seq`；单测（稳定前缀逐字节不变、profile 排序与截断 ≤ 2k、blocks 正确、空画像文案） | ⏳ 未开工 |
-| P2.6 | 夜间整理：`NightlyOrganizer` 六步 + `NightlySchedule.dueDay` + App 钩子（boot / 回合后 / `MANGOZ_RUN_NIGHTLY=1`）；`NightlyTests`（同 day 幂等、失败写 failed 不吞、冻结跳提案、>3 截断、无 evidence / 孤儿 evidence 丢、分步幂等不重调模型、到期 expire + due、抽检入 audit、空日直接 ok、20:00/23:31 触发判定）；`NightlySchedule` FixedClock 测试；README 更新（P2 功能 / 已知限制 / 手测钩子） | ⏳ 未开工 |
+| P2.2 | 事件 payload：`NarrativePayloads`（episode / nightly / growth / prospect / forget / correction 宽松解码 + `.json`）+ `LedgerWriter` 追加方法 + `RevisionState`；`NarrativePayloadTests`（往返、缺字段默认、未知字段忽略） | ✅ 2026-12-18（`NarrativePayloadTests` 7 例绿 · xcodebuild warnings=0；反例红：`GrowthPayload` 解码 `evidence = []` → `testGrowthPayloadRoundTripAndDefaults` 1 失败，还原 `cmp` 一致） |
+| P2.3 | 投影折满九表 + FTS：`Projector` 折叠 §6 全表（含 `growth(apply)` 效果、`forget` 三档、`correction` 超集替换、`recall_fts` index/unindex）；`ProjectionSync.rebuildManual`；GoldenTests 扩全事件类型（逐步 == 重放，九表 + FTS 逐行相等；删库重建不调模型）；右键「重建投影」菜单 | ✅ 2026-12-18（`GoldenNarrativeTests` 5 例绿 · xcodebuild warnings=0；反例红：`applyGrowth` 状态 `accepted` 改 `proposed` → 2 用例失败（accepted + golden），还原 `cmp` 一致） |
+| P2.4 | 召回与证据：`RecallIndex` / `SQLiteRecallIndex` / `RecallPlanner`（§8.3）；`Narrative` 画像读模型；`RecallTests`（两字词 / 过滤 / 权重 / 孤儿 / 状态排除 / quote 240 / since-until / limit）+ `GroundingTests`（inference 0.4 标推断、不升格、assistant 证据 false 0.6、无源不渲染、seq 可查） | ✅ 2026-12-18（`RecallTests` 11 + `NarrativeTests` 5 例绿 · warnings=0；反例红：`RecallPlanner` 去掉 `row.status == "active"` → `RecallTests` 2 失败（superseded 仍返回），还原 `cmp` 一致） |
+| P2.5 | 装配升级：`ContextAssembler` 稳定层 +「# 当前画像」缓变层（上限 / 截断 / 空态）+【想起的事】召回块（带 seq / 标签 / 0 命中省略）+ blocks 五块；`AgentRuntime` 接 `Narrative` + `RecallPlanner`、写 `grounding`；M 气泡尾注 `§seq`；单测（稳定前缀逐字节不变、profile 排序与截断 ≤ 2k、blocks 正确、空画像文案） | ✅ 2026-12-18（`ContextAssemblerTests` 9 + `GroundingTests` 5 + `AgentRuntimeTests` 增例等共 133 用例绿 · xcodebuild warnings=0；反例红：召回标签「你说过」改「你说」→ 3 用例失败，还原 `cmp` 一致；未做 UI 实机——按 boss 口径 P2 不测 UI） |
+| P2.6 | 夜间整理：`NightlyOrganizer` 六步 + `NightlySchedule.dueDay` + App 钩子（boot / 回合后 / `MANGOZ_RUN_NIGHTLY=1`）；`NightlyTests`（同 day 幂等、失败写 failed 不吞、冻结跳提案、>3 截断、无 evidence / 孤儿 evidence 丢、分步幂等不重调模型、到期 expire + due、抽检入 audit、空日直接 ok、20:00/23:31 触发判定）；`NightlySchedule` FixedClock 测试；README 更新（P2 功能 / 已知限制 / 手测钩子） | ✅ 2026-12-18（`NightlyTests` 11 例绿 · 全量门禁 144 cases 绿 · xcodebuild warnings=0；反例红：`dueDay` 边界 `>=` 改 `>` → `testNightlyScheduleDueDayBoundaries` 1 失败，还原 `cmp` 一致；未做实机与真 Flash） |
 
 ## 11. 门禁与手测
 
