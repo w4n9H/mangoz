@@ -84,13 +84,6 @@ extension ChatMessage: Codable {
     }
 }
 
-public enum ModelCatalog {
-    /// 对话 / 工具 loop（P1 只用它）
-    public static let chat = "MiniMax-M4"
-    /// 心跳 / 夜间整理等批量小活（P4 起）
-    public static let flash = "MiniMax-M3.1-Flash"
-}
-
 public struct ModelRequest: Equatable, Sendable {
     public let model: String
     public let messages: [ChatMessage]
@@ -143,6 +136,8 @@ public enum ModelClientError: Error, Equatable, CustomStringConvertible {
     case emptyReply
     case invalidResponse(String)
     case missingImage(sha256: String)
+    case unknownModel(name: String)
+    case unsupportedThinking(model: String, level: String)
 
     public var description: String {
         switch self {
@@ -168,6 +163,10 @@ public enum ModelClientError: Error, Equatable, CustomStringConvertible {
             return "响应格式不对：\(message)"
         case .missingImage(let sha256):
             return "图片字节缺失（\(sha256.prefix(8))…）"
+        case .unknownModel(let name):
+            return "模型不在目录里：\(name)"
+        case .unsupportedThinking(let model, let level):
+            return "模型 \(model) 不支持思考档 \(level)"
         }
     }
 
@@ -196,6 +195,10 @@ public enum ModelClientError: Error, Equatable, CustomStringConvertible {
             return "响应格式不对"
         case .missingImage:
             return "图片字节缺失"
+        case .unknownModel:
+            return "模型不在目录里"
+        case .unsupportedThinking:
+            return "思考档不支持"
         }
     }
 }

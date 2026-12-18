@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P2b（模型与思考强度：按场景切模型）
 
-> 状态：草案 v1 · 2026-12-18 · 待开工（P2b.1–P2b.4 均未动）
+> 状态：进行中 · 2026-12-18 · P2b.1 ✅ / P2b.2–P2b.4 待做
 > 前置：`docs/P0-functional-design.md` v1.1（D8 路由 / D9 纪律）、`docs/P1-functional-design.md`（设置窗、Keychain、`MiniMaxClient`、`ModelClient` 协议）、`docs/P2-functional-design.md`（§8.2 装配 / §8.5 夜间整理 / §8.6 启动）；复用出处 `[MX]` 见 P0 §7（`~/Code/mangox/mangox/Models/ProviderPresets.swift`）。
 > 定位：**P2 的请求补丁**（与 P2a 的输入补丁并列）——不改账本结构、不改装配顺序、不改 `ModelClient` 协议形状；只让「每类调用用哪个模型、想多深」成为可配项并在快照里可还原。
 > 前提（2026-12-18 boss 确认）：**三个模型都在 MiniMax 官方同一端点、同一把 key 下可选**——`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`。`DeepSeek-Flash-1214` 是 MiniMax 官方部署的模型，**不是另一套 DeepSeek API、不新增 provider、不新增 key**。
@@ -12,7 +12,7 @@
 必须同时成立：
 1. **按场景独立路由**：`chat`（对话 + P3 起的工具 loop）/ `nightly`（夜间三次调用）/ `heartbeat`（P4 心跳判定，P2b 只落配置不调用）三场景各自 `{model, thinking}`；改一个不影响另外两个。
 2. **配置是账本事件**：每次改动追加 `system(op:"config", key:"models", value:…)` 一行，旧行不动；投影折到 `meta.models`，启动 / 重建 / 删库重放后读回同一份；改回原值也留一行。
-3. **模型目录 = MiniMax 官方三只**：`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`（设置窗这三个名字；实际请求的 model id、支持档位、思考参数名 **P2b.1 用真 key 探针实测后写进目录**，本文不编造）。同一端点 `https://api.minimaxi.com/v1`、同一把 key（Keychain `app.mangoz.minimax / apiKey`）。
+3. **模型目录 = MiniMax 官方三只**：展示名 `M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`，实际请求 id 实测为 `MiniMax-M4` / `DeepSeek-Flash` / `MiniMax-M3.1-Flash`（P2b.1 探针见 §4.1）；配置里 `model` 存请求 id。同一端点 `https://api.minimaxi.com/v1`、同一把 key（Keychain `app.mangoz.minimax / apiKey`）。
 4. **思考强度按模型生效**：`ThinkingLevel` 七个契约 token（`off/minimal/low/medium/high/xhigh/max`，同 `[MX] AgentTransport.swift:229–250`）里只展示该模型实测支持的档，不支持的档不出现；请求体字段名 / 取值由每模型编码表写对。
 5. **快照可回放**：`SnapshotDocument` 加 `thinking` / `request_params`（不含 key），`model` 沿用并写实际请求的 model id；旧快照缺字段可读（可选字段）。
 6. **思考不进账本**：`reasoning_content` 只在内存里（`ModelResponse.reasoning`），P3 tool loop 同回合内原样带回；账本 `assistant_message.text` 只有正文、快照 messages 只有正文；usage 照记。
@@ -60,19 +60,32 @@ mangoz/
 - `~/.mangoz/` 目录不变；新增的持久态只有 `meta.models`（投影，可重建；来源是账本 `system(op:"config")` 行）。
 - 模型目录（代码表，展示名来自设置窗三选一；请求 id / 档位 / 编码 P2b.1 实测填准）：
 
-| 展示名 | 角色 | 备注 |
-|---|---|---|
-| `M4` | 对话默认 | MiniMax 旗舰；P0/P2 里写的 `MiniMax-M4` 是候选 id，以实测为准 |
-| `DeepSeek-Flash-1214` | 夜间整理默认 | MiniMax 官方部署的 DeepSeek Flash（1214 版本）；不是 DeepSeek 直连、不走 DeepSeek key |
-| `M3.1-Flash` | 心跳判定默认 | P0/P2 里写的 `MiniMax-M3.1-Flash` 是候选 id，以实测为准 |
+| 展示名 | 请求 id（实测） | 支持思考档（实测） | 默认档 | 角色 |
+|---|---|---|---|---|
+| `M4` | `MiniMax-M4` | low / medium / high / xhigh / max | `medium` | 对话默认 |
+| `DeepSeek-Flash-1214` | `DeepSeek-Flash` | off / low / medium / high / xhigh / max | `low` | 夜间整理默认 |
+| `M3.1-Flash` | `MiniMax-M3.1-Flash` | low / medium / high / xhigh / max | `low` | 心跳判定默认 |
+
+- `DeepSeek-Flash-1214` 的 API id 就是 `DeepSeek-Flash`（`DeepSeek-Flash-1214` 实测返回 `unknown model`）；`DeepSeek-Flash-1214` 是展示名，不是请求值。
+- `off` 只有 `DeepSeek-Flash` 支持（编码 `reasoning_effort: "none"`，实测两次无 `reasoning_content`）；`MiniMax-M4` / `MiniMax-M3.1-Flash` 传关思考返回 400（`requires adaptive thinking`）。
+- `minimal` 服务端 allowed 列表未列（`allowed: low, medium, high, xhigh, max`；传 `minimal` 返回 200 但按服务端声明不纳入支持档）。
+
+### 4.1 P2b.1 探针读数（2026-12-18，真 key `app.mangoz.minimax / apiKey`）
+
+- `GET https://api.minimaxi.com/v1/models` → 11 只，含 `MiniMax-M4` / `DeepSeek-Flash` / `MiniMax-M3.1-Flash`。
+- `POST /v1/chat/completions`（`stream:false`，`reasoning_split:true`）三只均 200，`choices[0].message.reasoning_content` 有值、`content` 无 `think` 标签、`usage.completion_tokens_details.reasoning_tokens` 有计数。
+- 思考参数：字段名统一 `reasoning_effort`；`low/medium/high/xhigh/max` 三只都 200；`off` 报 `invalid reasoning_effort: "off" (allowed: low, medium, high, xhigh, max)`；`bogus` 报同款 400；`minimal` 返回 200 但不在 allowed 列表。
+- `DeepSeek-Flash` + `reasoning_effort:"none"` 两次 200、无 `reasoning_content`、`reasoning_tokens` 无；`thinking:{"type":"disabled"}` 也 200（未采用，统一用 `reasoning_effort`）。
+- `reasoning_split` 不传时三只当前也返回独立 `reasoning_content`（`MiniMax-M4` / `DeepSeek-Flash` 实测无 `think` 混排）；仍按 MangoX 口径作为固有参数固定带上，防厂商行为回退。
+- 旧候选 id `DeepSeek-Flash-1214` / `M4` / `M3.1-Flash` 均 400 `unknown model`。
 
 - 默认路由（沿用 D8 的「贵活 / 便宜活」并落到三只模型；狗粮后按成本 / 质量再调，改默认 = 改 `ModelRoutes.defaults`）：
 
 | 场景 | 默认模型 | 默认思考 | 用在哪 |
 |---|---|---|---|
-| `chat` | `M4` | 模型默认档（待探针定，倾向 `medium` 或 `high`） | P1/P2 对话；P3 工具 loop |
-| `nightly` | `DeepSeek-Flash-1214` | 低档 | P2 §8.5 三次调用（情景 / 提案 / 抽检） |
-| `heartbeat` | `M3.1-Flash` | 低档 / 关（待探针，优先选最低可用档） | P4 心跳「有事吗」31 次/天 |
+| `chat` | `M4` | `medium` | P1/P2 对话；P3 工具 loop |
+| `nightly` | `DeepSeek-Flash-1214` | `low` | P2 §8.5 三次调用（情景 / 提案 / 抽检） |
+| `heartbeat` | `M3.1-Flash` | `low`（该模型最低可用档） | P4 心跳「有事吗」31 次/天 |
 
 ## 5. 事件与配置折叠
 
@@ -80,12 +93,12 @@ mangoz/
 
 ```json
 {"op":"config","key":"models","value":{
-  "chat":{"model":"MiniMax-M4","thinking":"high"},
-  "nightly":{"model":"deepseek-flash-1214","thinking":"low"},
-  "heartbeat":{"model":"minimax-m3.1-flash","thinking":"low"}}}
+  "chat":{"model":"MiniMax-M4","thinking":"medium"},
+  "nightly":{"model":"DeepSeek-Flash","thinking":"low"},
+  "heartbeat":{"model":"MiniMax-M3.1-Flash","thinking":"low"}}}
 ```
 
-（上面 `value` 里的 model id 是示意候选，P2b.1 实测后写成实际 id 常量。）
+（`value.model` 存请求 id（`MiniMax-M4` / `DeepSeek-Flash` / `MiniMax-M3.1-Flash`）；展示名只给设置窗。）
 
 - 宽松解码：旧 `system` 行没有 `key` / `value` → 忽略；未知 `key` 忽略。`detail` 留空字符串。
 - 折叠（`Projector`）：`system(op:"config", key:"models")` → `meta['models'] = value 的确定性 JSON`（键序固定），同时 `events` 行照写。`rebuild` 逐条重放后 `meta.models` 回到最后一个配置；`ModelRoutes.load(projector)` 读不到就返回 `defaults`。
@@ -95,7 +108,7 @@ mangoz/
 ## 6. 请求与快照
 
 - `ModelRequest`：`model`、`messages`、`stream`（仍 `false`，P3 接 SSE 不改形状）、`thinking: ThinkingLevel?`（nil = 不传该参数，用服务端默认）、`sampling: JSONValue?`（MiniMax 固有参数，如 `{"reasoning_split":true}`——不传思考会混进正文 `[MX ProviderPresets.swift:20,90–97]`）。
-- 思考参数：`ThinkingEncoding` 按 model 给 `(field, value)`；字段名 / 取值 **P2b.1 探针实测**（MiniMax 对三只模型不一定同名同档）。探针结论写进表 + 单测；不猜。
+- 思考参数：`ThinkingEncoding` 按 model 给 `(field, value)`；P2b.1 实测三只统一 `reasoning_effort`，取值即档位 token，仅 `DeepSeek-Flash` 的 `off` 编码成 `"none"`（§4.1）。
 - 响应：`ModelResponse.reasoning: String?`（取 `message.reasoning_content`，无则 nil）；`AgentRuntime` 不写入账本、不写快照 messages；P3 tool loop 在同一回合内回传。
 - 异常沿用 P1 口径（401 → `unauthorized` 置 `keyRejected`、429、5xx、超时、空回复）；新增一条 `.unknownModel(name:)` 仅用于配置被绕过 / 目录缺项，`shortReason` 给「模型不在目录里」。
 - 快照文档：`SnapshotDocument` 加 `thinking: String?`、`request_params: JSONValue?`（旧文件缺字段解码为 nil）；`model` 写实际请求的 model id。`context_snapshot` 事件 payload 不变（hash / system_version / blocks）。
@@ -123,7 +136,7 @@ mangoz/
 
 | 步 | 内容 | 状态 |
 |---|---|---|
-| P2b.1 | 探针与目录：真 key 实测三只模型的准确请求 id（`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash` 在 API 里的 model 字段）、支持思考档、思考参数字段名与取值、`reasoning_content` 行为；结果写进 `ModelCatalog` / `ThinkingEncoding` 表 + `ModelCatalogTests` | ⏳ 未开工 |
+| P2b.1 | 探针与目录：真 key 实测三只模型的准确请求 id、支持思考档、思考参数字段名与取值、`reasoning_content` 行为（§4.1）；写入 `ModelCatalog.swift` / `ThinkingEncoding.swift` + `ModelCatalogTests`（6 例）/ `ThinkingEncodingTests`（8 例） | ✅ 2026-12-18 |
 | P2b.2 | Core 请求层：`ModelRequest.thinking / sampling`、`ModelResponse.reasoning`、请求体编码、错误映射（含 `.unknownModel`）；`ModelCatalogTests` + `ThinkingEncodingTests` + `MiniMaxClientTests` 扩展（请求体含思考字段 / `reasoning_split` / 不落 reasoning） | ⏳ 未开工 |
 | P2b.3 | 配置与投影：`ModelRoutes`（默认 / 校验 / load）+ `SystemPayload.config` + `Projector` 折 `meta.models` + Golden / 重建；`AgentRuntime` 用 `routes.chat`、快照新字段、旧快照兼容；`NightlyOrganizer` 用 `routes.nightly` | ⏳ 未开工 |
 | P2b.4 | 设置窗与 AppModel：三场景行（模型 + 思考）+ MiniMax key；`setRoute` 追加配置事件；实机手测 + README 更新 | ⏳ 未开工 |
@@ -145,11 +158,11 @@ mangoz/
 5. 不配 key：三只都不可用；发消息不落账，S 状态行「还没配 key（打开设置…）」。
 6. 错 key 401：设置窗状态点变红；换正确 key 保存后转绿。
 
-未验（P2b.1 开工前必做）：三只模型在 API 里的准确 model 字符串、支持思考档与参数名 / 取值、`reasoning_content` 行为；真 key 只需现有 MiniMax 一把。
+未验（P2b.1 已补，§4.1）：真 key 探针完成（模型 id / 支持档 / 参数名 / `reasoning_content`）；仍待：P2b.2–P2b.4 单测与手测（§9 列表）。
 
 ## 10. 已知风险 / 遗留
 
-- **模型 id / 档位是探针产物**：本文不写死；P2b.1 实测结果落表；若某只模型不带思考参数，就只在目录里把它标成「不支持思考」、UI 不显示强度下拉。
+- **模型 id / 档位是探针产物**：已实测落表（§4.1）；服务端改档位/下线模型时重跑探针改 `ModelCatalog` 一条表即可。
 - **默认搭配是暂定**：chat=`M4`、nightly=`DeepSeek-Flash-1214`、heartbeat=`M3.1-Flash`；成本 / 质量看 P7 记分卡再调，界面随时可改。
 - **切换不保证缓存命中**：换模型后该模型的 prefix cache 是冷的（稳定层字节不变但服务端缓存按模型计），首轮会慢 / 贵一点；提示文案已写清。
 - **`reasoning_split` 是 MiniMax 固有参数**：放 `sampling`，由 `MiniMaxClient` 写进请求体；不传给调用方。
