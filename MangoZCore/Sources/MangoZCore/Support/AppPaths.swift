@@ -33,11 +33,21 @@ public enum AppPaths {
         root.appending(path: "cache", directoryHint: .isDirectory)
     }
 
+    /// `blobs/`：图片等大对象，文件名 = sha256（P2a §4）。
+    public static func blobsDirectory(root: URL) -> URL {
+        root.appending(path: "blobs", directoryHint: .isDirectory)
+    }
+
+    /// `cache/speech/`：语音临时录音（识别成功即删 / 启动清理；永不进账本）。
+    public static func speechCacheDirectory(root: URL) -> URL {
+        cacheDirectory(root: root).appending(path: "speech", directoryHint: .isDirectory)
+    }
+
     public static func lockFile(root: URL) -> URL {
         root.appending(path: ".lock")
     }
 
-    /// 启动时建齐 P1 用到的空目录（幂等）。`blobs/` 归 P2a、`backup/` 归 P5。
+    /// 启动时建齐数据目录（幂等）。`backup/` 归 P5。
     public static func prepare(root: URL) throws {
         for dir in [
             ledgerDirectory(root: root),
@@ -45,6 +55,7 @@ public enum AppPaths {
             databaseDirectory(root: root),
             logsDirectory(root: root),
             cacheDirectory(root: root),
+            blobsDirectory(root: root),
         ] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }

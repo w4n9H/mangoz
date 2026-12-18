@@ -1,13 +1,86 @@
 import Foundation
 
-/// 一条对话消息（发给模型的形状，OpenAI 兼容 `{role, content}`）。
-public struct ChatMessage: Codable, Equatable, Sendable {
+/// 快照 / 账本里的图片引用（不存 base64）。
+public struct ChatImageRef: Codable, Equatable, Sendable {
+    public let sha256: String
+    public let bytes: Int
+    public let mime: String
+
+    public init(sha256: String, bytes: Int, mime: String) {
+        self.sha256 = sha256
+        self.bytes = bytes
+        self.mime = mime
+    }
+
+    public init(blob: BlobRef) {
+        self.sha256 = blob.sha256
+        self.bytes = blob.bytes
+        self.mime = blob.mime
+    }
+}
+
+/// 一条消息上的图片：`ref` 进快照；`data` / `mime` 是发送前从 blob 派生的字节（仅内存，不参与 Codable / hash）。
+public struct ChatImage: Equatable, Sendable {
+    public let ref: ChatImageRef
+    public let data: Data?
+    /// 发送字节的 mime（原图 HEIC 派生 JPEG 时与 ref.mime 不同）
+    public let mime: String?
+
+    public init(ref: ChatImageRef, data: Data? = nil, mime: String? = nil) {
+        self.ref = ref
+        self.data = data
+        self.mime = mime
+    }
+
+    public var wireMIME: String { mime ?? ref.mime }
+}
+
+/// 一条对话消息（发给模型的形状：无图时 OpenAI 兼容 `{role, content}`；带图时请求编成多模态 parts，P2a）。
+public struct ChatMessage: Equatable, Sendable {
     public let role: String
     public let content: String
+    public let image: ChatImage?
 
-    public init(role: String, content: String) {
+    public init(role: String, content: String, image: ChatImage? = nil) {
         self.role = role
         self.content = content
+        self.image = image
+    }
+
+    public var imageRef: ChatImageRef? { image?.ref }
+
+    public func withImageData(_ data: Data, mime: String) -> ChatMessage {
+        guard let image else { return self }
+        return ChatMessage(
+            role: role, content: content,
+            image: ChatImage(ref: image.ref, data: data, mime: mime)
+        )
+    }
+}
+
+extension ChatMessage: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case role, content, image
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        role = try container.decode(String.self, forKey: .role)
+        content = try container.decode(String.self, forKey: .content)
+        if let ref = try container.decodeIfPresent(ChatImageRef.self, forKey: .image) {
+            image = ChatImage(ref: ref)
+        } else {
+            image = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(role, forKey: .role)
+        try container.encode(content, forKey: .content)
+        if let ref = image?.ref {
+            try container.encode(ref, forKey: .image)
+        }
     }
 }
 
@@ -69,6 +142,7 @@ public enum ModelClientError: Error, Equatable, CustomStringConvertible {
     case transport(String)
     case emptyReply
     case invalidResponse(String)
+    case missingImage(sha256: String)
 
     public var description: String {
         switch self {
@@ -92,6 +166,8 @@ public enum ModelClientError: Error, Equatable, CustomStringConvertible {
             return "模型回了空内容"
         case .invalidResponse(let message):
             return "响应格式不对：\(message)"
+        case .missingImage(let sha256):
+            return "图片字节缺失（\(sha256.prefix(8))…）"
         }
     }
 
@@ -118,6 +194,8 @@ public enum ModelClientError: Error, Equatable, CustomStringConvertible {
             return "回了空内容"
         case .invalidResponse:
             return "响应格式不对"
+        case .missingImage:
+            return "图片字节缺失"
         }
     }
 }

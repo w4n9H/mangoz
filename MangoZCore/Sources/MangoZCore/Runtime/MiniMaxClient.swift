@@ -102,7 +102,33 @@ public struct MiniMaxClient: ModelClient {
     // MARK: - 编码 / 解析
 
     private static func encodeBody(_ request: ModelRequest) throws -> Data {
-        let body = RequestBody(model: request.model, stream: request.stream, messages: request.messages)
+        let messages: [JSONValue] = try request.messages.map { message in
+            guard let image = message.image else {
+                return .object([
+                    "role": .string(message.role),
+                    "content": .string(message.content),
+                ])
+            }
+            guard let data = image.data else {
+                throw ModelClientError.missingImage(sha256: image.ref.sha256)
+            }
+            let dataURL = "data:\(image.wireMIME);base64,\(data.base64EncodedString())"
+            return .object([
+                "role": .string(message.role),
+                "content": .array([
+                    .object(["type": .string("text"), "text": .string(message.content)]),
+                    .object([
+                        "type": .string("image_url"),
+                        "image_url": .object(["url": .string(dataURL)]),
+                    ]),
+                ]),
+            ])
+        }
+        let body: JSONValue = .object([
+            "model": .string(request.model),
+            "stream": .bool(request.stream),
+            "messages": .array(messages),
+        ])
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(body)
