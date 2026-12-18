@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var hasStoredKey = false
     /// 最近一次发消息因 401 被拒（设置窗状态行显示「校验失败」）
     @Published private(set) var keyRejected = false
+    /// 三场景路由（P2b）：从投影 meta.models 读回，设置窗改动即写配置事件折库
+    @Published private(set) var routes: ModelRoutes = .defaults
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
@@ -281,8 +283,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 设置窗改某个场景的路由：校验 → 追加 `system(config, models)` 事件 → 折库 → 发布新路由。
+    /// 成功返回 nil；失败返回该行下方小字（校验不过不 append）。同值不改不写事件。
+    func setRoute(
+        _ scene: ModelRoutes.Scene, model modelID: String, thinking: ThinkingLevel
+    ) async -> String? {
+        let route = ModelRoute(model: modelID, thinking: thinking)
+        guard route.validate() else { return "这个模型不支持这个思考档" }
+        var next = routes
+        next[scene] = route
+        guard next != routes else { return nil }
+        guard let session else { return "还没准备好，稍后再试" }
+        let previous = routes
+        routes = next
+        do {
+            let event = try await session.writer.appendSystemConfig(key: "models", value: next.json)
+            try session.projector.apply(event)
+            routes = ModelRoutes.load(projector: session.projector)
+            return nil
+        } catch {
+            if routes == next { routes = previous }
+            NSLog("MangoZ save route failed: \(error)")
+            return "没存上：\(Self.shortReason(error))"
+        }
+    }
+
     func refreshFromProjection() {
         guard let session else { return }
+        routes = ModelRoutes.load(projector: session.projector)
         let rows = (try? session.projector.messages()) ?? []
         messages = rows
         if let last = rows.last(where: { $0.role == "assistant" }) {

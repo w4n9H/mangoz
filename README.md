@@ -2,7 +2,7 @@
 
 个人助理的原生 macOS 外壳（SwiftUI + AppKit）。三代关系：MangoX（AI 工作台）→ MangoY（画布 / 知识库）→ **MangoZ（常驻个人助理）**。
 
-当前阶段：**P2 + P2a 完成**（叙事层：六层投影 + 召回 + 夜间整理；输入补丁：语音转写进草稿 + 图片 blob 多模态理解），在 P1 骨架（S 小窗 / M 面板 / 设置窗 / 账本 + 投影 + 单回合对话）之上。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
+当前阶段：**P2 + P2a + P2b 完成**（叙事层：六层投影 + 召回 + 夜间整理；输入补丁 P2a：语音转写进草稿 + 图片 blob 多模态理解；请求补丁 P2b：按场景切模型 + 思考强度），在 P1 骨架（S 小窗 / M 面板 / 设置窗 / 账本 + 投影 + 单回合对话）之上。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
 
 ## 构建与门禁
 
@@ -39,6 +39,15 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **多模态请求与快照**：当前轮与最近 10 轮历史带图消息编成 OpenAI 兼容 content parts（`text` + `image_url` data URL），发送字节在内存派生（PNG / GIF / WebP 且 ≤1536 透传，其余 JPEG q0.8、长边 ≤1536）；快照只存 blob 引用、不写 base64；缺 blob 气泡显示「缺 blob」虚线框，历史消息降级为文本 +「（图已不在：<sha8>）」且整轮不失败。
 - **历史数据**：旧账本 / 旧快照 / v1 库照常读，schema 自动升 v2；删库重建从账本与 `blobs/` 还原引用；图片不进 `recall_fts`（无 OCR）。
 
+## 已实现（P2b 增量）
+
+- **模型与思考**：设置窗上方沿用 MiniMax key，下方三场景「模型与思考」——对话 / 夜间整理 / 心跳判定各选 `{模型, 思考档}`；模型目录 3 只（实测请求 id `MiniMax-M4` / `DeepSeek-Flash` / `MiniMax-M3.1-Flash`，展示名 `M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`）；思考档按模型支持的子集（`low/medium/high/xhigh/max`；仅 `DeepSeek-Flash` 多一个 `off` → `reasoning_effort:"none"`）；换模型时当前档不支持则回落该模型默认档并随同一次事件写入。
+- **配置事件**：设置窗改动即追加 `system(op:"config", key:"models", value:{chat, nightly, heartbeat})` 一行（旧行不动、改回原值也留行、同值不写），`Projector` 折到 `meta.models`（确定性 JSON；非法 / 未知 key / 旧 `system` 行忽略），重启与删库重放后读回同一份；读取缺省回落默认（对话 `M4/medium`、夜间整理 `DeepSeek-Flash/low`、心跳判定 `M3.1-Flash/low`）。
+- **请求**：`ModelRequest` 带 `thinking` / `sampling`（`reasoning_split:true` 固定带上），三只同一端点同一把 key；`reasoning_content` 只进 `ModelResponse.reasoning`（内存），不进正文 / 账本 / 快照；模型不在目录抛 `.unknownModel`、档位不支持抛 `.unsupportedThinking`，都不发请求；路由到的模型失败（401/404/429/超时/空回复）直接失败不自动换模型。
+- **夜间整理**：三次调用（情景 / 提案 / 抽检）按 `routes.nightly`，一次运行内共用同一档；单回合按 `routes.chat`。
+- **快照**：`SnapshotDocument` 加 `thinking` / `request_params`（与请求体同源，不含 key），`model` 写实际请求 id；旧快照缺字段照常读；旧快照无新键不重写。
+- **手测范围**：设置窗三场景下拉切换 / 配置事件落账 / `meta.models` / 重启回读 / 思考档回落已用 DEBUG 包实机点验；GUI 真发请求与 401/无 key 交互沿用 P1/P2a 路径未重测。
+
 ## 已知限制（P2a 明确不做）
 
 - 一条消息只带一张图；无 TTS / 语音输出 / 实时通话 / VAD；无图片 OCR、自动描述、图片文字进 FTS；blob 无 GC / 孤儿回收（导出包带不带 blobs 属 P5）；无 `language` 设置（ASR 自动语种）。
@@ -47,7 +56,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 
 ## 已知限制（P2 明确不做）
 
-- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 → P3；按场景切模型 / 思考强度 → P2b（ASR / 图片 P2a 已完成）。
+- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 → P3（生图工具也在 P3）；按场景切模型 / 思考强度 P2b 已完成。
 - 夜间整理真 Flash 的实际输出 JSON 稳定性未实机验证（mock 覆盖解析路径，手测第 8 项可选）。
 - P2 系列不要求 UI 相关测试；本轮只跑单测 + 构建门禁。
 

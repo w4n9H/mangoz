@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P2b（模型与思考强度：按场景切模型）
 
-> 状态：进行中 · 2026-12-18 · P2b.1 ✅ / P2b.2 ✅ / P2b.3 ✅ / P2b.4 待做
+> 状态：完成（P2b.1–P2b.4 ✅ 2026-12-18）
 > 前置：`docs/P0-functional-design.md` v1.1（D8 路由 / D9 纪律）、`docs/P1-functional-design.md`（设置窗、Keychain、`MiniMaxClient`、`ModelClient` 协议）、`docs/P2-functional-design.md`（§8.2 装配 / §8.5 夜间整理 / §8.6 启动）；复用出处 `[MX]` 见 P0 §7（`~/Code/mangox/mangox/Models/ProviderPresets.swift`）。
 > 定位：**P2 的请求补丁**（与 P2a 的输入补丁并列）——不改账本结构、不改装配顺序、不改 `ModelClient` 协议形状；只让「每类调用用哪个模型、想多深」成为可配项并在快照里可还原。
 > 前提（2026-12-18 boss 确认）：**三个模型都在 MiniMax 官方同一端点、同一把 key 下可选**——`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`。`DeepSeek-Flash-1214` 是 MiniMax 官方部署的模型，**不是另一套 DeepSeek API、不新增 provider、不新增 key**。
@@ -116,20 +116,20 @@ mangoz/
 
 ## 7. 交互规格（设置窗重做）
 
-- 窗口：标准 `NSWindow`（P1.7 同款 `.titled,.closable` + `titlebarAppearsTransparent` + 纸色底），内容约 460 × 约 360（窗框 +28 标题栏）；单实例复用；ESC / 关闭按钮关闭。尺寸以最终控件高度定，样式照 `Theme.swift` tokens。
-- **区块 1 · 模型与思考**（即时保存，无保存按钮）：三行，一行一个场景：
+- 窗口：标准 `NSWindow`（P1.7 同款 `.titled,.closable` + `titlebarAppearsTransparent` + 纸色底），内容 460 × 364（窗框 +28 标题栏）；单实例复用；ESC / 关闭按钮关闭。样式照 `Theme.swift` tokens。
+- **上方 · MiniMax API key**（沿用 P1.7）：SecureField + 状态点（已配绿 / 未配灰 / 校验失败红）+ 保存按钮；保存成功清空输入、状态点变绿；401 置红；空串拒绝；`MANGOZ_SKIP_KEYCHAIN=1` 继续有效。
+- **下方 · 模型与思考**（即时保存，无保存按钮）：三行，一行一个场景：
 
   | 场景 | 模型（下拉，三选一） | 思考强度（下拉，仅该模型支持档） |
   |---|---|---|
-  | 对话 | M4 / DeepSeek-Flash-1214 / M3.1-Flash | 关 / 低 / 中 / 高 / …（该模型支持档） |
+  | 对话 | M4 / DeepSeek-Flash-1214 / M3.1-Flash | 该模型支持档（见 §4） |
   | 夜间整理 | 同上 | 同上 |
   | 心跳判定 | 同上 | 同上 |
 
   - 切到某模型后，思考下拉按该模型支持档重建（当前强度不在新模型支持档里 → 回落到该模型默认档并随同一次配置事件写下去）。
   - 改动 → 校验 → `AppModel.setRoute(scene:model:thinking:)` → 追加 `system(config)` 折库 → 下一回合 / 下一晚生效；写失败在该行下方小字说明（不吞）。
-  - 没配 key 时三行仍显示当前选择，区块底部一行提示「还没配 key，先在上面填 MiniMax key」（灰）。
+  - 没配 key 时三行仍显示当前选择，区块底部一行提示「还没配 key，先在上面填 MiniMax key」（灰；key 区在上方）。
   - 底注一行：`思考强度影响延迟和用量；对话更换模型不影响她记得的东西。`
-- **区块 2 · MiniMax API key**：沿用 P1.7——SecureField + 状态点（已配绿 / 未配灰 / 校验失败红）+ 保存按钮；保存成功清空输入、状态点变绿；401 置红；空串拒绝；`MANGOZ_SKIP_KEYCHAIN=1` 继续有效。
 - M 面板 / S 小窗 / 气泡尾注 `§seq` 不改；不加模型 pill。
 
 ## 8. 分步与状态
@@ -139,7 +139,7 @@ mangoz/
 | P2b.1 | 探针与目录：真 key 实测三只模型的准确请求 id、支持思考档、思考参数字段名与取值、`reasoning_content` 行为（§4.1）；写入 `ModelCatalog.swift` / `ThinkingEncoding.swift` + `ModelCatalogTests`（6 例）/ `ThinkingEncodingTests`（8 例） | ✅ 2026-12-18 |
 | P2b.2 | Core 请求层：`ModelRequest.thinking / sampling`、`ModelResponse.reasoning`、请求体编码（`ThinkingEncoding.wireParams` 与快照同源）、错误映射（`.unknownModel` / `.unsupportedThinking`）；`MiniMaxClientTests` 扩 8 例（请求体含思考字段 / `reasoning_split` / reasoning 不进正文 / 404·401 只打一次） | ✅ 2026-12-18 |
 | P2b.3 | 配置与投影：`ModelRoutes.swift` + `SystemPayload.key/value` + `LedgerWriter.appendSystemConfig` + `Projector` 折 `meta.models`（只认校验通过的 models 配置）；`SnapshotDocument` 加 `thinking` / `request_params`（旧文档兼容）；`AgentRuntime` 用 `routes.chat` + 快照新字段；`NightlyOrganizer` 用 `routes.nightly`（三次共用一次读定）；`ModelRoutesTests` 15 例 + `SnapshotStoreTests` 扩 2 例 + `NightlyTests` 扩 2 例（存量为默认 nightly 改 `DeepSeek-Flash/low`） | ✅ 2026-12-18 |
-| P2b.4 | 设置窗与 AppModel：三场景行（模型 + 思考）+ MiniMax key；`setRoute` 追加配置事件；实机手测 + README 更新 | ⏳ 未开工 |
+| P2b.4 | 设置窗与 AppModel：`SettingsView` 重做（上：MiniMax key；下：三场景「模型与思考」下拉，改动即保存、换模型思考档回落并随同事件写入、写失败行下小字）；`AppModel.routes` + `setRoute`（乐观更新，成功按投影回读）；`SettingsWindow` 内容 460×364；实机手测（见 §9 手测记录）+ README 更新 | ✅ 2026-12-18 |
 
 ## 9. 门禁与手测
 
@@ -150,15 +150,15 @@ mangoz/
 - 快照：新文档含 model / thinking / params；旧文档（无字段）解码成功；`reasoning_content` 不出现在快照 messages 与 `assistant_message` payload。
 - 不降级：路由模型 404 / 401 直接失败，不出现第二个模型请求（mock 断言只打了一次）。
 
-手测：
-1. 设置窗：三场景行 + MiniMax key 显示正常（约 460 宽不挤）；默认路由为 `M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`。
-2. 把「对话」切到 `DeepSeek-Flash-1214`：账本多一行 `system(config)`；发一句成功回复；`snapshots/` 新文件 `model` / `thinking` 对得上；`meta.models` 已是新值。
-3. 退出重启 / 删 `db/mangoz.sqlite` 重启：设置窗仍显示切后的路由（从 `meta.models` 读回；重建后一致）。
-4. 思考档：切换模型后不支持的档不出现 / 回落默认档并落一行配置；请求体按 P2b.1 实测字段带上正确值（日志只打 model + thinking，不打 key）。
-5. 不配 key：三只都不可用；发消息不落账，S 状态行「还没配 key（打开设置…）」。
-6. 错 key 401：设置窗状态点变红；换正确 key 保存后转绿。
+手测（2026-12-18，DEBUG 包 + 临时 `MANGOZ_HOME`）：
+1. ✅ 设置窗：`MANGOZ_SHOW_SETTINGS=1` 截图确认 460×364 内容不挤；上 key 区 / 下三场景行；默认 `M4/中`、`DeepSeek-Flash-1214/低`、`M3.1-Flash/低`。
+2. ⚠️ 部分：模拟点击把「对话」切到 `DeepSeek-Flash-1214` → 账本多一行 `system(config)`（三类场景全量写入）、`meta.models` 同步；真实模型回复 + 新快照 `model/thinking` 由 `ModelRoutesTests` 的 `AgentRuntime` mock 用例覆盖（真 key 请求体由 §4.1 探针等价验证）；**未在 GUI 发真请求**（避免重签名钥匙串授权弹窗）。
+3. ✅ 重启同 `MANGOZ_HOME`：设置窗仍显示 `DeepSeek-Flash-1214/高`（从 `meta.models` 回读）；删库重放由 `ModelRoutesTests.testRebuildReplaysConfigToSameMetaAndSurvivesDbDeletion` 覆盖。
+4. ✅ 思考档联动：`DeepSeek-Flash` 选「关」落账 `thinking:"off"` → 切回 `M4` 自动回落 `medium` 并同一行配置事件写入；`DeepSeek` 支持档下拉 6 项（关 + low..max）。
+5. ⚠️ 未手测：不配 key 时发送不落账沿用 P1/P2a 口径（代码路径未改）；UI 灰字提示已截图确认。
+6. ⚠️ 未手测：错 key 401 状态点变红沿用 P1.7（代码路径未改）。
 
-未验（P2b.1 已补，§4.1）：真 key 探针完成（模型 id / 支持档 / 参数名 / `reasoning_content`）；仍待：P2b.2–P2b.4 单测与手测（§9 列表）。
+未验：P2b 手测 2 的 GUI 真发请求、5、6（均为 P1/P2a 旧路径或真 key 交互，非 P2b 新增逻辑）；单测覆盖目录/编码/配置/投影/快照/运行时/夜间调用/不降级。
 
 ## 10. 已知风险 / 遗留
 

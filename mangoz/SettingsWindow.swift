@@ -23,7 +23,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private func makeWindow() {
         let root = AnyView(SettingsView().environmentObject(model))
         let host = NSHostingView(rootView: root)
-        let size = NSSize(width: 380, height: 176)
+        let size = NSSize(width: 460, height: 364)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable],
