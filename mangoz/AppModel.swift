@@ -9,6 +9,8 @@ final class AppModel: ObservableObject {
         case ready
         /// 已有实例持有 `.lock`：调用方激活旧实例并退出本进程，不写账
         case alreadyRunning
+        /// 人格文件校验失败（缺文件 / sha256 对不上 / 缺版本标记）：不抢锁、不写账、不建库
+        case personaInvalid(String)
         case failed
     }
 
@@ -26,8 +28,13 @@ final class AppModel: ObservableObject {
     private var session: AppSession?
     private var runtime: AgentRuntime?
     private var booted = false
+    /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
+    private(set) var persona: PersonaSpec?
 
     var isWriting: Bool { status == .writing }
+
+    /// 启动门没过 / 锁被占时没有 session：退出不走异步 shutdown（P2 §8.6）
+    var hasOpenSession: Bool { session != nil }
 
     var statusText: String { status.text }
 
@@ -50,10 +57,23 @@ final class AppModel: ObservableObject {
         settingsTick &+= 1
     }
 
-    /// 启动流程（P1 §6）：锁 → 修尾 → 取号 → 写 system(start) → 开库追平 → 装运行时。
+    /// 启动流程（P1 §6 / P2 §8.6）：校验 persona → 锁 → 修尾 → 取号 → 写 system(start) → 开库追平 → 装运行时。
     func boot() async -> BootOutcome {
         guard !booted else { return session != nil ? .ready : .failed }
         booted = true
+        let persona: PersonaSpec
+        do {
+            persona = try Self.loadPersona()
+        } catch let error as PersonaSpecError {
+            NSLog("MangoZ boot failed (persona): \(error.description)")
+            status = .offline
+            return .personaInvalid(error.description)
+        } catch {
+            NSLog("MangoZ boot failed (persona): \(error)")
+            status = .offline
+            return .personaInvalid("\(error)")
+        }
+        self.persona = persona
         let root: URL = ProcessInfo.processInfo.environment["MANGOZ_HOME"].map {
             URL(fileURLWithPath: $0, isDirectory: true)
         } ?? AppPaths.defaultRoot
@@ -188,6 +208,19 @@ final class AppModel: ObservableObject {
     private static func shortReason(_ error: Error) -> String {
         if let error = error as? ModelClientError { return error.shortReason }
         return "出错了"
+    }
+
+    /// 人格文件从 App bundle 的 `Contents/Resources/persona/` 读；DEBUG 可用 `MANGOZ_PERSONA_DIR`
+    /// 指到临时目录（手测篡改 / 缺文件不启动，不动正式包）。
+    private static func loadPersona() throws -> PersonaSpec {
+        #if DEBUG
+        if let override = ProcessInfo.processInfo.environment["MANGOZ_PERSONA_DIR"], !override.isEmpty {
+            return try PersonaSpec.load(
+                directory: URL(fileURLWithPath: override, isDirectory: true)
+            )
+        }
+        #endif
+        return try PersonaSpec.bundled()
     }
 
     /// 只在 DEBUG 手测 / 截图时可用 `MANGOZ_SKIP_KEYCHAIN=1` 跳过钥匙串读取（避免重签名后的系统授权弹窗挡住 UI）。

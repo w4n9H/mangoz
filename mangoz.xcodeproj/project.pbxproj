@@ -21,6 +21,7 @@
 		A10000000000000000000028 /* PanelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000024 /* PanelController.swift */; };
 		A1000000000000000000002B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000029 /* SettingsView.swift */; };
 		A1000000000000000000002C /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000002A /* SettingsWindow.swift */; };
+		A10000000000000000000031 /* persona in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* persona */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,6 +38,7 @@
 		A10000000000000000000024 /* PanelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelController.swift; sourceTree = "<group>"; };
 		A10000000000000000000029 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A1000000000000000000002A /* SettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindow.swift; sourceTree = "<group>"; };
+		A10000000000000000000030 /* persona */ = {isa = PBXFileReference; lastKnownFileType = folder; path = persona; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -83,6 +85,7 @@
 				A10000000000000000000024 /* PanelController.swift */,
 				A10000000000000000000029 /* SettingsView.swift */,
 				A1000000000000000000002A /* SettingsWindow.swift */,
+				A10000000000000000000030 /* persona */,
 			);
 			path = mangoz;
 			sourceTree = "<group>";
@@ -154,6 +157,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000031 /* persona in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

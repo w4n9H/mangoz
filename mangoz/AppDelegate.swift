@@ -26,9 +26,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .alreadyRunning:
             activateExistingInstance()
             NSApp.terminate(nil)
+        case .personaInvalid(let reason):
+            presentPersonaFailure(reason)
         case .ready, .failed:
             installUI()
         }
+    }
+
+    /// 人格文件校验失败：说清对不上的文件 / 原因，不抢锁、不写账、不建库（P2 §8.6）。
+    private func presentPersonaFailure(_ reason: String) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "MangoZ 没有启动"
+        alert.informativeText = "人格文件校验失败：\(reason)\n\n账本未被改动。请恢复或重新安装应用后再打开。"
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+        NSApp.terminate(nil)
     }
 
     private func installUI() {
@@ -141,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 退出
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if shutdownStarted { return .terminateNow }
+        if shutdownStarted || !model.hasOpenSession { return .terminateNow }
         shutdownStarted = true
         Task { @MainActor in
             await model.shutdown()
