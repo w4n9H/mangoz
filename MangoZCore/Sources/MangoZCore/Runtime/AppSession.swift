@@ -46,6 +46,8 @@ public final class AppSession: @unchecked Sendable {
         clock: Clock = SystemClock(),
         idGen: IDGen = IDGen()
     ) async throws -> AppSession {
+        // P3.1：工具目录启动校验（重名 / schema / gate 与 effect 相容 / 禁名）；不合法不抢锁、不写账
+        try ToolRegistry.assert()
         try AppPaths.prepare(root: root)
         let lock = try InstanceLock(url: AppPaths.lockFile(root: root))
         do {

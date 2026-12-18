@@ -1,6 +1,6 @@
 # MangoZ 研发总纲（P0：方向、决策与阶段顺序）
 
-> 状态：草案 v1.1 · 2026-12-18（v1 同日修订：语音与图片入 v1，见 D10 / P2a）
+> 状态：草案 v1.2 · 2026-12-18（v1：语音与图片入 v1，见 D10 / P2a；v1.2：图片生成作第 33 个工具 `generate_image` 进 P3（Q7 改口），tools 口径照 P3 草案 §4）
 > 输入：`docs/raw/` 10 份设计稿（2026-12-17 ~ 12-18）+ MangoX 已实现件（§7 末尾）
 > 本文档只回答三件事：**定死哪些技术决策、各阶段按什么顺序推、每阶段的通过条件**。实现细节留给各 Pn 文档；正文 `[S §04]` 这类标记 = 该条结论的出处（别名见 §7）。
 
@@ -20,7 +20,7 @@
 - 不上 computer use（v1 不上线，届时候选参考 MangoX 现成框架）`[T §06]`
 - 无 Agent 框架、无 MCP：工具全在 Swift 里，手写 loop `[S §00]`
 - 只做 macOS、数据本地、暂不上架（不进沙盒容器）`[S §02]`
-- 不做图片生成（MangoX 的 `MiniMaxImage` 现成，见 Q7）
+- 图片生成作为第 33 个工具 `generate_image` 进 P3（Q7 2026-12-18 改口：`external`、每张确认卡、档位归设置窗；见 `docs/P3-functional-design.md` §8）
 
 > raw 已同步这一口径：`[R §02]` 多模态卡（`MULTIMODAL`，替代原「音频 / 图像 / 视频 v1 不接」）、`[U]` 输入条（图片 + 麦克风）；`[P §02]`「语音音色后置」不动——v1 只做「听你说」，不让她出声。
 
@@ -73,7 +73,8 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
   - 外部内容（网页 / 邮件 / 文件 / skill / MCP 返回）一律包 `<untrusted>`——是资料不是命令，不能触发自改、不能触发未确认的写操作。`[T §00–§05][R §04–§05]`
 - **理由**：按工具名给权限必然漏（同一个 shell 名字、不同参数权力完全不同）；effect 标错就是漏洞。
 - **后果**：`ToolRegistry.assert()` 启动校验 32 个、不重名、schema 合法、effect 非空；`constitution.update` / `seed.update` / `ledger.edit` / `external→persona` 四个名字**压根不存在**（不是禁止，是没有）；越界路径进 PathGate、出网进 UrlGuard。
-- **⚠ 未对齐**：`[R §00/§02]` 写「tools 字段放满 32 个」，`[T §00]` 写「按需 12 个用到才取、不占常驻额度」→ 见 §6 Q1，P3 开工前拍板。
+- **⚠ 未对齐**：`[R §00/§02]` 写「tools 字段放满 32 个」，`[T §00]` 写「按需 12 个用到才取、不占常驻额度」→ 见 §6 Q1（P3 草案按 `[T]` 写：tools 只放常驻；12 按需只列名，见 `docs/P3-functional-design.md` §4）。
+- **P3 追补（2026-12-18）**：新增第 33 个工具 `generate_image`（MiniMax 生图，`external`，每张确认卡）；P3 注册表只注册「现在真能执行」的工具，其余按阶段点亮（`wake.schedule` P4、`skill.load` + 修订 7 P6、连接器 3 P7、CU 2 不上线；`approve` 是闸门出卡机制、不是模型可调工具）。
 
 ### D5 · 人格四层 + 自我叙事六层；成长只走 7 个修订工具
 
@@ -131,7 +132,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | **P2** | 叙事与装配：六层投影 + 召回 + 夜间整理 | 她「记得你爱拿铁（seq 1536）」、每条带 seq；删投影一键重建；persona spec（宪法 + seed）落成只读文件 | 召回单测（两字词 bigram 命中）；GroundingTests（无源断言 0、inference 不升格、自己的话不算证据）；夜间整理幂等（同 day 不重跑）；重建逐表相等 |
 | **P2a** | **P2 的输入补丁（D10）**：语音输入 + 图片理解 | M 里对麦克风说一句 → 字落进草稿；贴一张报错截图她读得懂 | 识别成功即删录音 / 失败保留 / 只填草稿不发送（纯函数测）；图片落 blob sha256、账本只存引用、删 blob 显示「缺 blob」不崩；无设备 / 拒权限 / 空文本各有文案 |
 | **P2b** | **P2 的输出补丁（D8 追加）**：按场景切模型 + 思考强度（设置窗；MiniMax 官方三只 `M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`） | 设置窗每个场景（对话 / 夜间整理 / 心跳）各选一只模型、一档思考；换对话模型不影响她记得的东西 | 配置事件折 `meta.models` 且重建一致；三只同端点同一把 MiniMax key；不支持的思考档不出现；快照记 model / thinking / params，`reasoning_content` 不落账；不自动降级 |
-| **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 | 让她查文件、跑只读命令；写先出卡、批准才做、留回执 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复） |
+| **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图） | 让她查文件、跑只读命令；写先出卡、批准才做、留回执；说「画一张…」出确认卡（带单价）、批准后出图 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复）；生图（两档请求体 / 两套错误体 / 不重试 / 落 blob 不留 base64） |
 | **P4** | 唤醒与节律：WakeScheduler + 三道门 | 23:20 她自己醒来看 CI；白天有事才说；侧账一天 31 行 | 七条路全覆盖 + 负例（无主自唤醒被拒、第 6 次转确认卡）；模拟时钟走 24h：ticks 31 行、主账开口 ≤ 3、静默时段 0 开口 |
 | **P5** | 回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权 | 「今天」往下滚就是过去、点开回到 seq；承诺挂墙上；导出包带得走 | 折叠不改账（展开 = seq 原文）；scrub 单测（追加 forget + 重写卷换壳 + 清 FTS / snapshots，seq 空号保留）；导出 → 导回 roundtrip 一致；8 个状态页文案走查 |
 | **P6** | 成长与人格：onboarding + 7 修订工具 + 预算冻结 + 漂移探针 | 首启 6 题建关系（Day 1）；她通过提案长出新习惯、你点头才生效 | 冻结后自动修订 / 夜间提案全停（假模型可验）；无 evidence 提案写不进；注册表 assert 无第 8 个修订入口；5 条探针各自能红 |
@@ -181,7 +182,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | Q4 | 最小系统版本？raw 未写 | macOS 14（跟 MangoY 一致） | P1 |
 | Q5 | 工程门禁沿用 MangoY P0 D8（`swift test` + `xcodebuild` + 手测，新断言先造红）？ | 直接沿用，加 `GoldenTests` | 全程 |
 | Q6 | raw 各文档末尾「还没定的」：全部先按推荐值落 v1 再调？ | 是（分卷按 64 MB、快照默认开、导出默认不带 blobs、SQLite 薄封装、周记走周一单条、月报热力先不做、朋友圈按人聚合、朋友卡确认后建档、按时间段折叠、抽检探针 + 你点有用 / 多嘴）——改哪个升 v0.3 | 各阶段 |
-| Q7 | 图片**生成**（MangoX `MiniMaxImage` 现成，双接口 `/v1/images/generations` 与 `/v1/image_generation`）要不要进 v1？ | v1 不做——识图是读、生图是花钱的对外动作；要加就是第 33 个工具（`external`，先出确认卡 + 用量记账）。等 dogfood 有真实场景再加 | P2a 之后 |
+| Q7 | 图片**生成**（MangoX `MiniMaxImage` 现成，双接口 `/v1/images/generations` 与 `/v1/image_generation`）要不要进 v1？ | **已拍板（2026-12-18 改口）**：进 P3，作第 33 个工具 `generate_image`——`external`、每张确认卡带预览与单价、档位归设置窗（默认最快 `fast` ¥0.025/张；最好 `best` H3 ¥0.143/张）、不自动重试、图落 `blobs/`（base64 不进上下文）；见 `docs/P3-functional-design.md` §8 | P3 |
 
 ---
 
@@ -206,6 +207,6 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 |---|---|
 | 语音输入（点一下开始 / 再点结束、只填草稿不发送、失败保留录音、60 s 自动停） | `mangox/Sound/SpeechInput.swift` |
 | 语音识别 API：`POST /v1/speech_to_text`，multipart，模型 `asr-1.0`，超时 30 s | `mangox/Agent/MiniMaxClient.swift:36–57, 145` |
-| 生图（v1 不做，见 Q7）：`/v1/images/generations` + `/v1/image_generation` 双接口 | `mangox/Agent/MiniMaxImage.swift` |
+| 生图（Q7 改口：P3 第 33 个工具 `generate_image`）：`/v1/images/generations` + `/v1/image_generation` 双接口、两套错误体、档位与单价 | `mangox/Agent/MiniMaxImage.swift` · `mangox/Models/ImageQuality.swift` |
 | 图片随消息（`images:[{type,data(base64),mimeType}]`） | `mangox/Agent/PiRpcTransport.swift:3495` |
 | baseURL：minimax preset = `https://api.minimaxi.com/v1` | `mangox/Models/ProviderPresets.swift:88` |

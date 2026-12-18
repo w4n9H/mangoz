@@ -2,7 +2,7 @@
 
 个人助理的原生 macOS 外壳（SwiftUI + AppKit）。三代关系：MangoX（AI 工作台）→ MangoY（画布 / 知识库）→ **MangoZ（常驻个人助理）**。
 
-当前阶段：**P2 + P2a + P2b 完成**（叙事层：六层投影 + 召回 + 夜间整理；输入补丁 P2a：语音转写进草稿 + 图片 blob 多模态理解；请求补丁 P2b：按场景切模型 + 思考强度），在 P1 骨架（S 小窗 / M 面板 / 设置窗 / 账本 + 投影 + 单回合对话）之上。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
+当前阶段：**P2 + P2a + P2b 完成；P3.1 完成（工具契约骨架 + 真 key 探针）；P3.2–P3.7 待开工**——叙事层（六层投影 + 召回 + 夜间整理）、输入补丁 P2a（语音转写进草稿 + 图片 blob 多模态理解）、请求补丁 P2b（按场景切模型 + 思考强度）；P3 = 工具注册表 + 手写 loop + 四档 effect 闸门 + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图），P3.1 已落 33 项目录（P3 启用 18）与 `ToolRegistry.assert()` 启动校验。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`、`docs/P3-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
 
 ## 构建与门禁
 
@@ -56,13 +56,13 @@ open .build-app/Build/Products/Debug/mangoz.app
 
 ## 已知限制（P2 明确不做）
 
-- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 → P3（生图工具也在 P3）；按场景切模型 / 思考强度 P2b 已完成。
+- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 / 生图工具 → P3（P3.1 契约骨架已落，P3.2–P3.7 待开工）；按场景切模型 / 思考强度 P2b 已完成。
 - 夜间整理真 Flash 的实际输出 JSON 稳定性未实机验证（mock 覆盖解析路径，手测第 8 项可选）。
 - P2 系列不要求 UI 相关测试；本轮只跑单测 + 构建门禁。
 
 ## 已知限制（P1 明确不做）
 
-- 多模态只做语音输入与图片理解（P2a，已完成）：**没有 TTS / 语音时刻 / 音色 / 视频 / 实时通话 / 生图**。
+- 多模态只做语音输入与图片理解（P2a，已完成）：**没有 TTS / 语音时刻 / 音色 / 视频 / 实时通话**；生图是 P3 的 `generate_image`（设计草案 §8，尚未实现）。
 - 模型调用为非流式；叙事层 UI 之外的工具 / 审批属 P3+。
 - 钉住状态只在本次展开有效，关面板即复位；不记窗口位置。
 - 悬停 450 ms 滑出、菜单栏角标、明暗主题跟随均未做（P7）。
