@@ -5,6 +5,8 @@ import Foundation
 public struct MiniMaxClient: ModelClient {
     public static let defaultBaseURL = URL(string: "https://api.minimaxi.com/v1")!
     public static let defaultTimeout: TimeInterval = 60
+    /// MiniMax 固有采样参数：不传 `reasoning_split` 时思考可能混进 `content`（`[MX] ProviderPresets.swift`）
+    public static let defaultSampling: JSONValue = .object(["reasoning_split": .bool(true)])
 
     public let baseURL: URL
     public let timeout: TimeInterval
@@ -85,6 +87,9 @@ public struct MiniMaxClient: ModelClient {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ModelClientError.emptyReply
         }
+        let reasoning: String? = choice.message.reasoning_content.flatMap { raw in
+            raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : raw
+        }
 
         let usage = TokenUsage(
             prompt: envelope.usage?.prompt_tokens ?? 0,
@@ -95,7 +100,8 @@ public struct MiniMaxClient: ModelClient {
             finishReason: choice.finish_reason,
             usage: usage,
             model: envelope.model ?? request.model,
-            requestID: envelope.requestID ?? envelope.id
+            requestID: envelope.requestID ?? envelope.id,
+            reasoning: reasoning
         )
     }
 
@@ -124,11 +130,20 @@ public struct MiniMaxClient: ModelClient {
                 ]),
             ])
         }
-        let body: JSONValue = .object([
+        let thinkingParams = try ThinkingEncoding.wireParams(
+            requestID: request.model, thinking: request.thinking, sampling: request.sampling
+        )
+        var object: [String: JSONValue] = [
             "model": .string(request.model),
             "stream": .bool(request.stream),
             "messages": .array(messages),
-        ])
+        ]
+        if let extra = thinkingParams.objectValue {
+            for (key, value) in extra {
+                object[key] = value
+            }
+        }
+        let body: JSONValue = .object(object)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(body)
@@ -157,16 +172,11 @@ public struct MiniMaxClient: ModelClient {
         text.count <= limit ? text : String(text.prefix(limit))
     }
 
-    private struct RequestBody: Encodable {
-        let model: String
-        let stream: Bool
-        let messages: [ChatMessage]
-    }
-
     private struct ChatCompletionEnvelope: Decodable {
         struct Choice: Decodable {
             struct Message: Decodable {
                 let content: String?
+                let reasoning_content: String?
             }
             let message: Message
             let finish_reason: String?

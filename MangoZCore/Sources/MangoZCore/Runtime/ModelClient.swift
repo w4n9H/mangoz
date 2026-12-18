@@ -88,11 +88,23 @@ public struct ModelRequest: Equatable, Sendable {
     public let model: String
     public let messages: [ChatMessage]
     public let stream: Bool
+    /// 思考强度；nil = 不传该参数（用服务端默认）
+    public let thinking: ThinkingLevel?
+    /// provider 固有采样参数（MiniMax 的 `{"reasoning_split":true}` 走这里）
+    public let sampling: JSONValue?
 
-    public init(model: String = ModelCatalog.chat, messages: [ChatMessage], stream: Bool = false) {
+    public init(
+        model: String = ModelCatalog.chat,
+        messages: [ChatMessage],
+        stream: Bool = false,
+        thinking: ThinkingLevel? = nil,
+        sampling: JSONValue? = nil
+    ) {
         self.model = model
         self.messages = messages
         self.stream = stream
+        self.thinking = thinking
+        self.sampling = sampling
     }
 }
 
@@ -102,19 +114,23 @@ public struct ModelResponse: Equatable, Sendable {
     public let usage: TokenUsage
     public let model: String?
     public let requestID: String?
+    /// `message.reasoning_content`：只在内存里（P3 同回合回传用），不进账本 / 快照
+    public let reasoning: String?
 
     public init(
         text: String,
         finishReason: String? = nil,
         usage: TokenUsage = TokenUsage(),
         model: String? = nil,
-        requestID: String? = nil
+        requestID: String? = nil,
+        reasoning: String? = nil
     ) {
         self.text = text
         self.finishReason = finishReason
         self.usage = usage
         self.model = model
         self.requestID = requestID
+        self.reasoning = reasoning
     }
 }
 

@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P2b（模型与思考强度：按场景切模型）
 
-> 状态：进行中 · 2026-12-18 · P2b.1 ✅ / P2b.2–P2b.4 待做
+> 状态：进行中 · 2026-12-18 · P2b.1 ✅ / P2b.2 ✅ / P2b.3–P2b.4 待做
 > 前置：`docs/P0-functional-design.md` v1.1（D8 路由 / D9 纪律）、`docs/P1-functional-design.md`（设置窗、Keychain、`MiniMaxClient`、`ModelClient` 协议）、`docs/P2-functional-design.md`（§8.2 装配 / §8.5 夜间整理 / §8.6 启动）；复用出处 `[MX]` 见 P0 §7（`~/Code/mangox/mangox/Models/ProviderPresets.swift`）。
 > 定位：**P2 的请求补丁**（与 P2a 的输入补丁并列）——不改账本结构、不改装配顺序、不改 `ModelClient` 协议形状；只让「每类调用用哪个模型、想多深」成为可配项并在快照里可还原。
 > 前提（2026-12-18 boss 确认）：**三个模型都在 MiniMax 官方同一端点、同一把 key 下可选**——`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`。`DeepSeek-Flash-1214` 是 MiniMax 官方部署的模型，**不是另一套 DeepSeek API、不新增 provider、不新增 key**。
@@ -110,7 +110,7 @@ mangoz/
 - `ModelRequest`：`model`、`messages`、`stream`（仍 `false`，P3 接 SSE 不改形状）、`thinking: ThinkingLevel?`（nil = 不传该参数，用服务端默认）、`sampling: JSONValue?`（MiniMax 固有参数，如 `{"reasoning_split":true}`——不传思考会混进正文 `[MX ProviderPresets.swift:20,90–97]`）。
 - 思考参数：`ThinkingEncoding` 按 model 给 `(field, value)`；P2b.1 实测三只统一 `reasoning_effort`，取值即档位 token，仅 `DeepSeek-Flash` 的 `off` 编码成 `"none"`（§4.1）。
 - 响应：`ModelResponse.reasoning: String?`（取 `message.reasoning_content`，无则 nil）；`AgentRuntime` 不写入账本、不写快照 messages；P3 tool loop 在同一回合内回传。
-- 异常沿用 P1 口径（401 → `unauthorized` 置 `keyRejected`、429、5xx、超时、空回复）；新增一条 `.unknownModel(name:)` 仅用于配置被绕过 / 目录缺项，`shortReason` 给「模型不在目录里」。
+- 异常沿用 P1 口径（401 → `unauthorized` 置 `keyRejected`、429、5xx、超时、空回复）；新增 `.unknownModel(name:)`（配置被绕过 / 目录缺项，`shortReason`「模型不在目录里」）与 `.unsupportedThinking(model:level:)`（已知模型配了不支持档，`shortReason`「思考档不支持」）。
 - 快照文档：`SnapshotDocument` 加 `thinking: String?`、`request_params: JSONValue?`（旧文件缺字段解码为 nil）；`model` 写实际请求的 model id。`context_snapshot` 事件 payload 不变（hash / system_version / blocks）。
 - 缺 key：沿用 P1——没配 key 发消息不落账，状态 `missingKey`，S 状态行「还没配 key（打开设置…）」。
 
@@ -137,7 +137,7 @@ mangoz/
 | 步 | 内容 | 状态 |
 |---|---|---|
 | P2b.1 | 探针与目录：真 key 实测三只模型的准确请求 id、支持思考档、思考参数字段名与取值、`reasoning_content` 行为（§4.1）；写入 `ModelCatalog.swift` / `ThinkingEncoding.swift` + `ModelCatalogTests`（6 例）/ `ThinkingEncodingTests`（8 例） | ✅ 2026-12-18 |
-| P2b.2 | Core 请求层：`ModelRequest.thinking / sampling`、`ModelResponse.reasoning`、请求体编码、错误映射（含 `.unknownModel`）；`ModelCatalogTests` + `ThinkingEncodingTests` + `MiniMaxClientTests` 扩展（请求体含思考字段 / `reasoning_split` / 不落 reasoning） | ⏳ 未开工 |
+| P2b.2 | Core 请求层：`ModelRequest.thinking / sampling`、`ModelResponse.reasoning`、请求体编码（`ThinkingEncoding.wireParams` 与快照同源）、错误映射（`.unknownModel` / `.unsupportedThinking`）；`MiniMaxClientTests` 扩 8 例（请求体含思考字段 / `reasoning_split` / reasoning 不进正文 / 404·401 只打一次） | ✅ 2026-12-18 |
 | P2b.3 | 配置与投影：`ModelRoutes`（默认 / 校验 / load）+ `SystemPayload.config` + `Projector` 折 `meta.models` + Golden / 重建；`AgentRuntime` 用 `routes.chat`、快照新字段、旧快照兼容；`NightlyOrganizer` 用 `routes.nightly` | ⏳ 未开工 |
 | P2b.4 | 设置窗与 AppModel：三场景行（模型 + 思考）+ MiniMax key；`setRoute` 追加配置事件；实机手测 + README 更新 | ⏳ 未开工 |
 
