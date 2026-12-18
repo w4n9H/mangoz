@@ -27,6 +27,7 @@ final class AppModel: ObservableObject {
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
+    private var rootURL: URL?
     private var nightly: NightlyOrganizer?
     private var booted = false
     /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
@@ -36,6 +37,25 @@ final class AppModel: ObservableObject {
 
     /// 启动门没过 / 锁被占时没有 session：退出不走异步 shutdown（P2 §8.6）
     var hasOpenSession: Bool { session != nil }
+
+    /// 录 / 缓存路径用的数据根（`MANGOZ_HOME` 或 `~/.mangoz`）
+    var dataRoot: URL { rootURL ?? AppPaths.defaultRoot }
+
+    /// 麦克风按钮是否可用：要有 key（DEBUG 下 `MANGOZ_SKIP_KEYCHAIN=1` 视为有）
+    var canUseSpeech: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return true }
+        #endif
+        return hasStoredKey
+    }
+
+    /// 语音输入取 key（与聊天同一把；不跨线程访问 AppModel 状态）
+    nonisolated static func speechAPIKey() -> String? {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return "sk-debug" }
+        #endif
+        return MiniMaxKeychain.readAPIKey()
+    }
 
     var statusText: String { status.text }
 
@@ -78,9 +98,11 @@ final class AppModel: ObservableObject {
         let root: URL = ProcessInfo.processInfo.environment["MANGOZ_HOME"].map {
             URL(fileURLWithPath: $0, isDirectory: true)
         } ?? AppPaths.defaultRoot
+        rootURL = root
         do {
             let session = try await AppSession.open(root: root)
             self.session = session
+            SpeechAssetPolicy.cleanupOnBoot(directory: AppPaths.speechCacheDirectory(root: root))
             let client = MiniMaxClient(apiKeyProvider: { MiniMaxKeychain.readAPIKey() })
             runtime = AgentRuntime(
                 root: root,

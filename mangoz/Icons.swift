@@ -8,6 +8,9 @@ struct ZIcon: View {
         case chevronRight
         case chevronLeft
         case arrowUp
+        case mic
+        case stop
+        case waveform
     }
 
     let kind: Kind
@@ -63,6 +66,32 @@ private struct IconShape: Shape {
             path.move(to: p(5, 12))
             path.addLine(to: p(12, 5))
             path.addLine(to: p(19, 12))
+        case .mic:
+            path.addRoundedRect(
+                in: CGRect(x: rect.minX + 9 * scale, y: rect.minY + 3 * scale,
+                           width: 6 * scale, height: 10 * scale),
+                cornerSize: CGSize(width: 3 * scale, height: 3 * scale)
+            )
+            path.move(to: p(5, 11))
+            path.addCurve(to: p(19, 11), control1: p(5, 20.3), control2: p(19, 20.3))
+            path.move(to: p(12, 18))
+            path.addLine(to: p(12, 21))
+            path.move(to: p(8, 21))
+            path.addLine(to: p(16, 21))
+        case .stop:
+            path.addRoundedRect(
+                in: CGRect(x: rect.minX + 6 * scale, y: rect.minY + 6 * scale,
+                           width: 12 * scale, height: 12 * scale),
+                cornerSize: CGSize(width: 2 * scale, height: 2 * scale)
+            )
+        case .waveform:
+            let bars: [(CGFloat, CGFloat, CGFloat)] = [
+                (4, 10, 14), (8, 6, 18), (12, 3, 21), (16, 7, 17), (20, 10, 14),
+            ]
+            for (x, y1, y2) in bars {
+                path.move(to: p(x, y1))
+                path.addLine(to: p(x, y2))
+            }
         }
         return path
     }

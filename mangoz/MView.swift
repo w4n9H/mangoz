@@ -11,7 +11,9 @@ struct MView: View {
 
     @State private var draft = ""
     @State private var sendHovered = false
-    @FocusState private var inputFocused: Bool
+    @State private var inputFocused = false
+    @StateObject private var speech = SpeechInput()
+    @State private var composerBridge = ComposerBridge()
 
     private static let maxBubbleWidth: CGFloat = ZLayout.mBubbleMaxWidth
 
@@ -34,13 +36,19 @@ struct MView: View {
         )
         .shadow(color: Color(hex: 0x14171E, opacity: 0.30), radius: 26, x: -12, y: 4)
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                inputFocused = true
-            }
+            speech.configure(
+                root: model.dataRoot,
+                apiKeyProvider: { AppModel.speechAPIKey() },
+                onInsert: { inserted in
+                    if !composerBridge.insert(inserted) {
+                        draft += inserted
+                    }
+                }
+            )
         }
         .onChange(of: model.focusTick) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                inputFocused = true
+                composerBridge.focus()
             }
         }
     }
@@ -268,20 +276,30 @@ struct MView: View {
 
     private var composer: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 5) {
-                TextField(
-                    "",
-                    text: $draft,
-                    prompt: Text("跟她说点什么…").foregroundColor(ZTheme.placeholder)
-                )
-                .textFieldStyle(.plain)
-                .font(ZTheme.sans(13))
-                .foregroundStyle(ZTheme.ink)
-                .focused($inputFocused)
-                .disabled(model.isWriting)
-                .onSubmit(submit)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 6)
+            speechBar
+            HStack(spacing: 4) {
+                micButton
+
+                ZStack(alignment: .leading) {
+                    if draft.isEmpty {
+                        Text("跟她说点什么…")
+                            .font(ZTheme.sans(13))
+                            .foregroundStyle(ZTheme.placeholder)
+                            .allowsHitTesting(false)
+                            .padding(.leading, 1)
+                    }
+                    ComposerField(
+                        text: $draft,
+                        isFocused: $inputFocused,
+                        isDisabled: model.isWriting,
+                        focusTick: model.focusTick,
+                        bridge: composerBridge,
+                        onSubmit: submit,
+                        onPasteImage: nil
+                    )
+                }
+                .frame(height: 28)
+                .padding(.horizontal, 2)
                 .accessibilityLabel("跟她说点什么")
 
                 Button(action: submit) {
@@ -339,6 +357,141 @@ struct MView: View {
         .overlay(alignment: .top) {
             Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
         }
+    }
+
+    // MARK: - 语音输入 UI（P2a §6）
+
+    @ViewBuilder
+    private var speechBar: some View {
+        switch speech.state {
+        case .idle:
+            EmptyView()
+        case .recording:
+            recordingBar
+        case .transcribing:
+            transcribingBar
+        case .failed(let failure):
+            failureBar(failure)
+        }
+    }
+
+    private var recordingBar: some View {
+        HStack(spacing: 7) {
+            Circle().fill(Color(hex: 0xE04848)).frame(width: 7, height: 7)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(ZTheme.line)
+                    Capsule()
+                        .fill(ZTheme.green)
+                        .frame(width: max(2, geo.size.width * CGFloat(speech.level)))
+                }
+            }
+            .frame(width: 64, height: 4)
+            Text("正在听… \(SpeechRules.clockText(speech.elapsed))")
+                .font(ZTheme.mono(9.5))
+                .foregroundStyle(ZTheme.muted)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 22)
+        .padding(.bottom, 6)
+    }
+
+    private var transcribingBar: some View {
+        HStack(spacing: 7) {
+            ZIcon(kind: .waveform, size: 13).foregroundStyle(ZTheme.green)
+            Text("正在识别…")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.muted)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 22)
+        .padding(.bottom, 6)
+    }
+
+    private func failureBar(_ failure: SpeechFailure) -> some View {
+        let face = failure.face
+        return HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(face.title)
+                    .font(ZTheme.sans(10.5, .semibold))
+                    .foregroundStyle(ZTheme.amber)
+                Text(face.detail)
+                    .font(ZTheme.sans(9.5))
+                    .foregroundStyle(ZTheme.muted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            if face.opensSettings {
+                speechAction("打开设置") { speech.openMicrophoneSettings() }
+            }
+            if face.canRetry {
+                speechAction("重试") { speech.retry() }
+            }
+            speechAction("放弃") { speech.discard() }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(hex: 0xC97B3F, opacity: 0.08))
+        )
+        .padding(.bottom, 6)
+    }
+
+    private func speechAction(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(ZTheme.sans(9.5, .semibold))
+                .foregroundStyle(ZTheme.green)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(ZTheme.green.opacity(0.10))
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var micHelp: String {
+        switch speech.state {
+        case .recording:
+            return "点一下结束并识别"
+        case .transcribing:
+            return "正在识别…"
+        case .failed(let failure):
+            return failure.face.canRetry ? "点一下重试" : failure.face.title
+        case .idle:
+            return model.canUseSpeech ? "点一下开始" : "还没配 key，先配置"
+        }
+    }
+
+    private var micButton: some View {
+        let recording = speech.state == .recording
+        let transcribing = speech.state == .transcribing
+        let enabled = model.canUseSpeech && !model.isWriting && !transcribing
+        return Button {
+            if enabled { speech.tap() }
+        } label: {
+            ZStack {
+                if recording {
+                    Circle()
+                        .fill(Color(hex: 0xE04848))
+                        .frame(width: 22, height: 22)
+                    ZIcon(kind: .stop, size: 10)
+                        .foregroundStyle(Color.white)
+                } else {
+                    ZIcon(kind: transcribing ? .waveform : .mic, size: 15)
+                        .foregroundStyle(enabled ? ZTheme.muted : ZTheme.muted.opacity(0.45))
+                }
+            }
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(micHelp)
+        .accessibilityLabel(micHelp)
     }
 
     private func submit() {
