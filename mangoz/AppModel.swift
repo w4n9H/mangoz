@@ -204,15 +204,16 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 发一句：成功返回 true（调用方清草稿），失败返回 false（草稿保留）。
+    /// 发一句（可带一张待发图）：成功返回 true（调用方清草稿与图），失败返回 false（草稿与图保留）。
     @discardableResult
-    func send(_ text: String, channel: String) async -> Bool {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    func send(_ text: String, channel: String, image: PendingImage? = nil) async -> Bool {
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasText || image != nil else { return false }
         guard let runtime else {
             status = .offline
             return false
         }
-        // 没配 key：不落账（P1 §9）
+        // 没配 key：不写 blob 也不落账（P1 §9 / P2a §7）
         if keyMissing() {
             hasStoredKey = false
             status = .missingKey
@@ -220,7 +221,7 @@ final class AppModel: ObservableObject {
         }
         status = .writing
         do {
-            _ = try await runtime.send(text, channel: channel) { [weak self] in
+            _ = try await runtime.send(text, channel: channel, image: image) { [weak self] in
                 // user_message 已落账并折进投影：M 立刻显示用户那句，再等回复
                 self?.refreshFromProjection()
             }
@@ -295,6 +296,7 @@ final class AppModel: ObservableObject {
 
     private static func shortReason(_ error: Error) -> String {
         if let error = error as? ModelClientError { return error.shortReason }
+        if error is BlobStoreError { return "图片没存住，再试一次" }
         return "出错了"
     }
 

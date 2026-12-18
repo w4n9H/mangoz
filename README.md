@@ -2,7 +2,7 @@
 
 个人助理的原生 macOS 外壳（SwiftUI + AppKit）。三代关系：MangoX（AI 工作台）→ MangoY（画布 / 知识库）→ **MangoZ（常驻个人助理）**。
 
-当前阶段：**P2 完成的叙事层**（六层投影 + 召回 + 夜间整理），在 P1 骨架（S 小窗 / M 面板 / 设置窗 / 账本 + 投影 + 单回合对话）之上。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
+当前阶段：**P2 + P2a 完成**（叙事层：六层投影 + 召回 + 夜间整理；输入补丁：语音转写进草稿 + 图片 blob 多模态理解），在 P1 骨架（S 小窗 / M 面板 / 设置窗 / 账本 + 投影 + 单回合对话）之上。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
 
 ## 构建与门禁
 
@@ -22,7 +22,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **热键**：`⌥Space` 唤出 / 收起（M 开 → 收 M；S 开 → 收 S；都没开 → 弹 S）。
 - **设置窗**：菜单栏图标右键「设置…」（⌘,），或点 S 的「还没配 key（打开设置…）」；录入 MiniMax API key 存 Keychain，状态行「已配 / 未配 / 校验失败」。
 - **运行时**：启动顺序 锁 → 修坏尾（`logs/ledger-corrupt-*`）→ 取号 → `system(start)` → 追平 SQLite 投影 → UI；退出写 `system(stop)`；第二个实例启动只激活旧实例、不写账。
-- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`logs/`）；API key 只在系统钥匙串，不进账本 / 日志 / 快照。
+- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串，不进账本 / 日志 / 快照。
 - **失败口径**：无 key 不落账；网络 / 401 / 429 / 5xx / 超时 / 空回复不写 `assistant_message`，状态行显示短因、草稿保留。
 
 ## 已实现（P2 增量）
@@ -32,15 +32,28 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **装配**：稳定层 persona（bundle `Resources/persona/{constitution.md,seed.md}`，sha256 门启动校验，失败弹错且不写账不建库）+ 五块 blocks（persona / profile / recall / history / current）；M 气泡尾注 `hh:mm · §seq`。
 - **夜间整理**：boot 后与回合成功后按本地 23:30 判定 `NightlySchedule.dueDay`；`NightlyOrganizer` 六步（切段压情景 ≤5 / 提案 ≤3 且 evidence 须在当天账本 / 到期扫描 expire + due / 抽检 3 条入 audit / 落账），每晚 ≤3 次 Flash 调用；同 `day` 幂等，`nightly(failed)` 不自动重试。
 
+## 已实现（P2a 增量）
+
+- **语音输入（M）**：输入条麦克风按钮，AVAudioRecorder 录 16 kHz 单声道 AAC 32 kbps 到 `cache/speech/*.m4a`；录音中红灯 + 电平条 + `正在听… 0:07 / 1:00`，60 s 自动停并追加截断说明；识别 `POST /v1/speech_to_text`（`asr-1.0`，30 s）；文本用 UTF-16 光标 / 选区插入草稿（替换选区），**不自动发送**；成功删录音、失败留录音供重试 / 放弃删、启动清残留；四类失败各有文案（无权限可「打开设置」/ 无设备 / 识别失败 / 空文本）；`channel: voice`。
+- **图片输入（M）**：图片按钮（NSOpenPanel）/ `⌘V` 粘贴 / 拖入图片文件；PNG / JPEG / GIF / WebP / HEIC / TIFF 单张 ≤ 10 MB；输入条上方 44 pt 待发 chip（× 移除，已有再贴替换并提示「已换成新图」）；发送时原图落 `~/.mangoz/blobs/<sha256>`，账本 `user_message.payload.blob` 只记 `{sha256,bytes,mime}`，投影 schema **v2**（`messages.blob`，v1→v2 `ALTER TABLE` 迁移）；只发图不打字也可发（【用户说】写「（只发了一张图）」）。
+- **多模态请求与快照**：当前轮与最近 10 轮历史带图消息编成 OpenAI 兼容 content parts（`text` + `image_url` data URL），发送字节在内存派生（PNG / GIF / WebP 且 ≤1536 透传，其余 JPEG q0.8、长边 ≤1536）；快照只存 blob 引用、不写 base64；缺 blob 气泡显示「缺 blob」虚线框，历史消息降级为文本 +「（图已不在：<sha8>）」且整轮不失败。
+- **历史数据**：旧账本 / 旧快照 / v1 库照常读，schema 自动升 v2；删库重建从账本与 `blobs/` 还原引用；图片不进 `recall_fts`（无 OCR）。
+
+## 已知限制（P2a 明确不做）
+
+- 一条消息只带一张图；无 TTS / 语音输出 / 实时通话 / VAD；无图片 OCR、自动描述、图片文字进 FTS；blob 无 GC / 孤儿回收（导出包带不带 blobs 属 P5）；无 `language` 设置（ASR 自动语种）。
+- 实机手测项（麦克风录音 / 权限三态 / 粘贴拖入 / 真 key 发图追问 / 删 blob 降级）尚未逐项手测；本轮已过门禁与启动冒烟（M 面板输入条图标正常）。
+- P2/P2a 系列不要求 UI 相关测试；只跑单测 + 构建门禁。
+
 ## 已知限制（P2 明确不做）
 
-- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 → P3；按场景切模型 / 思考强度 → P2b；ASR / 图片 → P2a。
+- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 → P3；按场景切模型 / 思考强度 → P2b（ASR / 图片 P2a 已完成）。
 - 夜间整理真 Flash 的实际输出 JSON 稳定性未实机验证（mock 覆盖解析路径，手测第 8 项可选）。
 - P2 系列不要求 UI 相关测试；本轮只跑单测 + 构建门禁。
 
 ## 已知限制（P1 明确不做）
 
-- 多模态只做语音输入（P2a 起）与图片理解（P2a 起）：**没有 TTS / 语音时刻 / 音色 / 视频 / 实时通话 / 生图**。
+- 多模态只做语音输入与图片理解（P2a，已完成）：**没有 TTS / 语音时刻 / 音色 / 视频 / 实时通话 / 生图**。
 - 模型调用为非流式；叙事层 UI 之外的工具 / 审批属 P3+。
 - 钉住状态只在本次展开有效，关面板即复位；不记窗口位置。
 - 悬停 450 ms 滑出、菜单栏角标、明暗主题跟随均未做（P7）。

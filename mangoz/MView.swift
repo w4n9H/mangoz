@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 import MangoZCore
 
 /// M 贴边面板（宽 360 pt，对齐 `docs/raw/mangoz-ui-prototype-v0.2.html` `.m-panel`）。
@@ -14,11 +16,27 @@ struct MView: View {
     @State private var inputFocused = false
     @StateObject private var speech = SpeechInput()
     @State private var composerBridge = ComposerBridge()
+    @State private var pendingImage: PendingImage?
+    @State private var intakeMessage: String?
+    @State private var dropTargeted = false
+    @State private var draftFromVoice = false
 
     private static let maxBubbleWidth: CGFloat = ZLayout.mBubbleMaxWidth
 
+    private var speechBusy: Bool {
+        switch speech.state {
+        case .recording, .transcribing: return true
+        case .idle, .failed: return false
+        }
+    }
+
     private var canSubmit: Bool {
-        !model.isWriting && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !model.isWriting && !speechBusy
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImage != nil)
+    }
+
+    private var hasDraftContent: Bool {
+        !draft.isEmpty || pendingImage != nil
     }
 
     var body: some View {
@@ -35,6 +53,17 @@ struct MView: View {
                 .stroke(ZTheme.line, lineWidth: 1)
         )
         .shadow(color: Color(hex: 0x14171E, opacity: 0.30), radius: 26, x: -12, y: 4)
+        .overlay(
+            LeftRoundedRectangle(radius: 18)
+                .stroke(ZTheme.green.opacity(dropTargeted ? 0.55 : 0), lineWidth: 2)
+                .allowsHitTesting(false)
+        )
+        .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $dropTargeted) { providers in
+            ImageIntake.loadDropped(providers: providers) { outcome in
+                handleIntakeOutcome(outcome)
+            }
+            return true
+        }
         .onAppear {
             speech.configure(
                 root: model.dataRoot,
@@ -43,6 +72,7 @@ struct MView: View {
                     if !composerBridge.insert(inserted) {
                         draft += inserted
                     }
+                    draftFromVoice = true
                 }
             )
         }
@@ -195,20 +225,29 @@ struct MView: View {
         if message.role == "user" {
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                bubbleText(message, baseColor: ZTheme.userText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        UnevenRoundedRectangle(
-                            cornerRadii: .init(
-                                topLeading: 13, bottomLeading: 13,
-                                bottomTrailing: 5, topTrailing: 13
-                            ),
-                            style: .continuous
-                        )
-                        .fill(ZTheme.userBubble)
+                VStack(alignment: .leading, spacing: 5) {
+                    if let blob = message.blob {
+                        MessageBlobView(ref: blob, root: model.dataRoot, reloadToken: model.messages.count)
+                    }
+                    if message.text.isEmpty, message.blob != nil {
+                        imageOnlyStamp(message)
+                    } else {
+                        bubbleText(message, baseColor: ZTheme.userText)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    UnevenRoundedRectangle(
+                        cornerRadii: .init(
+                            topLeading: 13, bottomLeading: 13,
+                            bottomTrailing: 5, topTrailing: 13
+                        ),
+                        style: .continuous
                     )
-                    .frame(maxWidth: Self.maxBubbleWidth, alignment: .trailing)
+                    .fill(ZTheme.userBubble)
+                )
+                .frame(maxWidth: Self.maxBubbleWidth, alignment: .trailing)
             }
         } else {
             HStack(spacing: 0) {
@@ -272,12 +311,24 @@ struct MView: View {
             .help("账本第 \(message.seq) 行")
     }
 
+    private func imageOnlyStamp(_ message: ProjectedMessage) -> some View {
+        let time = TimeText.hhmm(fromISO: message.ts)
+        let stampText = time.isEmpty ? "§\(message.seq)" : "\(time) · §\(message.seq)"
+        return Text(stampText)
+            .font(ZTheme.mono(9))
+            .foregroundStyle(ZTheme.muted)
+            .help("账本第 \(message.seq) 行")
+    }
+
     // MARK: - 输入条（P1 仅 input + 发送；麦克风 / 图片 P2a）
 
     private var composer: some View {
         VStack(spacing: 0) {
+            noticeBar
+            pendingChipRow
             speechBar
             HStack(spacing: 4) {
+                imageButton
                 micButton
 
                 ZStack(alignment: .leading) {
@@ -295,7 +346,11 @@ struct MView: View {
                         focusTick: model.focusTick,
                         bridge: composerBridge,
                         onSubmit: submit,
-                        onPasteImage: nil
+                        onPasteImage: { handlePasteImage() },
+                        onUserEdit: {
+                            draftFromVoice = false
+                            if intakeMessage != nil { intakeMessage = nil }
+                        }
                     )
                 }
                 .frame(height: 28)
@@ -494,12 +549,156 @@ struct MView: View {
         .accessibilityLabel(micHelp)
     }
 
+    // MARK: - 图片输入 UI（P2a §7）
+
+    @ViewBuilder
+    private var noticeBar: some View {
+        if let intakeMessage {
+            HStack(spacing: 6) {
+                Text(intakeMessage)
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.amber)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button {
+                    self.intakeMessage = nil
+                } label: {
+                    Text("×")
+                        .font(ZTheme.sans(12, .medium))
+                        .foregroundStyle(ZTheme.muted)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关掉提示")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(hex: 0xC97B3F, opacity: 0.08))
+            )
+            .padding(.bottom, 6)
+        }
+    }
+
+    @ViewBuilder
+    private var pendingChipRow: some View {
+        if let pending = pendingImage {
+            HStack(spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    if let nsImage = NSImage(data: pending.data) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 44, height: 44)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(ZTheme.lineSoft)
+                            .frame(width: 44, height: 44)
+                    }
+                    Button {
+                        pendingImage = nil
+                        intakeMessage = nil
+                    } label: {
+                        Text("×")
+                            .font(ZTheme.sans(11, .bold))
+                            .foregroundStyle(ZTheme.onGreen)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(ZTheme.ink.opacity(0.78)))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 5, y: -5)
+                    .help("移除这张图")
+                    .accessibilityLabel("移除图片")
+                }
+                Text(byteText(pending.data.count))
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.muted)
+                Text("发送时一起发")
+                    .font(ZTheme.sans(9.5))
+                    .foregroundStyle(ZTheme.muted.opacity(0.85))
+                Spacer(minLength: 0)
+            }
+            .padding(.bottom, 6)
+            .padding(.leading, 4)
+            .padding(.top, 2)
+        }
+    }
+
+    private func byteText(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private var imageButton: some View {
+        let enabled = !model.isWriting && !speechBusy
+        return Button {
+            if enabled { chooseImage() }
+        } label: {
+            ZIcon(kind: .image, size: 15)
+                .foregroundStyle(enabled ? ZTheme.muted : ZTheme.muted.opacity(0.45))
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help("贴一张图（也可以直接粘贴或拖进来）")
+        .accessibilityLabel("贴一张图")
+    }
+
+    private func chooseImage() {
+        switch ImageIntake.pickImage() {
+        case .picked(let pending):
+            setPendingImage(pending)
+        case .cancelled:
+            break
+        case .rejected(let error):
+            intakeMessage = error.description
+        }
+    }
+
+    private func handlePasteImage() -> Bool {
+        switch ImageIntake.pasteboardImage() {
+        case .image(let pending):
+            setPendingImage(pending)
+            return true
+        case .rejected(let error):
+            intakeMessage = error.description
+            return true
+        case .none:
+            return false
+        }
+    }
+
+    private func handleIntakeOutcome(_ outcome: ImageIntake.PasteResult) {
+        switch outcome {
+        case .image(let pending):
+            setPendingImage(pending)
+        case .rejected(let error):
+            intakeMessage = error.description
+        case .none:
+            break
+        }
+    }
+
+    private func setPendingImage(_ pending: PendingImage) {
+        intakeMessage = pendingImage != nil ? "已换成新图" : nil
+        pendingImage = pending
+    }
+
     private func submit() {
         guard canSubmit else { return }
         let text = draft
+        let channel = draftFromVoice ? "voice" : "m"
+        let image = pendingImage
         Task {
-            let ok = await model.send(text, channel: "m")
-            if ok { draft = "" }
+            let ok = await model.send(text, channel: channel, image: image)
+            if ok {
+                draft = ""
+                pendingImage = nil
+                intakeMessage = nil
+                draftFromVoice = false
+            }
         }
     }
 
@@ -527,6 +726,62 @@ private struct DayLine: View {
             Rectangle().fill(ZTheme.lineSoft).frame(height: 1).frame(maxWidth: .infinity)
         }
         .padding(.bottom, 1)
+    }
+}
+
+private struct MessageBlobView: View {
+    let ref: BlobRef
+    let root: URL
+    let reloadToken: Int
+    @State private var image: NSImage?
+    @State private var loaded = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 200, maxHeight: 200, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(ZTheme.line, lineWidth: 0.5)
+                    )
+            } else if loaded {
+                VStack(spacing: 3) {
+                    Text("缺 blob")
+                        .font(ZTheme.sans(10.5, .medium))
+                        .foregroundStyle(ZTheme.muted)
+                    Text(String(ref.sha256.prefix(8)))
+                        .font(ZTheme.mono(9))
+                        .foregroundStyle(ZTheme.muted.opacity(0.8))
+                }
+                .frame(width: 132, height: 76)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(ZTheme.lineSoft.opacity(0.45))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            ZTheme.line,
+                            style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                        )
+                )
+            } else {
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+        .task(id: "\(ref.sha256)-\(reloadToken)") {
+            let url = BlobStore(root: root).url(for: ref)
+            if let data = try? Data(contentsOf: url), let loadedImage = NSImage(data: data) {
+                image = loadedImage
+            } else {
+                image = nil
+            }
+            loaded = true
+        }
     }
 }
 

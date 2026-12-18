@@ -56,6 +56,7 @@ struct ComposerField: NSViewRepresentable {
     let bridge: ComposerBridge
     let onSubmit: () -> Void
     var onPasteImage: (() -> Bool)? = nil
+    var onUserEdit: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -143,6 +144,7 @@ struct ComposerField: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
+            parent.onUserEdit?()
             if parent.text != textView.string {
                 parent.text = textView.string
             }

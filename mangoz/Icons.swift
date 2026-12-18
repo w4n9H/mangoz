@@ -11,6 +11,7 @@ struct ZIcon: View {
         case mic
         case stop
         case waveform
+        case image
     }
 
     let kind: Kind
@@ -92,6 +93,19 @@ private struct IconShape: Shape {
                 path.move(to: p(x, y1))
                 path.addLine(to: p(x, y2))
             }
+        case .image:
+            path.addRoundedRect(
+                in: CGRect(x: rect.minX + 3 * scale, y: rect.minY + 4 * scale,
+                           width: 18 * scale, height: 16 * scale),
+                cornerSize: CGSize(width: 3 * scale, height: 3 * scale)
+            )
+            path.addEllipse(in: CGRect(x: rect.minX + 7 * scale, y: rect.minY + 7.5 * scale,
+                                       width: 3 * scale, height: 3 * scale))
+            path.move(to: p(4, 17))
+            path.addLine(to: p(9, 12.5))
+            path.addLine(to: p(13, 16))
+            path.addLine(to: p(16, 13.5))
+            path.addLine(to: p(20, 17))
         }
         return path
     }
