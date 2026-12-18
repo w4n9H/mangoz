@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P1（地基：账本 + 投影 + 最小壳）
 
-> 状态：草案 v1 · 2026-12-18 · 进行中（P1.1 ✅ 2026-12-18）
+> 状态：草案 v1 · 2026-12-18 · 进行中（P1.1 ✅ · P1.2 ✅ 2026-12-18）
 > 前置：`docs/P0-functional-design.md` v1.1（D1–D10）；出处别名同 P0 §7（`[S]` = 技术方案①存储、`[R]` = ②运行时、`[M]` = ③记忆落地、`[P]`/`[W]`/`[T]`/`[E]`/`[L]`/`[U]`）。
 
 ## 1. 目标与验收
@@ -141,7 +141,7 @@ user 输入 → Ledger.append(user_message)
 | 步 | 内容 | 状态 |
 |---|---|---|
 | P1.1 | 工程骨架：`mangoz.xcodeproj` + `Package.swift`（Kit / Core）+ `scripts/gate.sh` + 占位断言先红 | ✅ 2026-12-18（3 用例绿；断定反例红：`.mangoz-broken` → 2 断言红） |
-| P1.2 | 事件信封 + 15 类枚举 + payload 编解码 + `EventLog`（追加 / 读 / 坏尾行修复）+ `LedgerWriter` + `InstanceLock` + 单测 | 待开工 |
+| P1.2 | 事件信封 + 15 类枚举 + payload 编解码 + `EventLog`（追加 / 读 / 坏尾行修复）+ `LedgerWriter` + `InstanceLock` + 单测 | ✅ 2026-12-18（34 用例绿 · xcodebuild warnings=0；反例红：按行数取号 → 2 用例 3 断言红） |
 | P1.3 | SQLite v1 DDL + `Projector`（events / messages）+ `meta.last_seq` + 重建 + GoldenTests（逐步 apply == 整库重放） | 待开工 |
 | P1.4 | `ContextAssembler` + `AgentRuntime`（单回合、非流式）+ `ModelClient`（真 MiniMax + mock）+ 快照 gz 与保留 | 待开工 |
 | P1.5 | S 小窗：状态行 + 输入 + 发送 → 回复显示 + 展开 M | 待开工 |

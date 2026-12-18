@@ -12,6 +12,6 @@ let package = Package(
         .target(name: "MangoZKit"),
         .target(name: "MangoZCore", dependencies: ["MangoZKit"]),
         .testTarget(name: "MangoZKitTests", dependencies: ["MangoZKit"]),
-        .testTarget(name: "MangoZCoreTests", dependencies: ["MangoZCore"]),
+        .testTarget(name: "MangoZCoreTests", dependencies: ["MangoZCore", "MangoZKit"]),
     ]
 )

@@ -1,0 +1,119 @@
+import XCTest
+@testable import MangoZCore
+
+final class LedgerCodecTests: XCTestCase {
+    private let sampleTS = "2026-12-18T09:31:22.418+08:00"
+
+    func testEnvelopeIsExactlyEightFields() throws {
+        let event = LedgerEvent(
+            seq: 7,
+            ts: sampleTS,
+            turn: "t_7f3a",
+            type: .userMessage,
+            source: .user,
+            payload: UserMessagePayload(text: "早", channel: "s").json
+        )
+        let line = try LedgerCodec.encodeLine(event)
+        XCTAssertFalse(line.contains(0x0A))
+        let raw = try JSONSerialization.jsonObject(with: line) as? [String: Any]
+        XCTAssertEqual(raw?.count, 8)
+        XCTAssertEqual(Set(raw?.keys.map { $0 } ?? []), [
+            "v", "seq", "ts", "turn", "type", "source", "origin_seq", "payload",
+        ])
+        XCTAssertEqual(raw?["v"] as? Int, 1)
+        XCTAssertEqual(raw?["seq"] as? Int, 7)
+        XCTAssertEqual(raw?["type"] as? String, "user_message")
+        XCTAssertEqual(raw?["source"] as? String, "user")
+        XCTAssertTrue(raw?["origin_seq"] is NSNull)
+        XCTAssertEqual(try LedgerCodec.decodeLine(line), event)
+    }
+
+    func testNullableFieldsRoundTrip() throws {
+        let event = LedgerEvent(
+            seq: 1, ts: sampleTS, turn: nil, type: .system, source: .system,
+            originSeq: 3, payload: SystemPayload(op: "start", detail: "boot").json
+        )
+        let decoded = try LedgerCodec.decodeLine(try LedgerCodec.encodeLine(event))
+        XCTAssertEqual(decoded, event)
+        XCTAssertNil(decoded.turn)
+        XCTAssertEqual(decoded.originSeq, 3)
+    }
+
+    func testAllFifteenEventTypesRoundTrip() throws {
+        XCTAssertEqual(EventType.allCases.count, 15)
+        XCTAssertEqual(Set(EventType.allCases.map(\.rawValue)), [
+            "user_message", "assistant_message", "context_snapshot", "wake", "decision",
+            "tool_call", "tool_result", "approval", "prospect", "growth", "correction",
+            "forget", "episode", "nightly", "system",
+        ])
+        XCTAssertEqual(EventSource.allCases.count, 9)
+        for (offset, type) in EventType.allCases.enumerated() {
+            let event = LedgerEvent(
+                seq: Int64(offset + 1), ts: sampleTS, turn: "t_0001", type: type, source: .system,
+                payload: .object(["opaque": .int(Int64(offset))])
+            )
+            let decoded = try LedgerCodec.decodeLine(try LedgerCodec.encodeLine(event))
+            XCTAssertEqual(decoded, event, "\(type.rawValue)")
+        }
+    }
+
+    func testInvalidLinesThrow() {
+        let invalid: [String] = [
+            "not json",
+            "{}",
+            #"{"v":1,"ts":"2026-12-18T09:31:22.418+08:00","type":"system","source":"system","payload":{}}"#,
+            #"{"v":1,"seq":1,"ts":"x","type":"nope","source":"system","payload":{}}"#,
+            #"{"v":1,"seq":1,"ts":"x","type":"system","source":"nope","payload":{}}"#,
+            #"{"v":1,"seq":1,"ts":"x","type":"system","source":"system"}"#,
+        ]
+        for line in invalid {
+            XCTAssertThrowsError(try LedgerCodec.decodeLine(Data(line.utf8)), line)
+            XCTAssertFalse(LedgerCodec.isValidLine(Data(line.utf8)), line)
+        }
+    }
+
+    func testSystemPayloadLenientDecode() {
+        let payload = SystemPayload(json: .object(["op": .string("start"), "unknown": .bool(true)]))
+        XCTAssertEqual(payload, SystemPayload(op: "start", detail: ""))
+        XCTAssertEqual(payload.json["detail"], .string(""))
+        XCTAssertEqual(SystemPayload(json: .object([:])), SystemPayload(op: "", detail: ""))
+    }
+
+    func testUserMessagePayloadLenientDecode() {
+        XCTAssertEqual(UserMessagePayload(json: .object(["text": .string("在吗"), "extra": .int(1)])),
+                       UserMessagePayload(text: "在吗", channel: "s"))
+        XCTAssertEqual(UserMessagePayload(json: .object([:])), UserMessagePayload(text: "", channel: "s"))
+    }
+
+    func testAssistantMessagePayloadLenientDecode() {
+        let full = AssistantMessagePayload(
+            text: "在。", kind: "chat", ctxHash: "abc123",
+            usage: TokenUsage(prompt: 12, completion: 3), grounding: .null
+        )
+        XCTAssertEqual(AssistantMessagePayload(json: full.json), full)
+        XCTAssertEqual(full.json["ctx_hash"], .string("abc123"))
+        XCTAssertEqual(full.json["usage"], .object(["prompt": .int(12), "completion": .int(3)]))
+
+        let sparse = AssistantMessagePayload(json: .object(["text": .string("嗯"), "mystery": .string("x")]))
+        XCTAssertEqual(sparse.kind, "chat")
+        XCTAssertEqual(sparse.ctxHash, "")
+        XCTAssertNil(sparse.usage)
+        XCTAssertEqual(sparse.grounding, .null)
+        XCTAssertEqual(sparse.json["usage"], .null)
+
+        let noUsage = AssistantMessagePayload(json: .object(["text": .string("嗯"), "usage": .null]))
+        XCTAssertNil(noUsage.usage)
+    }
+
+    func testContextSnapshotPayloadLenientDecode() {
+        let full = ContextSnapshotPayload(
+            hash: "deadbeef", systemVersion: "p1-draft",
+            blocks: [.init(name: "system", tokens: 40), .init(name: "history", tokens: 120)]
+        )
+        XCTAssertEqual(ContextSnapshotPayload(json: full.json), full)
+        let sparse = ContextSnapshotPayload(json: .object(["hash": .string("h")]))
+        XCTAssertEqual(sparse.systemVersion, "")
+        XCTAssertEqual(sparse.blocks, [])
+        XCTAssertEqual(ContextSnapshotPayload(json: .object([:])).hash, "")
+    }
+}

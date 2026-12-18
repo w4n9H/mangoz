@@ -1,0 +1,145 @@
+import Foundation
+
+/// payload 解码一律宽松：缺字段给默认值、未知字段忽略（技术方案① §04）。
+/// 每个 payload 都提供 `init(json:)`（宽松）与 `json`（编码回 `JSONValue`）。
+
+public struct SystemPayload: Equatable, Sendable {
+    public var op: String
+    public var detail: String
+
+    public init(op: String, detail: String = "") {
+        self.op = op
+        self.detail = detail
+    }
+
+    public init(json: JSONValue) {
+        op = json.string("op")
+        detail = json.string("detail")
+    }
+
+    public var json: JSONValue {
+        .object(["op": .string(op), "detail": .string(detail)])
+    }
+}
+
+public struct UserMessagePayload: Equatable, Sendable {
+    public var text: String
+    public var channel: String
+
+    public init(text: String, channel: String = "s") {
+        self.text = text
+        self.channel = channel
+    }
+
+    public init(json: JSONValue) {
+        text = json.string("text")
+        channel = json.string("channel", default: "s")
+    }
+
+    public var json: JSONValue {
+        .object(["text": .string(text), "channel": .string(channel)])
+    }
+}
+
+public struct TokenUsage: Equatable, Sendable {
+    public var prompt: Int
+    public var completion: Int
+
+    public init(prompt: Int = 0, completion: Int = 0) {
+        self.prompt = prompt
+        self.completion = completion
+    }
+
+    public init(json: JSONValue) {
+        prompt = json.int("prompt")
+        completion = json.int("completion")
+    }
+
+    public var json: JSONValue {
+        .object(["prompt": .int(Int64(prompt)), "completion": .int(Int64(completion))])
+    }
+}
+
+public struct AssistantMessagePayload: Equatable, Sendable {
+    public var kind: String
+    public var text: String
+    public var ctxHash: String
+    public var usage: TokenUsage?
+    public var grounding: JSONValue
+
+    public init(
+        text: String,
+        kind: String = "chat",
+        ctxHash: String = "",
+        usage: TokenUsage? = nil,
+        grounding: JSONValue = .null
+    ) {
+        self.kind = kind
+        self.text = text
+        self.ctxHash = ctxHash
+        self.usage = usage
+        self.grounding = grounding
+    }
+
+    public init(json: JSONValue) {
+        kind = json.string("kind", default: "chat")
+        text = json.string("text")
+        ctxHash = json.string("ctx_hash")
+        if let raw = json["usage"], raw != .null {
+            usage = TokenUsage(json: raw)
+        } else {
+            usage = nil
+        }
+        grounding = json["grounding"] ?? .null
+    }
+
+    public var json: JSONValue {
+        .object([
+            "kind": .string(kind),
+            "text": .string(text),
+            "ctx_hash": .string(ctxHash),
+            "usage": usage?.json ?? .null,
+            "grounding": grounding,
+        ])
+    }
+}
+
+public struct ContextSnapshotPayload: Equatable, Sendable {
+    public struct Block: Equatable, Sendable {
+        public var name: String
+        public var tokens: Int
+
+        public init(name: String, tokens: Int) {
+            self.name = name
+            self.tokens = tokens
+        }
+    }
+
+    public var hash: String
+    public var systemVersion: String
+    public var blocks: [Block]
+
+    public init(hash: String, systemVersion: String, blocks: [Block]) {
+        self.hash = hash
+        self.systemVersion = systemVersion
+        self.blocks = blocks
+    }
+
+    public init(json: JSONValue) {
+        hash = json.string("hash")
+        systemVersion = json.string("system_version")
+        blocks = (json["blocks"]?.arrayValue ?? []).map { block in
+            Block(name: block.string("name"), tokens: block.int("tokens"))
+        }
+    }
+
+    public var json: JSONValue {
+        .object([
+            "hash": .string(hash),
+            "system_version": .string(systemVersion),
+            "blocks": .array(blocks.map {
+                .object(["name": .string($0.name), "tokens": .int(Int64($0.tokens))])
+            }),
+        ])
+    }
+}
