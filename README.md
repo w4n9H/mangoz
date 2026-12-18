@@ -7,12 +7,12 @@
 ## 构建与门禁
 
 ```bash
-./scripts/gate.sh          # swift test（MangoZKit + MangoZCore）→ xcodebuild build（MangoZApp）
-open .build-app/Build/Products/Debug/MangoZApp.app
+./scripts/gate.sh          # swift test（MangoZCore）→ xcodebuild build（mangoz）
+open .build-app/Build/Products/Debug/mangoz.app
 ```
 
 - 要求：macOS、Xcode（脚本优先用 `/Applications/Xcode.app`）。
-- 产物：`.build-app/Build/Products/Debug/MangoZApp.app`（`LSUIElement`，无 Dock 图标，只驻菜单栏 `Z`）。
+- 产物：`.build-app/Build/Products/Debug/mangoz.app`（`LSUIElement`，无 Dock 图标，只驻菜单栏 `Z`）。
 - 单测不联网（真实 MiniMax live smoke 默认跳过，需 `MANGOZ_LIVE_SMOKE=1` 且 Keychain 有 key）。
 
 ## 已实现（P1）

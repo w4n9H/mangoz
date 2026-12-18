@@ -15,8 +15,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A10000000000000000000002"
-               BuildableName = "MangoZApp.app"
-               BlueprintName = "MangoZApp"
+               BuildableName = "mangoz.app"
+               BlueprintName = "mangoz"
                ReferencedContainer = "container:mangoz.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -45,8 +45,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000002"
-            BuildableName = "MangoZApp.app"
-            BlueprintName = "MangoZApp"
+            BuildableName = "mangoz.app"
+            BlueprintName = "mangoz"
             ReferencedContainer = "container:mangoz.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -62,8 +62,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000002"
-            BuildableName = "MangoZApp.app"
-            BlueprintName = "MangoZApp"
+            BuildableName = "mangoz.app"
+            BlueprintName = "mangoz"
             ReferencedContainer = "container:mangoz.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

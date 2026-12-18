@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A10000000000000000000009 /* MangoZApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MangoZApp.swift */; };
+		A10000000000000000000009 /* mangozApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* mangozApp.swift */; };
 		A1000000000000000000000A /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* AppDelegate.swift */; };
 		A10000000000000000000018 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* Theme.swift */; };
 		A10000000000000000000019 /* FloatingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* FloatingPanel.swift */; };
@@ -24,9 +24,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A10000000000000000000006 /* MangoZApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangoZApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000006 /* mangozApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mangozApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
-		A10000000000000000000008 /* MangoZApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MangoZApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000008 /* mangoz.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoz.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000014 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* FloatingPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingPanel.swift; sourceTree = "<group>"; };
 		A10000000000000000000016 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -55,7 +55,7 @@
 		A10000000000000000000003 = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000005 /* MangoZApp */,
+				A10000000000000000000005 /* mangoz */,
 				A10000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -63,15 +63,15 @@
 		A10000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000008 /* MangoZApp.app */,
+				A10000000000000000000008 /* mangoz.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
 		};
-		A10000000000000000000005 /* MangoZApp */ = {
+		A10000000000000000000005 /* mangoz */ = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000006 /* MangoZApp.swift */,
+				A10000000000000000000006 /* mangozApp.swift */,
 				A10000000000000000000007 /* AppDelegate.swift */,
 				A10000000000000000000014 /* Theme.swift */,
 				A10000000000000000000015 /* FloatingPanel.swift */,
@@ -84,15 +84,15 @@
 				A10000000000000000000029 /* SettingsView.swift */,
 				A1000000000000000000002A /* SettingsWindow.swift */,
 			);
-			path = MangoZApp;
+			path = mangoz;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		A10000000000000000000002 /* MangoZApp */ = {
+		A10000000000000000000002 /* mangoz */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A1000000000000000000000F /* Build configuration list for PBXNativeTarget "MangoZApp" */;
+			buildConfigurationList = A1000000000000000000000F /* Build configuration list for PBXNativeTarget "mangoz" */;
 			buildPhases = (
 				A1000000000000000000000B /* Sources */,
 				A1000000000000000000000C /* Frameworks */,
@@ -102,13 +102,13 @@
 			);
 			dependencies = (
 			);
-			name = MangoZApp;
+			name = mangoz;
 			packageProductDependencies = (
 				A1000000000000000000001E /* MangoZCore */,
 				A1000000000000000000001F /* MangoZKit */,
 			);
-			productName = MangoZApp;
-			productReference = A10000000000000000000008 /* MangoZApp.app */;
+			productName = mangoz;
+			productReference = A10000000000000000000008 /* mangoz.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -144,7 +144,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				A10000000000000000000002 /* MangoZApp */,
+				A10000000000000000000002 /* mangoz */,
 			);
 		};
 /* End PBXProject section */
@@ -165,7 +165,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1000000000000000000000A /* AppDelegate.swift in Sources */,
-				A10000000000000000000009 /* MangoZApp.swift in Sources */,
+				A10000000000000000000009 /* mangozApp.swift in Sources */,
 				A10000000000000000000018 /* Theme.swift in Sources */,
 				A10000000000000000000019 /* FloatingPanel.swift in Sources */,
 				A1000000000000000000001A /* AppModel.swift in Sources */,
@@ -292,7 +292,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A1000000000000000000000F /* Build configuration list for PBXNativeTarget "MangoZApp" */ = {
+		A1000000000000000000000F /* Build configuration list for PBXNativeTarget "mangoz" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A10000000000000000000012 /* Debug */,
@@ -304,9 +304,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		A10000000000000000000020 /* XCLocalSwiftPackageReference "." */ = {
+		A10000000000000000000020 /* XCLocalSwiftPackageReference "MangoZCore" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = .;
+			relativePath = MangoZCore;
 		};
 /* End XCLocalSwiftPackageReference section */
 

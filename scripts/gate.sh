@@ -1,5 +1,5 @@
 #!/bin/bash
-# MangoZ 门禁: ① MangoZKit + MangoZCore 单测 (swift test) ② App 构建 (xcodebuild)。
+# MangoZ 门禁: ① MangoZCore 单测 (swift test --package-path MangoZCore) ② App 构建 (xcodebuild)。
 # 用法: scripts/gate.sh          → 全绿退出 0，任一红退出非 0
 #       MANGOZ_GATE_KEEP=1        → 保留 /tmp 下的 DerivedData 便于看产物
 #
@@ -28,7 +28,7 @@ LOG="${MANGOZ_GATE_LOG:-/tmp/mangoz-gate.log}"
 # 对普通目录在近版 macOS 已无效）。门禁验的二进制和手动打开必须是同一个，
 # 否则「门禁绿了但界面没变」的假象每次都要重新排查。
 DD="${MANGOZ_GATE_DD:-$ROOT/.build-app}"
-APP="$DD/Build/Products/Debug/MangoZApp.app"
+APP="$DD/Build/Products/Debug/mangoz.app"
 : > "$LOG"
 FAILED=0
 
@@ -36,9 +36,9 @@ echo "toolchain: $DEVELOPER_DIR"
 
 # ── step1: Core 单测 ───────────────────────────────────────────────
 {
-    echo "===== step1: swift test (MangoZKit + MangoZCore) ====="
+    echo "===== step1: swift test (MangoZCore) ====="
 } >> "$LOG"
-swift test >> "$LOG" 2>&1
+swift test --package-path MangoZCore >> "$LOG" 2>&1
 RC_TEST=$?
 # SPM 编 Package.swift 时自带 sandbox-exec；Agent 沙箱 / 受限 CI 里这一步会报
 # "sandbox_apply: Operation not permitted" —— 那是环境的限制，不是清单写错。
@@ -47,7 +47,7 @@ if [[ $RC_TEST -ne 0 ]] && grep -cE 'sandbox_apply: Operation not permitted' "$L
     {
         echo "===== step1 retry: --disable-sandbox (环境不支持 SPM manifest sandbox) ====="
     } >> "$LOG"
-    swift test --disable-sandbox >> "$LOG" 2>&1
+    swift test --package-path MangoZCore --disable-sandbox >> "$LOG" 2>&1
     RC_TEST=$?
 fi
 CASES=$(grep -cE '^Test Case .* passed' "$LOG")
@@ -61,7 +61,7 @@ fi
 
 # ── step2: App 构建 ────────────────────────────────────────────────
 {
-    echo "===== step2: xcodebuild (MangoZApp.app) ====="
+    echo "===== step2: xcodebuild (mangoz.app) ====="
 } >> "$LOG"
 xcodebuild -project mangoz.xcodeproj -scheme mangoz -configuration Debug \
     -derivedDataPath "$DD" \

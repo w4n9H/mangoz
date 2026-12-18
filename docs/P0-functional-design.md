@@ -53,7 +53,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 
 ### D2 · 形态：单进程菜单栏 App + 可 headless 单测的 SPM Core；UI 只留 S + M
 
-- **结论**：`MangoZApp`（SwiftUI @main、NSStatusItem）+ `MangoZCore`（**不 import SwiftUI / AppKit**）+ `MangoZKit`（从 X / Y 搬来的底座）。依赖方向 App → Core → Kit。UI 只有两态：**S** 菜单栏小窗 322 pt（一行状态 + 至多一件等你确认的 + 输入框）、**M** 贴边面板 420 pt（聊 + 回看，缩回是右缘一枚窄标签）。没有左栏 / 统计 / 展开态；叙事是 M 里第二层（右上 layers）。全屏应用里只留菜单栏图标 + 热键 ⌥Space，不做边缘悬停。`[S §01][U]`
+- **结论**：`mangoz`（App target，SwiftUI @main、NSStatusItem）+ `MangoZCore`（**不 import SwiftUI / AppKit**）+ `MangoZKit`（从 X / Y 搬来的底座）。依赖方向 App → Core → Kit。UI 只有两态：**S** 菜单栏小窗 322 pt（一行状态 + 至多一件等你确认的 + 输入框）、**M** 贴边面板 420 pt（聊 + 回看，缩回是右缘一枚窄标签）。没有左栏 / 统计 / 展开态；叙事是 M 里第二层（右上 layers）。全屏应用里只留菜单栏图标 + 热键 ⌥Space，不做边缘悬停。`[S §01][U]`
 - **理由**：32 工具、装配、投影重建、离线回归集都要能在没有界面时跑单测；界面只是账本与投影的只读视图。
 - **后果**：状态变化只走 `LedgerWriter.append`，UI 只订阅投影快照、发命令、不写库；时间与 ID 一律 `Clock` / `IDGen` 注入；第三方依赖 0（系统 libsqlite3 + Foundation）；单实例 `flock .lock`；Keychain（service `app.mangoz.minimax`）是唯一放 key 的地方，账本 / 日志 / 备份里不出现 key。
 - **否决**：把模型 / 工具塞进 App target；WebView 壳；多窗口展开态。

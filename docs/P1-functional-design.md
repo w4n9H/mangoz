@@ -23,19 +23,20 @@
 
 ```
 mangoz.xcodeproj          App target（SwiftUI 壳，@main、NSStatusItem）
-Package.swift             本地 SPM 包：MangoZKit + MangoZCore（根目录，Sources/ 下两 target）
-Sources/
-  MangoZKit/              共享底座（P1 只搬 EventLog；PathGate / UrlGuard / Bigram / WebFetch 用到时再搬）
-    EventLog.swift        JSONL 追加 / 逐行读 / 坏尾行检测与修复（照 MangoY EventLog 改写）[S §01]
-  MangoZCore/             不 import SwiftUI / AppKit，可 headless 单测
-    Support/              Clock · IDGen · Paths（全在 ~/.mangoz/）
-    Ledger/               LedgerEvent（8 字段信封 + 15 类）· Payload 编解码 · LedgerWriter · LedgerReader · InstanceLock
-    Projection/           Schema（v1 DDL）· SQLiteBox · Projector · ProjectionSync（追平 / 重建）
-    Runtime/              AgentRuntime · ModelClient（协议）· MiniMaxClient + MiniMaxKeychain · ContextAssembler · SnapshotStore（gzip + 裁剪）
-MangoZApp/                App target 源码（在 Sources/ 外，不进 SPM target）：MangoZApp.swift · AppDelegate.swift · Theme.swift · FloatingPanel.swift · AppModel.swift · SView.swift · Icons.swift · MView.swift · EdgeHandleView.swift · PanelController.swift · SettingsView.swift · SettingsWindow.swift
-Tests/
-  MangoZKitTests/         EventLog 追加 / 尾行修复
-  MangoZCoreTests/        Ledger / Projection / Golden / Runtime / Assembly（mock 模型）
+MangoZCore/               本地 SPM 包（独立 `--package-path MangoZCore`，照 MangoYCore 布局）
+  Package.swift           MangoZKit + MangoZCore
+  Sources/
+    MangoZKit/            共享底座（P1 只搬 EventLog；PathGate / UrlGuard / Bigram / WebFetch 用到时再搬）
+      EventLog.swift      JSONL 追加 / 逐行读 / 坏尾行检测与修复（照 MangoY EventLog 改写）[S §01]
+    MangoZCore/           不 import SwiftUI / AppKit，可 headless 单测
+      Support/            Clock · IDGen · Paths（全在 ~/.mangoz/）
+      Ledger/             LedgerEvent（8 字段信封 + 15 类）· Payload 编解码 · LedgerWriter · LedgerReader · InstanceLock
+      Projection/         Schema（v1 DDL）· SQLiteBox · Projector · ProjectionSync（追平 / 重建）
+      Runtime/            AgentRuntime · ModelClient（协议）· MiniMaxClient + MiniMaxKeychain · ContextAssembler · SnapshotStore（gzip + 裁剪）
+  Tests/
+    MangoZKitTests/       EventLog 追加 / 尾行修复
+    MangoZCoreTests/      Ledger / Projection / Golden / Runtime / Assembly（mock 模型）
+mangoz/                   App target 源码（不进 SPM target）：mangozApp.swift · AppDelegate.swift · Theme.swift · FloatingPanel.swift · AppModel.swift · SView.swift · Icons.swift · MView.swift · EdgeHandleView.swift · PanelController.swift · SettingsView.swift · SettingsWindow.swift
 scripts/gate.sh           swift test → xcodebuild build → 打印手测清单
 ```
 
