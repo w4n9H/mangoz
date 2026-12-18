@@ -109,6 +109,97 @@ public actor LedgerWriter {
             ).json
         )
     }
+
+    // MARK: P2 六类事件（P2 §5）
+
+    @discardableResult
+    public func appendEpisode(
+        id: String,
+        day: String,
+        title: String,
+        body: String,
+        fromSeq: Int64,
+        toSeq: Int64
+    ) throws -> LedgerEvent {
+        try append(
+            type: .episode,
+            source: .nightly,
+            payload: EpisodePayload(
+                id: id, day: day, title: title, body: body, fromSeq: fromSeq, toSeq: toSeq
+            ).json
+        )
+    }
+
+    @discardableResult
+    public func appendNightly(_ payload: NightlyPayload) throws -> LedgerEvent {
+        try append(type: .nightly, source: .nightly, payload: payload.json)
+    }
+
+    @discardableResult
+    public func appendGrowth(
+        op: String,
+        tool: String = "",
+        proposalID: String = "",
+        args: JSONValue = .object([:]),
+        evidence: [Int64] = [],
+        reason: String? = nil,
+        source: EventSource = .nightly
+    ) throws -> LedgerEvent {
+        try append(
+            type: .growth,
+            source: source,
+            payload: GrowthPayload(
+                op: op, tool: tool, proposalID: proposalID, args: args,
+                evidence: evidence, reason: reason
+            ).json
+        )
+    }
+
+    @discardableResult
+    public func appendProspect(
+        op: String,
+        id: String,
+        kind: String? = nil,
+        title: String? = nil,
+        dueAt: String? = nil,
+        expireAt: String? = nil,
+        note: String? = nil,
+        source: EventSource = .nightly
+    ) throws -> LedgerEvent {
+        try append(
+            type: .prospect,
+            source: source,
+            payload: ProspectPayload(
+                op: op, id: id, kind: kind, title: title,
+                dueAt: dueAt, expireAt: expireAt, note: note
+            ).json
+        )
+    }
+
+    @discardableResult
+    public func appendForget(op: String, ids: [String], source: EventSource = .user) throws -> LedgerEvent {
+        try append(type: .forget, source: source, payload: ForgetPayload(op: op, ids: ids).json)
+    }
+
+    @discardableResult
+    public func appendCorrection(
+        targetID: String? = nil,
+        about: String? = nil,
+        topic: String? = nil,
+        statement: String,
+        sourceSeq: Int64,
+        origin: String? = nil,
+        source: EventSource = .user
+    ) throws -> LedgerEvent {
+        try append(
+            type: .correction,
+            source: source,
+            payload: CorrectionPayload(
+                targetID: targetID, about: about, topic: topic,
+                statement: statement, sourceSeq: sourceSeq, origin: origin
+            ).json
+        )
+    }
 }
 
 /// 启动时的坏尾行修复 + 留档：坏字节原样写进 `logs/ledger-corrupt-<ts>.log`，再截掉。
