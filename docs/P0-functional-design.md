@@ -103,6 +103,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 - **结论**：对话与工具 loop 用 `MiniMax-M4`；心跳「有事吗」判定、夜间整理、抽检用 `MiniMax-M3.1-Flash`。两条路同一个 `ModelClient`（OpenAI 兼容 `/v1` + SSE，`reasoning_content + tool_calls` 原样带回，再补 `role:"tool"`）。key 只在 Keychain。`[R §02][S §02]`
 - **理由**：贵活与便宜活分开——心跳一天 31 次，省下一个量级，随时可把某条线改回 M4。
 - **后果**：流错 / 429 / 5xx 退避 1s→2s→4s 最多 2 次；参数错不重试，把校验错误回给模型改一次；视频 v1 不接；语音与图片走 D10。baseURL 沿用 MangoX `https://api.minimaxi.com/v1`（Q3）。
+- **P2b 追加（2026-12-18）**：路由改成按场景可在设置窗切（`chat` / `nightly` / `heartbeat`），每场景选模型 + 思考强度；模型目录 = MiniMax 官方同一端点、同一把 key 下的三只（`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`，后者是 MiniMax 官方部署，不是独立 DeepSeek API、不加 key）；默认值沿用本条的贵 / 便宜切分（对话 M4、心跳 M3.1-Flash、夜间 DeepSeek-Flash-1214）；不自动降级。详见 `docs/P2b-functional-design.md`。
 
 ### D9 · 工程纪律（沿用 MangoY P0 D8；raw 未写，本文补）
 
@@ -129,6 +130,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | **P1** | 地基：账本 + 投影 + 最小壳 | `MangoZCore` 包（Ledger / Projection / Runtime 骨架）+ S 小窗 / M 面板壳 + 发一句 → 落账 → 回一句 | `swift test` 绿（追加 / seq 续号 / 重建 / 取消不落 done）；手测：kill -9 重启 seq 不断、删 `mangoz.sqlite` 重启逐表重建、单实例锁生效 |
 | **P2** | 叙事与装配：六层投影 + 召回 + 夜间整理 | 她「记得你爱拿铁（seq 1536）」、每条带 seq；删投影一键重建；persona spec（宪法 + seed）落成只读文件 | 召回单测（两字词 bigram 命中）；GroundingTests（无源断言 0、inference 不升格、自己的话不算证据）；夜间整理幂等（同 day 不重跑）；重建逐表相等 |
 | **P2a** | **P2 的输入补丁（D10）**：语音输入 + 图片理解 | M 里对麦克风说一句 → 字落进草稿；贴一张报错截图她读得懂 | 识别成功即删录音 / 失败保留 / 只填草稿不发送（纯函数测）；图片落 blob sha256、账本只存引用、删 blob 显示「缺 blob」不崩；无设备 / 拒权限 / 空文本各有文案 |
+| **P2b** | **P2 的输出补丁（D8 追加）**：按场景切模型 + 思考强度（设置窗；MiniMax 官方三只 `M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`） | 设置窗每个场景（对话 / 夜间整理 / 心跳）各选一只模型、一档思考；换对话模型不影响她记得的东西 | 配置事件折 `meta.models` 且重建一致；三只同端点同一把 MiniMax key；不支持的思考档不出现；快照记 model / thinking / params，`reasoning_content` 不落账；不自动降级 |
 | **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 | 让她查文件、跑只读命令；写先出卡、批准才做、留回执 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复） |
 | **P4** | 唤醒与节律：WakeScheduler + 三道门 | 23:20 她自己醒来看 CI；白天有事才说；侧账一天 31 行 | 七条路全覆盖 + 负例（无主自唤醒被拒、第 6 次转确认卡）；模拟时钟走 24h：ticks 31 行、主账开口 ≤ 3、静默时段 0 开口 |
 | **P5** | 回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权 | 「今天」往下滚就是过去、点开回到 seq；承诺挂墙上；导出包带得走 | 折叠不改账（展开 = seq 原文）；scrub 单测（追加 forget + 重写卷换壳 + 清 FTS / snapshots，seq 空号保留）；导出 → 导回 roundtrip 一致；8 个状态页文案走查 |
