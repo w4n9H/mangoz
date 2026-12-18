@@ -46,7 +46,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 
 ### D1 · 账本唯一真相：JSONL 只追加，SQLite 只是投影
 
-- **结论**：全部在 `~/Library/Application Support/MangoZ/`。主账本 `ledger/ledger-000N.jsonl`：append-only，满 64 MB 换卷，`seq = max(seq)+1`，一事件一行、8 字段信封（v / seq / ts / turn / type / source / origin_seq / payload）+ 15 类事件。`ledger/ticks.jsonl` 是侧账（心跳 / 空转，7 天轮转、可丢）。`db/mangoz.sqlite` 是投影（9 张表 + 1 张 FTS5，删了自动从账本重建）。`blobs/` 按 sha256 存大对象、`snapshots/` 存每轮发出去的上下文。**唯一允许改写旧行的是你点名的硬删 `mangozctl scrub`**：追加 `forget(delete)` + 重写该卷把原行换成「已抹除」的壳 + 清 FTS / snapshots。`[S §02–§06][M §06][N §01]`
+- **结论**：全部在 `~/.mangoz/`。主账本 `ledger/ledger-000N.jsonl`：append-only，满 64 MB 换卷，`seq = max(seq)+1`，一事件一行、8 字段信封（v / seq / ts / turn / type / source / origin_seq / payload）+ 15 类事件。`ledger/ticks.jsonl` 是侧账（心跳 / 空转，7 天轮转、可丢）。`db/mangoz.sqlite` 是投影（9 张表 + 1 张 FTS5，删了自动从账本重建）。`blobs/` 按 sha256 存大对象、`snapshots/` 存每轮发出去的上下文。**唯一允许改写旧行的是你点名的硬删 `mangozctl scrub`**：追加 `forget(delete)` + 重写该卷把原行换成「已抹除」的壳 + 清 FTS / snapshots。`[S §02–§06][M §06][N §01]`
 - **理由**：「她为什么醒 / 为什么这么说 / 为什么变成这样」都要能沿 `seq` 查回原文；只有只追加账本才能让撤销、纠正、回放、重建都是真的。
 - **后果**：唯一写入口 `LedgerWriter`（每行 fsync）；启动从卷尾取 seq、**不许 count+1**（MangoY 的坑）；投影失败不回滚账本，启动按 `meta.last_seq` 追平；`GoldenTests` 要求「逐步 apply」与「整库重放」逐表相等。
 - **否决**：SQLite 单写 + JSONL 只做导出；两份都当真源；可改旧行。
