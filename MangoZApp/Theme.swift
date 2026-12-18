@@ -13,6 +13,17 @@ extension Color {
     }
 }
 
+/// 窗口几何（原型是 420 pt 满高；实机 boss 觉得太高太宽，P1.6 收成 360 pt 浮层面板）。
+enum ZLayout {
+    static let mPanelWidth: CGFloat = 360
+    static let mPanelMaxHeight: CGFloat = 660
+    static let mPanelMinHeight: CGFloat = 500
+    static let mPanelShadowLeft: CGFloat = 44
+    static let mPanelShadowVertical: CGFloat = 14
+    /// 消息气泡最大宽 = 流内容宽（面板宽 - 左右 16）的 86%（原型 `.msg`）。
+    static let mBubbleMaxWidth: CGFloat = (mPanelWidth - 32) * 0.86
+}
+
 /// 视觉 tokens 对齐 docs/raw/mangoz-ui-prototype-v0.2.html `:root`。
 enum ZTheme {
     static let paper = Color(hex: 0xFFFDF9)

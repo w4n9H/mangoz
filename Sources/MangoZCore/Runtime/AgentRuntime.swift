@@ -47,10 +47,15 @@ public actor AgentRuntime {
 
     // MARK: - 回合
 
-    public func send(_ text: String, channel: String = "s") async throws -> TurnResult {
+    /// `onUserAppended` 在 `user_message` 落账并折进投影之后、发请求之前回调（UI 用它先显示用户那句）。
+    public func send(
+        _ text: String,
+        channel: String = "s",
+        onUserAppended: (@MainActor @Sendable () async -> Void)? = nil
+    ) async throws -> TurnResult {
         await acquire()
         do {
-            let result = try await runTurn(text: text, channel: channel)
+            let result = try await runTurn(text: text, channel: channel, onUserAppended: onUserAppended)
             release()
             return result
         } catch {
@@ -59,12 +64,19 @@ public actor AgentRuntime {
         }
     }
 
-    private func runTurn(text: String, channel: String) async throws -> TurnResult {
+    private func runTurn(
+        text: String,
+        channel: String,
+        onUserAppended: (@MainActor @Sendable () async -> Void)?
+    ) async throws -> TurnResult {
         let turn = await writer.newTurnID()
 
         // 1. 输入落账 + 投影
         let userEvent = try await writer.appendUserMessage(text: text, channel: channel, turn: turn)
         try projector.apply(userEvent)
+        if let onUserAppended {
+            await onUserAppended()
+        }
 
         // 2. 装配（历史 = 投影里的旧消息，剔除本轮刚落的这条）
         let prior = try projector.messages().filter { $0.seq != userEvent.seq }

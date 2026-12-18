@@ -1,10 +1,17 @@
 import Foundation
 import Combine
 import MangoZCore
-import MangoZKit
 
 @MainActor
 final class AppModel: ObservableObject {
+    enum BootOutcome: Equatable {
+        /// 启动流程跑完（锁 → 修尾 → 取号 → 开库追平）；即使 UI 后续出错也已就绪
+        case ready
+        /// 已有实例持有 `.lock`：调用方激活旧实例并退出本进程，不写账
+        case alreadyRunning
+        case failed
+    }
+
     @Published private(set) var status: AssistantStatus = .idle
     @Published private(set) var messages: [ProjectedMessage] = []
     @Published private(set) var lastReply: String?
@@ -12,8 +19,8 @@ final class AppModel: ObservableObject {
     @Published var pinned = false
     @Published private(set) var focusTick = 0
 
+    private var session: AppSession?
     private var runtime: AgentRuntime?
-    private var projector: Projector?
     private var booted = false
 
     var isWriting: Bool { status == .writing }
@@ -26,28 +33,49 @@ final class AppModel: ObservableObject {
         focusTick &+= 1
     }
 
-    func boot() async {
-        guard !booted else { return }
+    /// 启动流程（P1 §6）：锁 → 修尾 → 取号 → 写 system(start) → 开库追平 → 装运行时。
+    func boot() async -> BootOutcome {
+        guard !booted else { return session != nil ? .ready : .failed }
         booted = true
         let root: URL = ProcessInfo.processInfo.environment["MANGOZ_HOME"].map {
             URL(fileURLWithPath: $0, isDirectory: true)
         } ?? AppPaths.defaultRoot
         do {
-            try AppPaths.prepare(root: root)
-            let log = EventLog(directory: AppPaths.ledgerDirectory(root: root))
-            let writer = LedgerWriter(log: log)
-            let reader = LedgerReader(log: log)
-            let dbURL = AppPaths.databaseURL(root: root)
-            _ = try await ProjectionSync.catchUp(databaseURL: dbURL, reader: reader, writer: writer)
-            let projector = try Projector(databaseURL: dbURL)
+            let session = try await AppSession.open(root: root)
+            self.session = session
             let client = MiniMaxClient(apiKeyProvider: { MiniMaxKeychain.readAPIKey() })
-            runtime = AgentRuntime(root: root, writer: writer, projector: projector, model: client)
-            self.projector = projector
+            runtime = AgentRuntime(
+                root: root,
+                writer: session.writer,
+                projector: session.projector,
+                model: client
+            )
             refreshFromProjection()
-            status = MiniMaxKeychain.readAPIKey() == nil ? .missingKey : .idle
+            status = keyMissing() ? .missingKey : .idle
+            return .ready
+        } catch let error as InstanceLockError {
+            if case .alreadyLocked = error {
+                return .alreadyRunning
+            }
+            NSLog("MangoZ boot failed (lock): \(error)")
+            status = .offline
+            return .failed
         } catch {
             NSLog("MangoZ boot failed: \(error)")
             status = .offline
+            return .failed
+        }
+    }
+
+    /// 正常退出：追加 system(stop)、关库、放锁。
+    func shutdown() async {
+        guard let session else { return }
+        self.session = nil
+        runtime = nil
+        do {
+            _ = try await session.shutdown()
+        } catch {
+            NSLog("MangoZ shutdown failed: \(error)")
         }
     }
 
@@ -60,30 +88,33 @@ final class AppModel: ObservableObject {
             return false
         }
         // 没配 key：不落账（P1 §9）
-        if MiniMaxKeychain.readAPIKey() == nil {
+        if keyMissing() {
             status = .missingKey
             return false
         }
         status = .writing
         do {
-            _ = try await runtime.send(text, channel: channel)
-            refreshFromProjection()
+            _ = try await runtime.send(text, channel: channel) { [weak self] in
+                // user_message 已落账并折进投影：M 立刻显示用户那句，再等回复
+                self?.refreshFromProjection()
+            }
             status = .idle
+            refreshFromProjection()
             return true
         } catch let error as ModelClientError {
-            refreshFromProjection()
             status = error == .missingKey ? .missingKey : .failed(error.shortReason)
+            refreshFromProjection()
             return false
         } catch {
-            refreshFromProjection()
             status = .failed(Self.shortReason(error))
+            refreshFromProjection()
             return false
         }
     }
 
     func refreshFromProjection() {
-        guard let projector else { return }
-        let rows = (try? projector.messages()) ?? []
+        guard let session else { return }
+        let rows = (try? session.projector.messages()) ?? []
         messages = rows
         if let last = rows.last(where: { $0.role == "assistant" }) {
             lastReply = last.text
@@ -97,5 +128,13 @@ final class AppModel: ObservableObject {
     private static func shortReason(_ error: Error) -> String {
         if let error = error as? ModelClientError { return error.shortReason }
         return "出错了"
+    }
+
+    /// 只在 DEBUG 手测 / 截图时可用 `MANGOZ_SKIP_KEYCHAIN=1` 跳过钥匙串读取（避免重签名后的系统授权弹窗挡住 UI）。
+    private func keyMissing() -> Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return false }
+        #endif
+        return MiniMaxKeychain.readAPIKey() == nil
     }
 }

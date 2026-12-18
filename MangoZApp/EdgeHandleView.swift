@@ -1,0 +1,59 @@
+import SwiftUI
+
+/// 右缘窄标签（展开 M 的第二个入口，对齐原型 `.edge-handle`）：42 pt 宽，垂直居中贴屏幕右缘。
+/// P1 无「等你确认」角标（恒空）；悬停 450 ms 滑出放 P7。
+struct EdgeHandleView: View {
+    let onOpen: () -> Void
+    @State private var hovered = false
+    @State private var chevronShift = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(spacing: 7) {
+                ZStack(alignment: .bottomTrailing) {
+                    Circle()
+                        .fill(ZTheme.green)
+                        .frame(width: 28, height: 28)
+                    Text("Z")
+                        .font(ZTheme.serif(13, .bold))
+                        .foregroundStyle(Color(hex: 0xF7FBF9))
+                        .frame(width: 28, height: 28)
+                    Circle()
+                        .fill(ZTheme.dot)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(ZTheme.paper, lineWidth: 2))
+                        .offset(x: 1.5, y: 1.5)
+                }
+                VStack(spacing: 1.6) {
+                    ForEach(["她", "在", "这"], id: \.self) { character in
+                        Text(character)
+                            .font(ZTheme.sans(10))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                }
+                Text("‹")
+                    .font(ZTheme.mono(11, .medium))
+                    .foregroundStyle(ZTheme.green)
+                    .offset(x: chevronShift ? -3 : 0)
+            }
+            .frame(width: 42)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .background(LeftRoundedRectangle(radius: 16).fill(hovered ? Color.white : ZTheme.paper))
+            .overlay(
+                LeftRoundedRectangle(radius: 16)
+                    .stroke(ZTheme.line, lineWidth: 1)
+            )
+            .shadow(color: Color(hex: 0x14171E, opacity: 0.16), radius: 12, x: -6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("展开 MangoZ")
+        .accessibilityLabel("展开 MangoZ")
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                chevronShift = true
+            }
+        }
+    }
+}

@@ -29,6 +29,21 @@ private final class CallBox: @unchecked Sendable {
     }
 }
 
+private final class OrderBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func append(_ item: String) {
+        lock.lock()
+        items.append(item)
+        lock.unlock()
+    }
+    var values: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
 private final class MockModelClient: ModelClient, @unchecked Sendable {
     typealias Handler = @Sendable (ModelRequest) async throws -> ModelResponse
     private let lock = NSLock()
@@ -234,6 +249,25 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(mock.requests.count, 2)
         // 失败的那轮没有 assistant 消息，历史里只有用户那句
         XCTAssertEqual(mock.requests[1].messages.map(\.role), ["system", "user", "user"])
+    }
+
+    func testOnUserAppendedFiresAfterUserMessageAndBeforeModelCall() async throws {
+        let log = makeLog()
+        let writer = makeWriter(log: log)
+        let projector = try makeProjector()
+        let order = OrderBox()
+        let mock = MockModelClient { _ in
+            order.append("model")
+            return ModelResponse(text: "好。", usage: TokenUsage(prompt: 1, completion: 1))
+        }
+        let runtime = makeRuntime(model: mock, writer: writer, projector: projector)
+
+        let result = try await runtime.send("早", channel: "m", onUserAppended: { @MainActor in
+            order.append("user")
+        })
+        XCTAssertEqual(order.values, ["user", "model"])
+        XCTAssertEqual(result.userSeq, 1)
+        XCTAssertEqual(result.assistantSeq, 3)
     }
 
     func testEmptyReplyFromModelIsRejected() async throws {

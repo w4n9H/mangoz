@@ -15,6 +15,10 @@
 		A1000000000000000000001B /* SView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* SView.swift */; };
 		A1000000000000000000001C /* MangoZCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000001E /* MangoZCore */; };
 		A1000000000000000000001D /* MangoZKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000001F /* MangoZKit */; };
+		A10000000000000000000025 /* Icons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000021 /* Icons.swift */; };
+		A10000000000000000000026 /* MView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000022 /* MView.swift */; };
+		A10000000000000000000027 /* EdgeHandleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000023 /* EdgeHandleView.swift */; };
+		A10000000000000000000028 /* PanelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000024 /* PanelController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -25,6 +29,10 @@
 		A10000000000000000000015 /* FloatingPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingPanel.swift; sourceTree = "<group>"; };
 		A10000000000000000000016 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		A10000000000000000000017 /* SView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SView.swift; sourceTree = "<group>"; };
+		A10000000000000000000021 /* Icons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Icons.swift; sourceTree = "<group>"; };
+		A10000000000000000000022 /* MView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MView.swift; sourceTree = "<group>"; };
+		A10000000000000000000023 /* EdgeHandleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EdgeHandleView.swift; sourceTree = "<group>"; };
+		A10000000000000000000024 /* PanelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -65,6 +73,10 @@
 				A10000000000000000000015 /* FloatingPanel.swift */,
 				A10000000000000000000016 /* AppModel.swift */,
 				A10000000000000000000017 /* SView.swift */,
+				A10000000000000000000021 /* Icons.swift */,
+				A10000000000000000000022 /* MView.swift */,
+				A10000000000000000000023 /* EdgeHandleView.swift */,
+				A10000000000000000000024 /* PanelController.swift */,
 			);
 			path = MangoZApp;
 			sourceTree = "<group>";
@@ -152,6 +164,10 @@
 				A10000000000000000000019 /* FloatingPanel.swift in Sources */,
 				A1000000000000000000001A /* AppModel.swift in Sources */,
 				A1000000000000000000001B /* SView.swift in Sources */,
+				A10000000000000000000025 /* Icons.swift in Sources */,
+				A10000000000000000000026 /* MView.swift in Sources */,
+				A10000000000000000000027 /* EdgeHandleView.swift in Sources */,
+				A10000000000000000000028 /* PanelController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
