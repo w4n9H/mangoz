@@ -125,4 +125,11 @@ public enum LedgerCodec {
     public static func isValidLine(_ line: Data) -> Bool {
         (try? decodeLine(line)) != nil
     }
+
+    /// payload 落 `events.payload` 列用的确定性 JSON 文本（键序固定，便于 Golden 对比）。
+    public static func encodePayloadText(_ payload: JSONValue) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(payload), as: UTF8.self)
+    }
 }
