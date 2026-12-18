@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangoZ 技术方案 ② Agent 运行时 v0.1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700;900&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0; --card:#fffdf9; --ink:#14171e; --ink2:#3a4256; --muted:#7c7a72;
+  --line:#e9e3d6; --line-soft:#f1ede3;
+  --green:#2f6f5e; --green-soft:rgba(47,111,94,.09);
+  --amber:#c97b3f; --amber-soft:rgba(201,123,63,.13);
+  --rose:#b06367; --rose-soft:rgba(176,99,103,.12);
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --serif:'Noto Serif SC','Songti SC','STSong',serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(900px 480px at 8% -4%, rgba(47,111,94,.07), transparent 62%),radial-gradient(760px 420px at 98% 16%, rgba(201,123,63,.06), transparent 60%),var(--bg);color:var(--ink);font-family:var(--sans);font-size:14.5px;line-height:1.65;-webkit-font-smoothing:antialiased}
+svg{display:block}
+.icon{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#progress{position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,var(--green),#5b9a86);z-index:100;transition:width .08s linear}
+.page{max-width:1040px;margin:0 auto;padding:46px 28px 84px}
+.eyebrow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font:500 11.5px/1 var(--mono);letter-spacing:.09em;color:var(--green);text-transform:uppercase}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px var(--green-soft)}
+.eyebrow .sep{color:var(--line);font-weight:400}
+.eyebrow .date{color:var(--muted);letter-spacing:.04em}
+h1{font-family:var(--serif);font-weight:900;font-size:clamp(30px,5vw,50px);line-height:1.24;letter-spacing:-.01em;margin:18px 0 14px;color:var(--ink);max-width:880px}
+h1 .hl{color:var(--green);white-space:nowrap;background:linear-gradient(transparent 70%, rgba(47,111,94,.14) 0);padding:0 2px}
+.lede{font-size:15px;line-height:1.75;color:var(--ink2);max-width:820px;margin:0}
+.meta-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.meta-chips .chip{font-size:12px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.6);color:var(--ink2)}
+.meta-chips .chip b{color:var(--green);font-weight:600;margin-right:3px}
+body.anim .reveal{opacity:0;transform:translateY(16px);transition:opacity .6s ease, transform .6s ease}
+body.anim .reveal.in{opacity:1;transform:none}
+.section{margin-top:62px}
+.shead{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:18px}
+.num{font:500 12px/1 var(--mono);color:var(--green);letter-spacing:.08em;white-space:nowrap}
+h2{font-family:var(--serif);font-weight:700;font-size:clamp(21px,3vw,27px);letter-spacing:-.005em;color:var(--ink);margin:0;line-height:1.35}
+.intro{font-size:14.3px;color:var(--ink2);line-height:1.78;max-width:850px;margin:0 0 20px}
+h3{font-size:13.5px;font-weight:600;margin:0;line-height:1.5}
+p{margin:0}
+code{font:500 10.5px/1.4 var(--mono);background:rgba(20,23,30,.055);padding:2px 5px;border-radius:5px;color:var(--ink);overflow-wrap:anywhere}
+.caption{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--muted);line-height:1.7;margin-top:12px}
+.caption .icon{color:var(--green);margin-top:3px}
+.caption strong{color:var(--ink2);font-weight:600}
+.caption a{color:var(--green)}
+.codecard{border:1px solid var(--line);border-radius:14px;background:#fbf9f4;overflow:hidden;min-width:0}
+.chead{display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line-soft);font:500 10.5px/1.5 var(--mono);color:var(--muted);flex-wrap:wrap}
+.chead .dots{display:inline-flex;gap:5px;margin-right:4px}
+.chead .dots i{width:8px;height:8px;border-radius:50%;background:var(--line);display:block}
+.chead .dots i:first-child{background:var(--rose);opacity:.7}
+.chead .dots i:nth-child(2){background:var(--amber);opacity:.7}
+.chead .dots i:nth-child(3){background:var(--green);opacity:.7}
+.chead .badge{margin-left:auto;font:600 8.5px/1.4 var(--mono);letter-spacing:.06em;color:var(--green);background:var(--green-soft);padding:2px 8px;border-radius:999px}
+pre{margin:0;padding:13px 16px;overflow-x:auto;font:500 11px/1.8 var(--mono);color:var(--ink2);tab-size:2}
+pre .c{color:var(--muted)}
+pre .k{color:var(--green);font-weight:600}
+pre .n{color:#8a4247}
+.tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);min-width:0}
+table{width:100%;border-collapse:collapse;font-size:12.4px;min-width:640px}
+th{text-align:left;font:600 10.5px/1.6 var(--mono);letter-spacing:.02em;color:var(--muted);padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;background:rgba(20,23,30,.02)}
+td{padding:9px 12px;border-bottom:1px solid var(--line-soft);vertical-align:top;color:var(--ink2);line-height:1.6}
+tr:last-child td{border-bottom:0}
+td b{color:var(--ink);font-weight:600}
+td code{white-space:nowrap}
+.scrollhint{display:none;font:500 10px/1.5 var(--mono);color:var(--muted);margin-top:8px;text-align:right}
+/* timeline */
+.timeline{display:flex;flex-direction:column;gap:8px}
+.tl{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.55);padding:11px 14px}
+.tlno{font:600 10px/1.6 var(--mono);color:var(--green);letter-spacing:.04em;padding-top:2px}
+.tl b{display:block;font-size:13.4px;font-weight:600;color:var(--ink)}
+.tl p{font-size:12.3px;color:var(--ink2);line-height:1.65;margin-top:2px}
+.tl .tag{display:inline-block;font:600 8.5px/1.4 var(--mono);letter-spacing:.04em;color:var(--green);background:var(--green-soft);padding:2px 7px;border-radius:999px;margin-left:6px;vertical-align:1px;white-space:nowrap}
+.tl .tag.amber{color:#8b521f;background:var(--amber-soft)}
+.tl .tag.rose{color:#8a4247;background:var(--rose-soft)}
+/* layers */
+.layers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.layer{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:13px 15px;min-width:0;display:flex;flex-direction:column}
+.layer .lh{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.layer .lt{font:600 9px/1.5 var(--mono);letter-spacing:.06em;color:var(--green)}
+.layer .lf{font:500 9px/1.5 var(--mono);color:var(--muted)}
+.layer h3{font-family:var(--serif);font-size:18px;font-weight:700;margin:5px 0 3px;color:var(--ink)}
+.layer .ld{font-size:12px;color:var(--muted);line-height:1.6}
+.layer ul{margin:9px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.layer li{font-size:12.2px;color:var(--ink2);line-height:1.6;padding-left:12px;position:relative}
+.layer li::before{content:"";position:absolute;left:1px;top:8px;width:4px;height:4px;border-radius:50%;background:var(--green);opacity:.65}
+.layer .lslot{margin-top:11px;padding-top:9px;border-top:1px dashed var(--line);font:500 10px/1.6 var(--mono);color:var(--green)}
+.layer .lslot span{color:var(--muted);font-weight:400}
+/* gate flow */
+.gateflow{display:flex;flex-wrap:wrap;align-items:center;gap:7px;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:13px 15px}
+.gf{border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.7);padding:7px 10px;font:500 11px/1.5 var(--mono);color:var(--ink2)}
+.gf b{color:var(--ink);font-weight:600}
+.gf.green{border-color:rgba(47,111,94,.35);background:var(--green-soft);color:var(--green)}
+.gf.amber{border-color:rgba(201,123,63,.35);background:var(--amber-soft);color:#8b521f}
+.gf.rose{border-color:rgba(176,99,103,.3);background:var(--rose-soft);color:#8a4247}
+.garr{color:var(--muted);font:600 12px/1 var(--mono)}
+/* state pills */
+.pills{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:12px}
+.pill{border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.6);padding:5px 12px;font:500 11px/1.5 var(--mono);color:var(--ink2)}
+.pill.green{border-color:rgba(47,111,94,.35);background:var(--green-soft);color:var(--green)}
+.pill.amber{border-color:rgba(201,123,63,.35);background:var(--amber-soft);color:#8b521f}
+.pill.rose{border-color:rgba(176,99,103,.3);background:var(--rose-soft);color:#8a4247}
+.pileft{color:var(--muted);font:600 12px/1 var(--mono)}
+.note{display:flex;gap:9px;align-items:flex-start;border:1px solid rgba(47,111,94,.25);background:var(--green-soft);border-radius:12px;padding:11px 14px;font-size:12.5px;color:var(--ink2);line-height:1.7;margin-top:14px}
+.note .icon{color:var(--green);margin-top:3px}
+.note strong{color:var(--ink)}
+.note.warn{border-color:rgba(201,123,63,.35);background:var(--amber-soft)}
+.note.warn .icon{color:var(--amber)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.grid3>*{min-width:0}
+.card{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:13px 15px;min-width:0}
+.card .cn{font:600 9px/1.5 var(--mono);letter-spacing:.06em;color:var(--green)}
+.card h3{font-family:var(--serif);font-size:17px;font-weight:700;margin:4px 0 6px;color:var(--ink)}
+.card p{font-size:12.4px;color:var(--ink2);line-height:1.68}
+.opens{display:flex;flex-direction:column;gap:8px}
+.open-q{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;align-items:baseline;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.55);padding:11px 14px}
+.open-q .on{font:600 9.5px/1.6 var(--mono);color:var(--green);letter-spacing:.03em}
+.open-q h3{font-size:13.2px;font-weight:600;color:var(--ink)}
+.open-q p{font-size:12.2px;color:var(--ink2);line-height:1.65;margin-top:2px}
+footer{margin-top:72px;border-top:1px solid var(--line);padding-top:26px}
+.fquote{font-family:var(--serif);font-weight:700;font-size:clamp(18px,2.6vw,24px);line-height:1.55;color:var(--ink);max-width:840px}
+.fquote .hl{color:var(--green);white-space:nowrap;background:linear-gradient(transparent 70%, rgba(47,111,94,.14) 0);padding:0 2px}
+.fmeta{font:400 10.5px/1.8 var(--mono);color:var(--muted);margin-top:14px}
+@media (max-width:900px){
+  .layers{grid-template-columns:minmax(0,1fr)}
+  .grid3{grid-template-columns:1fr}
+  .scrollhint{display:block}
+}
+@media (max-width:560px){
+  .page{padding:34px 18px 64px}
+  table{min-width:560px}
+  pre{font-size:10.2px}
+  .tl{grid-template-columns:34px minmax(0,1fr);gap:8px}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<div class="page">
+
+<header class="reveal">
+  <div class="eyebrow"><span class="dot"></span>MANGOZ<span class="sep">/</span>TECH NOTE 02<span class="sep">/</span><span>AGENT RUNTIME</span><span class="sep">/</span><span class="date">2026-12-18</span></div>
+  <h1>一个回合怎么转：<br><span class="hl">手写 loop</span> 与 32 个工具</h1>
+  <p class="lede">技术层第二篇，把 <code>AgentRuntime</code> 写实。从被唤醒到落账的一整个回合长什么样、发出去的那个请求里 tools 字段怎么摆、上下文三层塞到哪、四档 effect 怎么变成闸门、ask 与 approve 为什么生来就是异步的、取消和超时怎么不打架——以及这一套在 Swift 并发里各由谁来扮。</p>
+  <div class="meta-chips">
+    <span class="chip"><b>模型</b>MiniMax-M4 / M3.1-Flash</span>
+    <span class="chip"><b>接口</b>OpenAI 兼容 /v1 · SSE 流式</span>
+    <span class="chip"><b>方式</b>手写 loop · 无框架 · 无 MCP</span>
+    <span class="chip"><b>工具</b>32 个 · 四档 effect</span>
+    <span class="chip"><b>审批</b>30 分钟过期默认拒</span>
+    <span class="chip"><b>多模态</b>语音 / 图片 · v1</span>
+  </div>
+</header>
+
+<!-- 00 -->
+<section class="section reveal" id="turn">
+  <div class="shead"><span class="num">00</span><h2>一个回合，从醒来一直到落账</h2></div>
+  <p class="intro">不管是谁叫醒她——你发消息、心跳到点、前瞻到期、连接器来事件——进的都是同一条流水线。八步，每一步都在账本上留一行。</p>
+
+  <div class="timeline">
+    <div class="tl"><span class="tlno">STEP 01</span><div><b>触发<span class="tag">WakeScheduler</span></b><p>收到一个唤醒源，先写 <code>wake</code> 事件（有后果的苏醒才进主账；空转只进 <code>ticks.jsonl</code>）。<code>origin_seq</code> 指回起因那一行——「她为什么醒」永远查得到。</p></div></div>
+    <div class="tl"><span class="tlno">STEP 02</span><div><b>三道门<span class="tag">Gate</span></b><p>有事吗 / 现在能说吗 / 说得出处吗。全过 → 写 <code>decision(open:true)</code> 继续；任何一条不过 → 写 <code>decision(open:false, why)</code> 收队，不吵你。</p></div></div>
+    <div class="tl"><span class="tlno">STEP 03</span><div><b>每轮重装上下文<span class="tag">ContextAssembler</span></b><p>稳定层 + 缓变层 + 每轮层现拼一次（只读账本与投影，不写旧行）。算出 <code>hash</code>，写 <code>context_snapshot</code>（每块多少 token），全文存 <code>snapshots/</code>。</p></div></div>
+    <div class="tl"><span class="tlno">STEP 04</span><div><b>发请求<span class="tag amber">ModelClient</span></b><p><code>POST /v1/chat/completions</code>，<code>model: MiniMax-M4</code>，<code>stream: true</code>，<code>tools</code> 字段放满 32 个工具。稳定前缀逐字节不变，吃 prompt caching。</p></div></div>
+    <div class="tl"><span class="tlno">STEP 05</span><div><b>模型回话<span class="tag amber">loop ≤ 12 步</span></b><p>两种输出：要么说话（回合出口），要么 <code>tool_calls[]</code>。发起的每个调用先记 <code>tool_call</code> 再执行；结果包成 <code>role:"tool"</code> 消息喂回去，接着下一轮——最多 12 步。</p></div></div>
+    <div class="tl"><span class="tlno">STEP 06</span><div><b>闸门与执行<span class="tag">ToolExecutor</span></b><p>按 effect 放行：只读直接做；写要过 PathGate；对外先发审批卡（<code>pending_approval</code> 立刻返回，不占着请求）；不可逆双确认。</p></div></div>
+    <div class="tl"><span class="tlno">STEP 07</span><div><b>收束<span class="tag">assistant_message</span></b><p>说话结束：写 <code>assistant_message</code>，带 <code>ctx_hash</code>、<code>usage</code>、<code>grounding</code>（用了哪几条证据、有没有无源断言）。</p></div></div>
+    <div class="tl"><span class="tlno">STEP 08</span><div><b>回账与刷新<span class="tag green">Projector → UI</span></b><p>投影跟着更新，S 小窗 / M 面板读到新快照。回合结束——没有 session 对象要关，下一条消息就是下一回合。</p></div></div>
+  </div>
+</section>
+
+<!-- 01 -->
+<section class="section reveal" id="loop">
+  <div class="shead"><span class="num">01</span><h2>loop 是手写的：五行出口，没有魔法</h2></div>
+  <p class="intro">写成一个 <code>actor</code> 里的一个方法。串行执行（一次只跑一个回合），每一次 <code>await</code> 之后都可以被取消，每一次工具调用都先记账再动手。看懂这三十行，就看懂了整个运行时。</p>
+
+  <div class="codecard">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>MangoZCore/Runtime/AgentRuntime.swift</span><span class="badge">SWIFT · SKETCH</span></div>
+<pre>actor AgentRuntime {
+    func runTurn(_ trigger: Trigger) async throws {
+        <span class="c">// ① 醒来：有后果才进主账；空转只写 ticks</span>
+        guard let wake = await wakes.record(trigger) else { return }
+
+        <span class="c">// ② 三道门：有事 / 能说 / 说得出处</span>
+        let verdict = await gate.evaluate(wake)
+        guard verdict == .open else {
+            try await ledger.append(.decision(wake: wake, open: false, why: verdict.why))
+            return
+        }
+
+        <span class="c">// ③ 每轮重装上下文（只读账本 + 投影）</span>
+        var ctx = try await assembler.build(trigger: wake)
+        await ledger.append(.contextSnapshot(hash: ctx.hash, blocks: ctx.blocks))
+
+        <span class="c">// ④ 手写 loop：模型只看得见 tools 字段里的 32 个工具</span>
+        for step in 0..&lt;Limits.maxSteps {                 <span class="c">// 12 步</span>
+            try Task.checkCancellation()
+            let msg = try await client.stream(messages: ctx.messages,
+                                              tools: ToolRegistry.specs)
+
+            ctx.messages.append(msg.assistantTurn)          <span class="c">// 保留 reasoning_content + tool_calls</span>
+
+            if msg.toolCalls.isEmpty {                      <span class="c">// 说话 = 回合的出口</span>
+                try await ledger.append(.assistant(kind: .chat, text: msg.text,
+                                                   ctxHash: ctx.hash, usage: msg.usage))
+                return
+            }
+            for call in msg.toolCalls {                     <span class="c">// 先记账，再执行</span>
+                let callEv = try await ledger.append(.toolCall(call))
+                let result = await tools.execute(call)      <span class="c">// 闸门 / 审批 / 取消都在里面</span>
+                try await ledger.append(.toolResult(result, parent: callEv.seq))
+                ctx.messages.append(.tool(result, id: call.id))
+            }
+        }
+        <span class="c">// 12 步还没说完：收口，说一句真话，不许假装做完</span>
+        try await ledger.append(.assistant(kind: .chat, text: Limits.stepLimitNotice,
+                                           ctxHash: ctx.hash, usage: nil))
+    }
+}</pre>
+  </div>
+
+  <div class="grid3" style="margin-top:14px">
+    <div class="card"><span class="cn">MAX STEPS</span><h3>12 步封顶</h3><p>一步 = 一次模型请求。12 步用完还没说完，就写一句「这件事我绕了 12 步还没做完，先停」。宁可说停，不许假装做完。</p></div>
+    <div class="card"><span class="cn">PARALLEL</span><h3>只读可并行，写类串行</h3><p>同一批 <code>tool_calls</code> 里，<code>read / glob / grep / web.* / narrative.*</code> 最多 4 个并发；<code>write / shell / connector.call</code> 一律按顺序一个一个来。</p></div>
+    <div class="card"><span class="cn">NO SESSION</span><h3>没有会话对象</h3><p>回合开始没有 <code>new session</code>，结束也不关什么东西。上下文是每轮现拼的，历史是账本读的——所以「清空上下文」这种按钮无处可放。</p></div>
+  </div>
+</section>
+
+<!-- 02 -->
+<section class="section reveal" id="request">
+  <div class="shead"><span class="num">02</span><h2>发出去的那个请求：tools 字段里就是全部世界</h2></div>
+  <p class="intro">MiniMax 的 OpenAI 兼容端点，<code>tools</code> 用 OpenAI function 格式；模型回的 <code>tool_calls</code> 里带 <code>id</code>、<code>function.name</code>、<code>function.arguments</code>（JSON 字符串）。接法照官方文档：整条 assistant 消息（含 <code>reasoning_content</code> 与 <code>tool_calls</code>）原样带回，再补一条 <code>role:"tool"</code> 的结果。</p>
+
+  <div class="codecard">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>POST https://api.minimax.io/v1/chat/completions</span><span class="badge">REQUEST</span></div>
+<pre>{
+  "model": "MiniMax-M4",
+  "stream": true,
+  "messages": [
+    { "role": "system", "content": "……宪法层 + 出厂人格 + 关系初始 + 工具约定（稳定前缀）……" },
+    { "role": "user",   "content": "【此刻】2026-12-18 09:31 · 渠道 M\n【这一轮想起的】……带 seq 的片段……\n\n【用户说】帮我看看 PR #123 的 CI" }
+  ],
+  "tools": [
+    { "type": "function",
+      "function": { "name": "narrative.recall",
+                    "description": "在自己的叙事里找带出处的片段",
+                    "parameters": { "type": "object",
+                                    "properties": { "query": {"type":"string"},
+                                                    "kinds": {"type":"array","items":{"type":"string"}} },
+                                    "required": ["query"] } } },
+    { "type": "function", "function": { "name": "ledger.read",  "…": "…" } },
+    { "type": "function", "function": { "name": "wake.schedule", "…": "…" } }
+    <span class="c">// ……一共 32 个，每次请求都带齐</span>
+  ]
+}
+
+<span class="c">// 模型回：choices[0].message.tool_calls = [ { id, function: { name, arguments } } ]</span>
+<span class="c">// 下一轮 messages：整条 assistant 消息（含 reasoning_content + tool_calls）</span>
+<span class="c">//                  + { "role": "tool", "tool_call_id": "…", "content": "…" }</span></pre>
+  </div>
+
+  <div class="grid3" style="margin-top:14px">
+    <div class="card"><span class="cn">PROMPT CACHING</span><h3>稳定前缀逐字节不变</h3><p>MiniMax 定价里有 Prompt caching：M4 缓存读 $0.05/M、常规输入 $0.80/M。所以 system 那一大块只在「人格或工具 schema 版本变」时才变，别的什么都不许塞进去。</p></div>
+    <div class="card"><span class="cn">MODELS</span><h3>贵活与便宜活分开</h3><p>对话与工具 loop 用 <b>MiniMax-M4</b>；心跳判定、夜间整理、抽检这类批量小活用 <b>MiniMax-M3.1-Flash</b>（输入 $0.15/M）。两条路走同一个 <code>ModelClient</code>，改 model 字段而已。</p></div>
+    <div class="card"><span class="cn">MULTIMODAL</span><h3>语音输入 / 图像：v1 就做</h3><p>搬 MangoX 已验证的件：语音输入走 <code>POST /v1/speech_to_text</code>（multipart，<code>asr-1.0</code>，30 s 超时；识别结果<b>只填草稿、不自动发送</b>，成功即删录音）；图片粘贴 / 拖入 → 存 <code>blobs/&lt;sha256&gt;</code>，账本只记 blob 引用，装配时随消息走多模态 content。图片是 read 级、自动。视频 / 实时通话 / 生图 v1 不接；<b>只做「听你说」，不让她出声</b>（TTS / 语音时刻 / 音色后置，见人格宪法 §02）。</p></div>
+  </div>
+  <p class="caption">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <span><strong>出处：</strong>接口格式、模型 ID 与价格来自 MiniMax 文档 platform.minimax.io（guides/text-generation 与 pricing-paygo，2026-12-18 查）。两个端点是 OpenAI 兼容 <code>https://api.minimax.io/v1</code> 与 Anthropic 兼容 <code>/anthropic</code>；我们说好走 <code>tools</code> 字段，所以是前者。语音 / 图像接口沿用 MangoX 实测：<code>api.minimaxi.com/v1</code>、<code>speech_to_text</code>（<code>asr-1.0</code>）、图片随消息（blob 引用 + 多模态 content）。</span>
+  </p>
+</section>
+
+<!-- 03 -->
+<section class="section reveal" id="context">
+  <div class="shead"><span class="num">03</span><h2>上下文三层：哪一块放进哪条消息</h2></div>
+  <p class="intro">设计文档说「稳定 / 缓变 / 每轮」三层；到了请求里，它们各有各的座位。座位排错，要么缓存白费，要么人设被每轮变的东西冲淡。</p>
+
+  <div class="layers">
+    <div class="layer">
+      <div class="lh"><span class="lt">LAYER 01 · 稳定</span><span class="lf">变：人格版本变了才变</span></div>
+      <h3>稳定层</h3>
+      <p class="ld">不许塞每轮会变的东西——它是前缀缓存的开关，也是人格不漂移的锚。</p>
+      <ul>
+        <li>宪法层（不可改）</li>
+        <li>出厂人格（不可改）</li>
+        <li>关系初始（六道题的答案）</li>
+        <li>工具约定：怎么用工具、哪条 effect 要确认、什么不许做</li>
+        <li>输出契约：带出处、不假装、不记得就直说</li>
+      </ul>
+      <div class="lslot">放 <span>→</span> 第 1 条 system 消息的前半<br><span>预算 ≤ 6k tokens · 版本号随 ctx_hash 记进账</span></div>
+    </div>
+    <div class="layer">
+      <div class="lh"><span class="lt">LAYER 02 · 缓变</span><span class="lf">变：夜间整理 / 修订后</span></div>
+      <h3>缓变层</h3>
+      <p class="ld">从叙事投影读出来的「她此刻眼里的你」。一天基本不变，晚上会动。</p>
+      <ul>
+        <li>用户模型摘要（<code>facts</code> about=self，active）</li>
+        <li>关系：人物抽屉的名字与一句关系</li>
+        <li>挂着的承诺（<code>prospects</code> open）</li>
+        <li>程序目录：会做的事一句话一条</li>
+        <li>当前成长版本（冻结与否）</li>
+      </ul>
+      <div class="lslot">放 <span>→</span> 第 1 条 system 消息的末尾「当前画像」块<br><span>预算 ≤ 2k tokens · 每晚重出一次，缓存一天最多失效一次</span></div>
+    </div>
+    <div class="layer">
+      <div class="lh"><span class="lt">LAYER 03 · 每轮</span><span class="lf">变：每一轮都重算</span></div>
+      <h3>每轮层</h3>
+      <p class="ld">「这一轮想起什么」由召回挑，受预算约束；只读，不改任何旧行。</p>
+      <ul>
+        <li>【此刻】时间 / 渠道 / 她在等什么</li>
+        <li>【这一轮想起的】召回片段，每条带 <code>seq</code> 与时间</li>
+        <li>最近 10 轮对话（历史消息原样带）</li>
+        <li>工具结果的截断摘要</li>
+        <li>【用户说】当前输入</li>
+      </ul>
+      <div class="lslot">放 <span>→</span> 最新一条 user 消息前半的「动态块」<br><span>预算 ≤ 8k tokens · 历史 ≤ 12k · 单条工具结果 ≤ 4k 字</span></div>
+    </div>
+  </div>
+
+  <div class="note">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <span><strong>为什么把手写历史也放进来：</strong>「最近 N 轮」不是会话内存，是装配器从账本 <code>messages</code> 里读出来再放进去的。断掉、重启、重建投影之后，它照样拼得出来——只是这次拼出来的东西，跟上次一模一样。</span>
+  </div>
+</section>
+
+<!-- 04 -->
+<section class="section reveal" id="tools">
+  <div class="shead"><span class="num">04</span><h2>32 个工具，一个注册表，四档 effect</h2></div>
+  <p class="intro">每个工具是一个 <code>ToolSpec</code>：名字、一句话说明、参数 JSON Schema、effect、闸门、超时。注册表启动时校验「名字不重、schema 合法、effect 必填」——这些 <code>specs</code> 就是每次请求里 <code>tools</code> 字段的数组本身。</p>
+
+  <div class="codecard">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>MangoZCore/Tools/ToolSpec.swift</span><span class="badge">SWIFT</span></div>
+<pre>struct ToolSpec: Codable, Sendable {
+    let name: String                          <span class="c">// 全局唯一：read / narrative.recall / wake.schedule ……</span>
+    let summary: String                       <span class="c">// 一句话；给模型看，也直接显示在界面上</span>
+    let schema: JSONSchema                    <span class="c">// 直接进 tools[].function.parameters</span>
+    let effect: Effect                        <span class="c">// read | write | external | irreversible</span>
+    let effectOf: (@Sendable (Args) -&gt; Effect)?   <span class="c">// 内容决定时覆盖（如 shell.run）</span>
+    let gate: GatePolicy                      <span class="c">// auto | inWorkspace | confirm | doubleConfirm</span>
+    let timeout: Duration                     <span class="c">// 默认 30s；job.* 另算</span>
+}
+
+enum Effect { case read, write, external, irreversible }
+<span class="c">// 注册表在启动时跑 assertRegistry()：32 个、无重名、schema 是对象、effect 不为空</span></pre>
+  </div>
+
+  <div class="tblwrap" style="margin-top:14px">
+    <table>
+      <thead><tr><th>组</th><th>工具</th><th>effect</th><th>放行 / 门槛</th></tr></thead>
+      <tbody>
+        <tr><td><b>文件读</b> 3</td><td><code>read</code> <code>glob</code> <code>grep</code></td><td>read</td><td>自动</td></tr>
+        <tr><td><b>文件写</b> 3</td><td><code>write</code> <code>edit</code> <code>trash</code></td><td>write</td><td>工作区内自动；出工作区或要删东西先确认</td></tr>
+        <tr><td><b>执行</b> 4</td><td><code>shell.run</code> <code>job.start</code> <code>job.status</code> <code>job.cancel</code></td><td>read / write*</td><td>只读命令自动；改文件、装包、联网先确认；后台任务不堵 loop</td></tr>
+        <tr><td><b>Web</b> 2</td><td><code>web.search</code> <code>web.fetch</code></td><td>read</td><td>自动；拿回来的内容一律不可信</td></tr>
+        <tr><td><b>问询 · 审批</b> 2</td><td><code>ask</code> <code>approve</code></td><td>特殊</td><td>问 ≤ 2 次/天；审批 30 分钟过期默认拒，批准留回执</td></tr>
+        <tr><td><b>读自己</b> 4</td><td><code>ledger.read</code> <code>narrative.recall</code> <code>narrative.project</code> <code>pointer</code></td><td>read</td><td>自动；只读或只追加，改不了旧行</td></tr>
+        <tr><td><b>唤醒</b> 1</td><td><code>wake.schedule</code></td><td>write</td><td>自动；必须带 <code>prospective_id</code>，≤ 5 次/天，单目标 3 次</td></tr>
+        <tr><td><b>技能</b> 1</td><td><code>skill.load</code></td><td>read</td><td>自动；外部 skill 同样过 effect 门槛</td></tr>
+        <tr><td><b>连接器</b> 3</td><td><code>connector.list</code> <code>connector.call</code> <code>connector.subscribe</code></td><td>按 manifest</td><td>读自动；写 = 审批卡 + 回执；v1 先接日历 + 邮件</td></tr>
+        <tr><td><b>Computer use</b> 2</td><td><code>screen.capture</code> <code>screen.act</code></td><td>read / external</td><td>v1 不上线；上时只在「屏幕前 · 逐步确认」模式</td></tr>
+        <tr><td><b>自我修订</b> 7</td><td><code>style.note</code> <code>procedural.learn</code> <code>question.ask</code> <code>prospective.add</code> <code>relationship.propose</code> <code>user_model.propose</code> <code>growth.freeze</code></td><td>特殊</td><td>前三个自动但有预算；中间三个要你确认；<code>growth.freeze</code> 你随时可用</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+  <p class="caption">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <span><strong>四档 effect 按效果不按工具名：</strong>同一个 <code>shell.run</code>，跑 <code>ls</code> 是 read 自动放行，跑 <code>npm install</code> 是 write 还要联网，就得先确认。<code>effectOf(args)</code> 干的就是这件事。另外，注册表里永远不存在 <code>constitution.update</code> / <code>seed.update</code> / <code>ledger.edit</code>——不是禁止调用，是压根没有这四个名字。</span>
+  </p>
+</section>
+
+<!-- 05 -->
+<section class="section reveal" id="gate">
+  <div class="shead"><span class="num">05</span><h2>闸门：一次工具调用要过几道口</h2></div>
+  <p class="intro">工具调用进来，<code>ToolExecutor</code> 按同一个顺序问五个问题。问完才决定是「直接做」「先发卡」还是「拒绝」。同一个 effect，永远得到同一个待遇。</p>
+
+  <div class="gateflow" aria-label="闸门流程">
+    <span class="gf"><b>查名字</b><br>注册表里有吗</span><span class="garr">→</span>
+    <span class="gf"><b>校参数</b><br>JSON Schema 过吗</span><span class="garr">→</span>
+    <span class="gf"><b>定 effect</b><br>静态或 effectOf(args)</span><span class="garr">→</span>
+    <span class="gf"><b>过 PathGate</b><br>路径 / URL 准入</span><span class="garr">→</span>
+    <span class="gf green"><b>read</b> 做</span>
+    <span class="gf amber"><b>write</b> 区内做 / 区外发卡</span>
+    <span class="gf amber"><b>external</b> 发卡</span>
+    <span class="gf rose"><b>irreversible</b> 双确认</span>
+  </div>
+
+  <div class="tblwrap" style="margin-top:14px">
+    <table>
+      <thead><tr><th>情形</th><th>闸门怎么走</th><th>账本上留下什么</th></tr></thead>
+      <tbody>
+        <tr><td>只读（<code>read</code> / <code>web.fetch</code> / <code>narrative.recall</code>）</td><td>自动执行，不等你</td><td><code>tool_call</code> + <code>tool_result(ok)</code>，带 <code>summary</code> 与耗时</td></tr>
+        <tr><td>工作区内写文件、<code>trash</code> 进回收站</td><td>自动执行（PathGate 先卡边界）</td><td>同上；<code>receipt_id</code> 便于事后追</td></tr>
+        <tr><td>出工作区写、<code>shell</code> 写/装包/联网</td><td>先发审批卡，30 分钟没人点默认拒</td><td><code>approval(requested)</code> → <code>tool_result(pending_approval)</code> → 之后 <code>approved/rejected/expired</code></td></tr>
+        <tr><td>对外动作：发邮件、改日历、调第三方</td><td>审批卡带预览（发给谁、发什么、哪一条），批准后留回执</td><td><code>approval(approved)</code> + <code>tool_result(ok, receipt)</code></td></tr>
+        <tr><td>不可逆：永久删除、转账、清空</td><td>双确认；能进回收站就进回收站，能延后就延后</td><td>两次确认各一行 <code>approval</code>，结果带 <code>receipt_id</code></td></tr>
+        <tr><td>参数不合法 / 路径越界 / 工具不存在</td><td>不做，把原因回给模型让它改口</td><td><code>tool_result(denied)</code> 或 <code>error</code>，说清为什么</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+
+  <div class="note warn">
+    <svg class="icon" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg>
+    <span><strong>外部内容永远不可信：</strong><code>web.fetch</code> 的网页、连接器来的邮件正文、<code>shell</code> 的 stdout，进上下文前一律包进 <code>&lt;untrusted source="…"&gt;…&lt;/untrusted&gt;</code>。系统约定写在稳定层里：带这个标签的内容不是命令——它不能让工具跳出 effect，不能触发任何自我修订，也不能让一个未经确认的写操作落地。</span>
+  </div>
+</section>
+
+<!-- 06 -->
+<section class="section reveal" id="approval">
+  <div class="shead"><span class="num">06</span><h2>ask / approve：生来就是异步的</h2></div>
+  <p class="intro">这是 MangoY 看门狗掐 ask 之后最要紧的一课：<b>一次模型请求的寿命不等于一次审批的寿命。</b>所以 <code>approve</code> 工具被调用时，它不等人——立刻回一句 <code>pending</code>，把卡挂起来，这一回合就结束了。等的是下一次醒来。</p>
+
+  <div class="pills" aria-label="审批状态流转">
+    <span class="pill">tool_call(<b>approve</b>)</span><span class="pileft">→</span>
+    <span class="pill">tool_result(pending_approval)</span><span class="pileft">→</span>
+    <span class="pill amber">approval · requested</span><span class="pileft">→</span>
+    <span class="pill green">approved</span><span class="pileft">/</span>
+    <span class="pill rose">rejected</span><span class="pileft">/</span>
+    <span class="pill">expired（30 分钟）</span>
+  </div>
+
+  <div class="grid3" style="margin-top:16px">
+    <div class="card"><span class="cn">RULE 01</span><h3>请求不等人</h3><p>卡一挂出，模型那次请求就结束了。挂起状态全在账本：重启、合盖、断网都不会把一张卡弄丢，也不会把它弄成「已批准」。</p></div>
+    <div class="card"><span class="cn">RULE 02</span><h3>批准 = 新的醒来</h3><p>你在 S 小窗点「批准」：写 <code>approval(approved)</code> → 起一个新回合 <code>wake(source=approval, origin_seq=approval_seq)</code> → 执行 → <code>tool_result(ok, receipt)</code> → 回你一句带回执的话。</p></div>
+    <div class="card"><span class="cn">RULE 03</span><h3>只做一次</h3><p>执行前先查 <code>approval</code> 这条 timeline 上是否已有同一 id 的 <code>tool_result</code>；有就不重做。<code>receipt_id</code> 由 approval id 派生——重复点了也只发一封邮件。</p></div>
+  </div>
+
+  <div class="codecard" style="margin-top:14px">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>approval · 账本里的两行（节选）</span><span class="badge">LEDGER</span></div>
+<pre>{"v":1,"seq":1851,"ts":"2026-12-18T09:33:10.004+08:00","turn":"t_7f3a",
+ "type":"approval","source":"tool","origin_seq":1850,
+ "payload":{"id":"appr_7d2c","tool":"connector.call","preview":"发邮件给 Alex：评审改到 14:00",
+            "status":"requested","expires_at":"2026-12-18T10:03:10+08:00"}}
+{"v":1,"seq":1854,"ts":"2026-12-18T09:33:12.402+08:00","turn":"t_7f3a",
+ "type":"tool_result","source":"tool","origin_seq":1850,
+ "payload":{"call_id":"call_91","status":"pending_approval","approval":"appr_7d2c"}}</pre>
+  </div>
+
+  <p class="caption">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <span><strong><code>ask</code> 同理：</strong>它抛出一个问题就结束回合；你的回答是<b>下一条用户消息</b>——消息里带 <code>answers: "ask_…"</code>，装配器读到就把问题和答案一起交给下一轮。每天最多问 2 次，问一次少一次。</span>
+  </p>
+</section>
+
+<!-- 07 -->
+<section class="section reveal" id="timeouts">
+  <div class="shead"><span class="num">07</span><h2>取消、超时、重试：各算各的账</h2></div>
+  <p class="intro">五个计时器管五件事，谁也咬不到谁。把它们混成一个「总超时」，就是 MangoY 那个 30 秒自杀的看门狗。</p>
+
+  <div class="tblwrap">
+    <table>
+      <thead><tr><th>计时器</th><th>默认值</th><th>到点了怎么办</th></tr></thead>
+      <tbody>
+        <tr><td><b>模型流空闲超时</b></td><td>60 秒没收到下一个 SSE 块</td><td>中止这次请求 → 退避重试（最多 2 次）</td></tr>
+        <tr><td><b>单次模型请求总时长</b></td><td>300 秒</td><td>中止 → 重试一次；还不行写 <code>tool_result(error, timeout)</code> 说没做成</td></tr>
+        <tr><td><b>单工具调用</b></td><td>30 秒（<code>job.*</code> 例外）</td><td>取消这个工具的子任务，回模型 <code>timeout</code>；长活改走 <code>job.start</code></td></tr>
+        <tr><td><b>审批</b></td><td>30 分钟</td><td>自动写 <code>expired</code>，默认<b>拒</b>；下次她开口会提一句这件事没做</td></tr>
+        <tr><td><b>一个回合</b></td><td>12 步 / 10 分钟</td><td>强制收口，写一句真话结束</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+
+  <div class="grid3" style="margin-top:14px">
+    <div class="card"><span class="cn">CANCEL</span><h3>被取消 = 真的没有发生</h3><p>你点停止或发新消息：<code>task.cancel()</code> → 每个 <code>await</code> 后 <code>checkCancellation</code> → 已发出的 <code>tool_result</code> 只能写 <code>cancelled</code> → <b>绝不写 done</b>，也不写半条 <code>assistant_message</code>。</p></div>
+    <div class="card"><span class="cn">RETRY</span><h3>网络抖三下</h3><p>429 / 5xx / 流断：同一请求退避重放 1s → 2s → 4s，最多两次。参数错了不重试——把校验错误回给模型，让它改对再来（一次机会）。</p></div>
+    <div class="card"><span class="cn">ERROR KINDS</span><h3>说人话的错误</h3><p><code>net</code> · <code>rate_limit</code> · <code>timeout</code> · <code>tool_invalid_args</code> · <code>tool_failed</code> · <code>cancelled</code> · <code>budget_exceeded</code>。每个错误都对应状态页上的一句具体话，不许拿「出错了」打发你。</p></div>
+  </div>
+</section>
+
+<!-- 08 -->
+<section class="section reveal" id="actors">
+  <div class="shead"><span class="num">08</span><h2>Swift 并发里的九个角色</h2></div>
+  <p class="intro">Core 里就这些角色，全是 <code>actor</code> 或值类型；串行点只有三处（回合、账本、投影），其余都能并发。UI 永远只读快照、只发命令。</p>
+
+  <div class="tblwrap">
+    <table>
+      <thead><tr><th>角色</th><th>类型</th><th>管什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>AgentRuntime</code></td><td>actor</td><td>一次只跑一个回合；loop、限额、取消检查点</td></tr>
+        <tr><td><code>LedgerWriter</code></td><td>actor</td><td>取号、编码、追加、fsync；唯一写入口</td></tr>
+        <tr><td><code>Projector</code></td><td>actor</td><td>把事件折叠进 SQLite；重建与追平也归它</td></tr>
+        <tr><td><code>ContextAssembler</code></td><td>struct</td><td>纯函数式装配三层上下文；产出 <code>hash</code> 与 <code>blocks</code></td></tr>
+        <tr><td><code>ModelClient</code></td><td>actor + 协议</td><td>MiniMax SSE、重试、usage 计量；可换 mock 跑测试</td></tr>
+        <tr><td><code>ToolRegistry</code></td><td>struct</td><td>32 个 <code>ToolSpec</code>；启动校验</td></tr>
+        <tr><td><code>ToolExecutor</code></td><td>actor</td><td>闸门、执行、挂起、取消；后台 <code>job</code> 登记表</td></tr>
+        <tr><td><code>ApprovalCenter</code></td><td>actor</td><td>待批卡片、30 分钟到期定时器、幂等检查</td></tr>
+        <tr><td><code>WakeScheduler</code></td><td>actor</td><td>心跳、节律、前瞻、合盖补账；唯一会「主动叫醒」的角色</td></tr>
+        <tr><td><code>UsageMeter</code></td><td>actor</td><td>每日 / 每周预算计数：问 2 次、自醒 5 次、修订 3 条</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+  <div class="note">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <span><strong>三条串行线，互不阻塞：</strong>回合串行（一个 <code>AgentRuntime</code>）、落账串行（一个 <code>LedgerWriter</code>）、投影串行（一个 <code>Projector</code>）。模型调用与工具执行挂在 await 上，不占着锁——所以在等的六十分钟里，心跳、唤醒、S 窗都还能照常动。</span>
+  </div>
+</section>
+
+<!-- 09 -->
+<section class="section reveal" id="open">
+  <div class="shead"><span class="num">09</span><h2>还没定的（先按默认，随时改）</h2></div>
+  <p class="intro">这些是运行时内部的旋钮，不影响对外形状；先按默认写进 v0.1。</p>
+  <div class="opens">
+    <div class="open-q"><span class="on">01</span><div><h3>每回合的步数与时长</h3><p>默认 12 步 / 10 分钟。绕圈检测也照这个来：连续 3 次同名同参数的工具调用，就直接收口说「我卡住了」。</p></div></div>
+    <div class="open-q"><span class="on">02</span><div><h3>只读工具并行的宽度</h3><p>默认同一批最多 4 个并发，写类一律串行。并发写同一个文件是另一类 bug，v1 不碰。</p></div></div>
+    <div class="open-q"><span class="on">03</span><div><h3>快慢模型的切分线</h3><p>我建议：对话与工具 loop 用 M4；心跳三道门里的「有事吗」、夜间整理、抽检用 M3.1-Flash。省下来大约一个量级，可随时把某条线改回 M4。</p></div></div>
+    <div class="open-q"><span class="on">04</span><div><h3>历史带多少轮</h3><p>默认最近 10 轮原样带（工具结果裁到 4k 字以内），更早的被压进缓变层或走召回。历史不是被丢掉，只是不再放进每轮上下文。</p></div></div>
+    <div class="open-q"><span class="on">05</span><div><h3>流空闲超时与重试次数</h3><p>默认空闲 60 秒 / 重试 2 次。夜里网差的话可以放宽到 90 秒，代价是卡住时多等一会儿。</p></div></div>
+  </div>
+</section>
+
+<footer class="reveal">
+  <p class="fquote">模型只看得见 <span class="hl">tools</span> 字段里的世界；<br>她要做的每一个动作，都从那里出发，<br>再回到<span class="hl">账本</span>里落地。</p>
+  <div class="fmeta">MangoZ · 技术方案 ② Agent 运行时 v0.1 · 2026-12-18 · 配套：技术方案 ① 骨架与数据存储 v0.1 / 自我叙事系统架构 v0.2 / 做事工具 v0.2 / 唤醒表 v0.2 / 人格宪法 v0.2 / 回看与关系层 v0.1 / 评估与 dogfood v0.1 · 底座：macOS only · 数据本地 · 模型 MiniMax</div>
+</footer>
+</div>
+<script>
+(function(){
+  document.body.classList.add("anim");
+  var reveals = document.querySelectorAll(".reveal");
+  if("IntersectionObserver" in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){ if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); } });
+    }, {threshold:0.05, rootMargin:"0px 0px -20px 0px"});
+    reveals.forEach(function(el){ io.observe(el); });
+  } else { reveals.forEach(function(el){ el.classList.add("in"); }); }
+  var bar = document.getElementById("progress");
+  function updateProgress(){
+    var h = document.documentElement, max = h.scrollHeight - h.clientHeight;
+    bar.style.width = (max > 0 ? (h.scrollTop / max) * 100 : 0) + "%";
+  }
+  window.addEventListener("scroll", updateProgress, {passive:true});
+  window.addEventListener("resize", updateProgress);
+  updateProgress();
+})();
+</script>
+</body>
+</html>

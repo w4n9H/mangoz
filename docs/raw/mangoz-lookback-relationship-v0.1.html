@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangoZ 回看与关系层 v0.1 草案</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700;900&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0;
+  --card:#fffdf9;
+  --ink:#14171e;
+  --ink2:#3a4256;
+  --muted:#7c7a72;
+  --line:#e9e3d6;
+  --line-soft:#f1ede3;
+  --green:#2f6f5e;
+  --green-soft:rgba(47,111,94,.09);
+  --amber:#c97b3f;
+  --amber-soft:rgba(201,123,63,.13);
+  --rose:#b06367;
+  --rose-soft:rgba(176,99,103,.12);
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --serif:'Noto Serif SC','Songti SC','STSong',serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  background:
+    radial-gradient(900px 480px at 8% -4%, rgba(47,111,94,.07), transparent 62%),
+    radial-gradient(760px 420px at 98% 16%, rgba(201,123,63,.06), transparent 60%),
+    var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:14.5px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+svg{display:block}
+.icon{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#progress{position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,var(--green),#5b9a86);z-index:100;transition:width .08s linear}
+.page{max-width:1040px;margin:0 auto;padding:46px 28px 84px}
+.eyebrow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font:500 11.5px/1 var(--mono);letter-spacing:.09em;color:var(--green);text-transform:uppercase}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px var(--green-soft)}
+.eyebrow .sep{color:var(--line);font-weight:400}
+.eyebrow .date{color:var(--muted);letter-spacing:.04em}
+h1{font-family:var(--serif);font-weight:900;font-size:clamp(32px,5.2vw,52px);line-height:1.22;letter-spacing:-.01em;margin:18px 0 14px;color:var(--ink);max-width:840px}
+h1 .hl{color:var(--rose);white-space:nowrap;background:linear-gradient(transparent 70%, rgba(176,99,103,.16) 0);padding:0 2px}
+.lede{font-size:15px;line-height:1.75;color:var(--ink2);max-width:800px;margin:0}
+.meta-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.meta-chips .chip{font-size:12px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.6);color:var(--ink2)}
+.meta-chips .chip b{color:var(--green);font-weight:600;margin-right:3px}
+
+body.anim .reveal{opacity:0;transform:translateY(16px);transition:opacity .6s ease, transform .6s ease}
+body.anim .reveal.in{opacity:1;transform:none}
+
+.section{margin-top:64px}
+.shead{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:18px}
+.num{font:500 12px/1 var(--mono);color:var(--green);letter-spacing:.08em;white-space:nowrap}
+h2{font-family:var(--serif);font-weight:700;font-size:clamp(21px,3vw,27px);letter-spacing:-.005em;color:var(--ink);margin:0;line-height:1.35}
+.intro{font-size:14.3px;color:var(--ink2);line-height:1.78;max-width:840px;margin:0 0 20px}
+h3{font-size:13.5px;font-weight:600;margin:0;line-height:1.5}
+p{margin:0}
+code{font:500 10.5px/1.4 var(--mono);background:rgba(20,23,30,.055);padding:2px 5px;border-radius:5px;color:var(--ink)}
+.caption{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--muted);line-height:1.7;margin-top:12px}
+.caption .icon{color:var(--green);margin-top:3px}
+.caption strong{color:var(--ink2);font-weight:600}
+
+/* 00 folds */
+.folds{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
+.foldcard{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:14px 15px;transition:transform .18s ease, box-shadow .18s ease}
+.foldcard:hover{transform:translateY(-1px);box-shadow:0 8px 22px -16px rgba(20,23,30,.2)}
+.foldcard .fn{font:600 9px/1.5 var(--mono);letter-spacing:.06em;color:var(--green)}
+.foldcard h3{font-family:var(--serif);font-size:18px;font-weight:700;color:var(--ink);margin:4px 0 6px}
+.foldcard p{font-size:12.5px;color:var(--ink2);line-height:1.66}
+.stream{border:1px solid var(--line);border-radius:16px;background:var(--card);padding:14px 16px;box-shadow:0 14px 36px -32px rgba(20,23,30,.3)}
+.stream h3{font-size:12px;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:7px;color:var(--ink)}
+.stream h3 .icon{width:14px;height:14px;color:var(--green)}
+.srow{display:flex;gap:10px;align-items:flex-start;padding:8px 2px;border-bottom:1px dashed var(--line-soft)}
+.srow:last-child{border-bottom:0}
+.stime{flex:none;width:88px;font:500 10px/1.9 var(--mono);color:var(--muted);white-space:nowrap}
+.stext{flex:1;min-width:0;color:var(--ink2);font-size:12.5px;line-height:1.65}
+.stext b{color:var(--ink);font-weight:600}
+.foldbtn{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:rgba(20,23,30,.035);border-radius:9px;padding:7px 11px;cursor:pointer;font:500 10.5px var(--mono);color:var(--muted);transition:background .15s ease}
+.foldbtn:hover{background:rgba(20,23,30,.06);color:var(--ink2)}
+.foldbtn .chev{display:inline-block;width:10px;color:var(--green);transition:transform .18s ease;flex:none}
+.foldbtn.open .chev{transform:rotate(90deg)}
+.foldbody{margin:6px 0 4px 14px;border-left:2px solid var(--line);padding-left:12px}
+.foldbody[hidden]{display:none}
+.foldbody .fl{display:block;font:400 10px/1.9 var(--mono);color:var(--muted);white-space:nowrap;overflow-x:auto}
+.probes{display:flex;flex-direction:column;gap:6px;margin-top:16px}
+.probe{display:grid;grid-template-columns:36px 1fr;gap:10px;align-items:baseline;padding:10px 13px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.55)}
+.probe .pt{font:600 9px/1.6 var(--mono);color:var(--green);letter-spacing:.03em}
+.probe b{font-size:12.6px;font-weight:600;color:var(--ink)}
+.probe span{display:block;font-size:11.9px;color:var(--ink2);line-height:1.6;margin-top:2px}
+
+/* 01 promises */
+.pcards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pcard{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:13px 15px}
+.pcard .ph{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.pcard .pwho{font:600 9px/1.5 var(--mono);letter-spacing:.03em;color:var(--muted)}
+.pstat{display:inline-block;font:600 8.5px/1.4 var(--mono);padding:2px 7px;border-radius:999px;white-space:nowrap}
+.pstat.open{background:var(--green-soft);color:var(--green)}
+.pstat.due{background:var(--amber-soft);color:#8b521f}
+.pstat.done{background:rgba(20,23,30,.06);color:var(--muted)}
+.pstat.drop{background:var(--rose-soft);color:#8a4247}
+.pcard h3{font-size:13.5px;font-weight:600;color:var(--ink);margin:8px 0 4px;line-height:1.5}
+.pmeta{font:400 10px/1.7 var(--mono);color:var(--muted)}
+
+/* 02 friends */
+.fcards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.fcard{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:14px 15px}
+.fcard .fhead{display:flex;align-items:center;gap:10px}
+.favatar{width:38px;height:38px;border-radius:50%;background:var(--green);color:#f7fbf9;display:flex;align-items:center;justify-content:center;font-family:var(--serif);font-size:16px;font-weight:700;flex:none}
+.fcard .fname{font-family:var(--serif);font-weight:700;font-size:16px;line-height:1.3;color:var(--ink)}
+.fcard .frel{font:400 9.5px/1.5 var(--mono);color:var(--muted)}
+.fcard ul{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.fcard li{font-size:12.3px;color:var(--ink2);line-height:1.6;padding-left:12px;position:relative}
+.fcard li::before{content:"";position:absolute;left:1px;top:8px;width:4px;height:4px;border-radius:50%;background:var(--amber);opacity:.7}
+.fcard li b{font-weight:600;color:var(--ink)}
+.fcard .ftag{display:inline-block;font:600 8.5px/1.4 var(--mono);padding:2px 6px;border-radius:5px;background:rgba(20,23,30,.06);color:var(--muted);margin-left:4px}
+
+/* 03 states */
+.states{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.statecard{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:13px 15px}
+.statecard .st{font:600 9px/1.5 var(--mono);letter-spacing:.05em;color:var(--muted)}
+.statecard h3{font-family:var(--serif);font-size:16.5px;font-weight:700;color:var(--ink);margin:3px 0 6px}
+.statecard .voice{font-size:12.7px;color:var(--ink2);line-height:1.68;padding:8px 11px;border-radius:10px;background:rgba(47,111,94,.055);border:1px dashed rgba(47,111,94,.25)}
+.statecard .next{margin-top:7px;font:500 10px/1.55 var(--mono);color:var(--muted)}
+
+/* budget + opens */
+.budget{margin-top:18px;padding:14px 16px;border-radius:14px;background:rgba(201,123,63,.07);border:1px solid rgba(201,123,63,.25)}
+.budget h3{font-size:12.5px;font-weight:600;color:#8b521f;margin-bottom:8px;display:flex;align-items:center;gap:7px}
+.budget h3 .icon{width:14px;height:14px}
+.budget ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:6px 18px}
+.budget li{font-size:12.5px;color:var(--ink2);line-height:1.6;padding-left:14px;position:relative}
+.budget li::before{content:"";position:absolute;left:2px;top:8px;width:5px;height:5px;border-radius:50%;background:var(--amber);opacity:.7}
+.budget li b{font-weight:600;color:var(--ink)}
+.opens{display:flex;flex-direction:column;gap:8px}
+.open-q{display:grid;grid-template-columns:36px 1fr;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.55)}
+.open-q .on{font:500 11px/1.7 var(--mono);color:var(--amber)}
+.open-q h3{font-size:13px;font-weight:600;color:var(--ink);margin-bottom:2px}
+.open-q p{font-size:12.6px;color:var(--ink2);line-height:1.65}
+
+footer{margin-top:70px;padding-top:24px;border-top:1px solid var(--line)}
+.fquote{font-family:var(--serif);font-weight:500;font-size:clamp(18px,2.6vw,23px);line-height:1.7;color:var(--ink);margin:0 0 12px;max-width:840px}
+.fquote .hl{color:var(--green);font-weight:700}
+.fmeta{font:400 10.5px/1.8 var(--mono);color:var(--muted);letter-spacing:.02em}
+
+@media (max-width:900px){
+  .page{padding:32px 16px 64px}
+  .section{margin-top:52px}
+  .folds{grid-template-columns:1fr}
+  .pcards{grid-template-columns:1fr}
+  .fcards{grid-template-columns:1fr}
+  .states{grid-template-columns:1fr}
+  .budget ul{grid-template-columns:1fr}
+  .stime{width:74px;font-size:9.5px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001s !important;animation-iteration-count:1 !important;transition-duration:.001s !important}
+  html{scroll-behavior:auto}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<div class="page">
+
+  <header class="hero reveal">
+    <div class="eyebrow"><span class="dot"></span> MANGOZ · LOOK-BACK &amp; RELATIONSHIP LAYER <span class="sep">/</span> <span class="date">v0.1 草案 · 2026-12-18</span></div>
+    <h1>过去怎么翻，<br>人怎么<span class="hl">被记住</span>。</h1>
+    <p class="lede">MangoZ 回看与关系层 v0.1 草案：事流会折叠，但不会消失；承诺挂在墙上，朋友放进抽屉——这一层只给你看、给你改，不是给她刷 KPI 的。</p>
+    <div class="meta-chips">
+      <span class="chip"><b>v0.1</b>草案 · 供拍板</span>
+      <span class="chip">折叠不删账</span>
+      <span class="chip">承诺 · 朋友 · 状态页</span>
+      <span class="chip">主权在这一层</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section class="section reveal" id="lookback">
+    <div class="shead"><span class="num">00</span><h2>回看：把事流折起来</h2></div>
+    <p class="intro">「今天」就是全部历史——往下滚就是过去，不另设一个「历史」页。折起来分三层：当天、每周、每月。每一层都折得回去，点开就是账本里的 seq。</p>
+
+    <div class="folds">
+      <div class="foldcard">
+        <span class="fn">FOLD 01 · 当天</span>
+        <h3>事流</h3>
+        <p>静默心跳、后台事件折成一行；对话按轮折叠。点开看原文、时间、来源 seq。</p>
+      </div>
+      <div class="foldcard">
+        <span class="fn">FOLD 02 · 每周</span>
+        <h3>周记</h3>
+        <p>每周一早上一条（走清晨简报通道，有事才给）：做了几件、说错几次、修了什么。</p>
+      </div>
+      <div class="foldcard">
+        <span class="fn">FOLD 03 · 每月</span>
+        <h3>月报</h3>
+        <p>一张月历热力：开口、做事、认错的频率。不排名、不打分。</p>
+      </div>
+    </div>
+
+    <div class="stream">
+      <h3><svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>「今天」往下滚，长这样（点灰色行展开）</h3>
+      <div class="srow">
+        <span class="stime">07:30–09:00</span>
+        <div class="stext">
+          <button type="button" class="foldbtn" data-fold="f1" aria-expanded="false"><span class="chev">▸</span>心跳 ×4 · 全部静默</button>
+          <div class="foldbody" id="f1" hidden>
+            <span class="fl">07:30  heartbeat  no-op  静默</span>
+            <span class="fl">08:00  heartbeat  no-op  静默</span>
+            <span class="fl">08:30  heartbeat  no-op  静默</span>
+            <span class="fl">09:00  heartbeat  acted  到期：交房租（seq 1831）</span>
+          </div>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="stime">09:05</span>
+        <div class="stext"><b>到期承诺</b> · 交房租 → 提醒你一次（seq 1831）</div>
+      </div>
+      <div class="srow">
+        <span class="stime">09:30–12:00</span>
+        <div class="stext">
+          <button type="button" class="foldbtn" data-fold="f2" aria-expanded="false"><span class="chev">▸</span>心跳 ×5 · 全部静默</button>
+          <div class="foldbody" id="f2" hidden>
+            <span class="fl">09:30  heartbeat  no-op  静默</span>
+            <span class="fl">10:00  heartbeat  no-op  静默</span>
+            <span class="fl">10:30  heartbeat  no-op  静默</span>
+            <span class="fl">11:00  heartbeat  no-op  静默</span>
+            <span class="fl">11:30  heartbeat  no-op  静默</span>
+          </div>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="stime">12:10</span>
+        <div class="stext"><b>你问</b>“周三评审改到几点了？” → 她查了日历，回“14:00–15:00”（source: calendar · seq 1834）</div>
+      </div>
+      <div class="srow">
+        <span class="stime">22:50</span>
+        <div class="stext"><b>你说</b>“盯着 PR #123，CI 过了告诉我” → 她约了 23:20 自己醒一次（seq 1839）</div>
+      </div>
+      <div class="srow">
+        <span class="stime">23:20</span>
+        <div class="stext"><b>自定唤醒</b>触发 → check 绿了 → 开口“CI 过了，可以合。”（seq 1842）</div>
+      </div>
+    </div>
+
+    <div class="probes">
+      <div class="probe"><span class="pt">入口 01</span><div><b>「今天」一直往下滚</b><span>就是过去，不另设「历史」页；折叠行点开就是原始档案。</span></div></div>
+      <div class="probe"><span class="pt">入口 02</span><div><b>周一周记</b><span>走清晨简报的通道（有事才给）：三行数字 + 一句“这周我学到的事”。</span></div></div>
+      <div class="probe"><span class="pt">入口 03</span><div><b>问她</b><span>“上周三我们说了什么？”——她查账回答，答案里带 seq，点得回原文。</span></div></div>
+    </div>
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>折叠不是删除：</strong>原始档案只追加，折起来的只是视图。默认折、需要才展；周记和月报只是把账本读给你听——不是她的业绩表。</span>
+    </p>
+  </section>
+
+  <!-- 01 -->
+  <section class="section reveal" id="promises">
+    <div class="shead"><span class="num">01</span><h2>承诺：说出口的，挂在墙上</h2></div>
+    <p class="intro">承诺（prospective）不只是她脑子里的计时器，而是你看得见的一张卡。两种：她许给你的，你许给她的（或她替你记着的）。</p>
+
+    <div class="pcards">
+      <div class="pcard">
+        <div class="ph"><span class="pwho">她许给你 · 12-17 22:50 · seq 1839</span><span class="pstat open">进行中</span></div>
+        <h3>看 PR #123 的 CI，跑完告诉你</h3>
+        <p class="pmeta">到期 23:20 · 到点她自醒一次 · 最多再追 2 次</p>
+      </div>
+      <div class="pcard">
+        <div class="ph"><span class="pwho">你许给自己 · 12-15</span><span class="pstat due">待办</span></div>
+        <h3>周三前把评审意见发给 Alex</h3>
+        <p class="pmeta">到期 12-23 · 周一会先问你要不要提醒</p>
+      </div>
+      <div class="pcard">
+        <div class="ph"><span class="pwho">她许给你 · 12-16</span><span class="pstat done">已兑现</span></div>
+        <h3>把上周的会议纪要整理进笔记</h3>
+        <p class="pmeta">回执 seq 1801 · 用时 14 分钟</p>
+      </div>
+      <div class="pcard">
+        <div class="ph"><span class="pwho">你许给她（提议）· 12-10</span><span class="pstat drop">已放弃</span></div>
+        <h3>每晚 23:00 提醒我睡觉</h3>
+        <p class="pmeta">你说了两次“不用” → 已放弃，不再提</p>
+      </div>
+    </div>
+
+    <div class="probes">
+      <div class="probe"><span class="pt">规则 01</span><div><b>先确认才挂</b><span>任何承诺都走确认流程；她不会偷偷给自己立一个 flag。</span></div></div>
+      <div class="probe"><span class="pt">规则 02</span><div><b>到期才叫</b><span>由到期前瞻唤醒，不靠她“记得”；时间到了，账本替她记着。</span></div></div>
+      <div class="probe"><span class="pt">规则 03</span><div><b>不催命</b><span>同一承诺最多提醒 1 次；你不理，就记一行“未回应”然后放弃，不连发。</span></div></div>
+      <div class="probe"><span class="pt">规则 04</span><div><b>完成要有回执</b><span>兑现 = 一条带 seq 的回执，不是一句“应该做了吧”。</span></div></div>
+    </div>
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>承诺是关系里最轻的契约：</strong>可以改期、可以放弃、可以撤回；唯一不许的是——装作没说过，或者催个没完。</span>
+    </p>
+  </section>
+
+  <!-- 02 -->
+  <section class="section reveal" id="friends">
+    <div class="shead"><span class="num">02</span><h2>朋友：人物抽屉（朋友 / 朋友圈）</h2></div>
+    <p class="intro">朋友 = 你生活里的人。她是书记员，不是社交工具：只记你愿意让她记的、而且大多来自你说过的话。</p>
+
+    <div class="fcards">
+      <div class="fcard">
+        <div class="fhead"><span class="favatar">哲</span><div><div class="fname">阿哲<span class="ftag">私密</span></div><div class="frel">大学室友 · 你 11-02 提到的</div></div></div>
+        <ul>
+          <li><b>生日 3/14</b> —— 她会在 3/7 问你要不要提醒</li>
+          <li>不吃辣（你 11-02 说的 · seq 921）</li>
+          <li>最近提到：12-12 借了你的车（seq 1533）</li>
+        </ul>
+      </div>
+      <div class="fcard">
+        <div class="fhead"><span class="favatar">妈</span><div><div class="fname">妈妈</div><div class="frel">家人 · 你 11-08 提到的</div></div></div>
+        <ul>
+          <li><b>生日 2/2</b> —— 每年来一次，提前一周问你</li>
+          <li>周四 20:00 后别打电话（你 12-03 说的 · seq 1102）</li>
+          <li>最近提到：12-15 周末回去吃饭（seq 1621）</li>
+        </ul>
+      </div>
+      <div class="fcard">
+        <div class="fhead"><span class="favatar">A</span><div><div class="fname">Alex</div><div class="frel">同事 · 周三评审</div></div></div>
+        <ul>
+          <li>在等他的回信 —— 她 12-17 约过自醒一次（seq 1839）</li>
+          <li>评审改到 14:00（seq 1834 · 来自日历）</li>
+          <li>你 12-15 说他“口头上答应很快，邮件不回”</li>
+        </ul>
+      </div>
+      <div class="fcard">
+        <div class="fhead"><span class="favatar">林</span><div><div class="fname">小林</div><div class="frel">朋友 · 你还没细说</div></div></div>
+        <ul>
+          <li>只知道名字和你们一起跑步（seq 1688）</li>
+          <li>她不会替你补空白——想问的时候才问（每天 ≤ 2 次）</li>
+        </ul>
+      </div>
+    </div>
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>点开一个人的卡，就是他的「朋友圈」：</strong>按人聚合的时间线——关于他说过的话，哪一句、什么时候、原文 seq。不是社交动态，是她记得的关于他的事。</span>
+    </p>
+
+    <div class="probes">
+      <div class="probe"><span class="pt">边界 01</span><div><b>不主动加人</b><span>只在你提到或确认之后才建档；不扫通讯录、不爬邮件联系人。</span></div></div>
+      <div class="probe"><span class="pt">边界 02</span><div><b>不替你跟人说话</b><span>发给任何人的消息都是 external，走审批卡 + 回执；朋友卡本身是只读的。</span></div></div>
+      <div class="probe"><span class="pt">边界 03</span><div><b>敏感默认私密</b><span>生日、忌口、家人、健康都打敏感度标签；可以“隐藏这个人”；导出时你决定带不带。</span></div></div>
+      <div class="probe"><span class="pt">边界 04</span><div><b>推断不升格</b><span>“他好像喜欢咖啡”标成 inference，不会变成事实；你说过的话才有 user_said 的标。</span></div></div>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="section reveal" id="states">
+    <div class="shead"><span class="num">03</span><h2>状态页：她把话说清楚的地方</h2></div>
+    <p class="intro">空态、无结果、授权过期、合盖补账、被拒绝、成长冻结……这些不好看的时刻怎么说，比好看的时候更重要。</p>
+
+    <div class="states">
+      <div class="statecard">
+        <span class="st">STATE 01 · 无结果</span>
+        <h3>查不到</h3>
+        <p class="voice">“我查了 3 个地方，没找到。要我换个说法再试一次，还是先放着？”</p>
+        <p class="next">下一步：换关键词 / 你去问问别人 / 算了</p>
+      </div>
+      <div class="statecard">
+        <span class="st">STATE 02 · 授权过期</span>
+        <h3>连接器失效</h3>
+        <p class="voice">“日历的授权过期了，我看不了你的日程。重新连一下？”</p>
+        <p class="next">下一步：[重新连接] · 在此之前她不会假装还能查</p>
+      </div>
+      <div class="statecard">
+        <span class="st">STATE 03 · 合盖补账</span>
+        <h3>睡眠回来</h3>
+        <p class="voice">“你不在的 8 小时里，我补了 2 条到期承诺，其余没事。”</p>
+        <p class="next">下一步：点开看那 2 条；错过的其他心跳不补</p>
+      </div>
+      <div class="statecard">
+        <span class="st">STATE 04 · 被拒绝</span>
+        <h3>你说不</h3>
+        <p class="voice">“好，这封邮件不发了。我不会换个说法再问一遍。”</p>
+        <p class="next">下一步：一条拒绝记录进账；这件事结束</p>
+      </div>
+      <div class="statecard">
+        <span class="st">STATE 05 · 做不到</span>
+        <h3>置灰</h3>
+        <p class="voice">“这件事我没有工具做（没接这个连接器）。想的话，我可以教你怎么连。”</p>
+        <p class="next">下一步：告诉原因 / 给出能做的替代</p>
+      </div>
+      <div class="statecard">
+        <span class="st">STATE 06 · 成长冻结</span>
+        <h3>停在当前版本</h3>
+        <p class="voice">“成长已冻结：接下来我只会用现在学会的东西。想解冻随时说。”</p>
+        <p class="next">下一步：[解冻] · 旧记录照常装配</p>
+      </div>
+      <div class="statecard">
+        <span class="st">STATE 07 · 静默时段</span>
+        <h3>有话留到明早</h3>
+        <p class="voice">“现在是静默时段（23:30–08:00），我把要说的话留到明早。”</p>
+        <p class="next">下一步：紧急的只留一条，早上第一条说</p>
+      </div>
+      <div class="statecard">
+        <span class="st">STATE 08 · 工具失败</span>
+        <h3>出错</h3>
+        <p class="voice">“这一步没做成（日历拒绝了：时间冲突）。没留下副作用，要我换个时间再试？”</p>
+        <p class="next">下一步：说原因 / 说没留下什么 / 给重试选项</p>
+      </div>
+    </div>
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>铁律：</strong>不假装成功；每个状态有下一步；错误说人话、给原因；说过“没做成”的，就是没做成。</span>
+    </p>
+  </section>
+
+  <!-- 04 -->
+  <section class="section reveal" id="yours">
+    <div class="shead"><span class="num">04</span><h2>这一层归你</h2></div>
+    <p class="intro">回看、承诺、朋友——都是叙事的一部分：主权四件事，一样都不少。</p>
+    <div class="budget">
+      <h3><svg class="icon" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 5-3.5 7.5-7 9-3.5-1.5-7-4-7-9V7l7-4z"/></svg>看得见 · 改得动 · 关得掉 · 带得走</h3>
+      <ul>
+        <li><b>看得见：</b>每条带 source 与 seq，点得回原文。</li>
+        <li><b>改得动：</b>纠正 / 降权 / 删除——硬删按你的要求执行。</li>
+        <li><b>关得掉：</b>朋友抽屉可以整个隐藏；承诺可以批量放弃；周记可关。</li>
+        <li><b>带得走：</b>导出时选带不带朋友卡与承诺（默认：带）。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section class="section reveal" id="open">
+    <div class="shead"><span class="num">05</span><h2>还没定的</h2></div>
+    <p class="intro">这些我先按建议写进 v0.1；你点头或改，就升 v0.2。</p>
+    <div class="opens">
+      <div class="open-q"><span class="on">01</span><div><h3>周记要不要发</h3><p>我建议走清晨简报的通道（有事才给、每天最多一份）；也可以单独做一条周记消息、周一早上给。</p></div></div>
+      <div class="open-q"><span class="on">02</span><div><h3>月报要不要热力日历</h3><p>现在只是个想法；怕的是它慢慢变成“她的业绩表”。可以先不做。</p></div></div>
+      <div class="open-q"><span class="on">03</span><div><h3>「朋友圈」的形态</h3><p>按人聚合的时间线（我建议先做这个），还是做成一张可分享的卡？</p></div></div>
+      <div class="open-q"><span class="on">04</span><div><h3>朋友卡怎么建档</h3><p>v1 只在你确认后建档（我建议）；自动从聊天里提取，留到后面。</p></div></div>
+      <div class="open-q"><span class="on">05</span><div><h3>折叠的粒度</h3><p>按时间段折（07:30–09:00）、按类型折（心跳 / 后台事件），还是按事件折？现在先按时间段。</p></div></div>
+    </div>
+  </section>
+
+  <footer class="reveal">
+    <p class="fquote">折起来的是视图，留着的是账；<br>说出口的是<span class="hl">承诺</span>，记下来的是<span class="hl">人</span>。</p>
+    <div class="fmeta">MangoZ · 回看与关系层 v0.1 草案 · 2026-12-18 · 配套产物：自我叙事系统架构可视化 / 瘦身版 UI 原型（S + M）/ 人格宪法 v0.2 / 唤醒表 v0.2 / 做事工具 v0.2 · 属于「六块缺口」的第 4 块</div>
+  </footer>
+</div>
+
+<script>
+(function(){
+  document.body.classList.add("anim");
+  var reveals = document.querySelectorAll(".reveal");
+  if("IntersectionObserver" in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); }
+      });
+    }, {threshold:0.06, rootMargin:"0px 0px -24px 0px"});
+    reveals.forEach(function(el){ io.observe(el); });
+  } else {
+    reveals.forEach(function(el){ el.classList.add("in"); });
+  }
+
+  var bar = document.getElementById("progress");
+  function updateProgress(){
+    var h = document.documentElement;
+    var max = h.scrollHeight - h.clientHeight;
+    var p = max > 0 ? (h.scrollTop / max) * 100 : 0;
+    bar.style.width = p + "%";
+  }
+  window.addEventListener("scroll", updateProgress, {passive:true});
+  window.addEventListener("resize", updateProgress);
+  updateProgress();
+
+  // fold rows in the mock stream
+  var folds = document.querySelectorAll(".foldbtn");
+  folds.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var id = btn.getAttribute("data-fold");
+      var body = document.getElementById(id);
+      if(!body) return;
+      var open = body.hasAttribute("hidden");
+      if(open){ body.removeAttribute("hidden"); } else { body.setAttribute("hidden", ""); }
+      btn.classList.toggle("open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  });
+})();
+</script>
+</body>
+</html>

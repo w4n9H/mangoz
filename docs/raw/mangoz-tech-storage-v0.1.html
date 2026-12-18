@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangoZ 技术方案 ① 骨架与数据存储 v0.1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700;900&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0; --card:#fffdf9; --ink:#14171e; --ink2:#3a4256; --muted:#7c7a72;
+  --line:#e9e3d6; --line-soft:#f1ede3;
+  --green:#2f6f5e; --green-soft:rgba(47,111,94,.09);
+  --amber:#c97b3f; --amber-soft:rgba(201,123,63,.13);
+  --rose:#b06367; --rose-soft:rgba(176,99,103,.12);
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --serif:'Noto Serif SC','Songti SC','STSong',serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(900px 480px at 8% -4%, rgba(47,111,94,.07), transparent 62%),radial-gradient(760px 420px at 98% 16%, rgba(201,123,63,.06), transparent 60%),var(--bg);color:var(--ink);font-family:var(--sans);font-size:14.5px;line-height:1.65;-webkit-font-smoothing:antialiased}
+svg{display:block}
+.icon{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#progress{position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,var(--green),#5b9a86);z-index:100;transition:width .08s linear}
+.page{max-width:1040px;margin:0 auto;padding:46px 28px 84px}
+.eyebrow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font:500 11.5px/1 var(--mono);letter-spacing:.09em;color:var(--green);text-transform:uppercase}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px var(--green-soft)}
+.eyebrow .sep{color:var(--line);font-weight:400}
+.eyebrow .date{color:var(--muted);letter-spacing:.04em}
+h1{font-family:var(--serif);font-weight:900;font-size:clamp(30px,5vw,50px);line-height:1.24;letter-spacing:-.01em;margin:18px 0 14px;color:var(--ink);max-width:860px}
+h1 .hl{color:var(--green);white-space:nowrap;background:linear-gradient(transparent 70%, rgba(47,111,94,.14) 0);padding:0 2px}
+.lede{font-size:15px;line-height:1.75;color:var(--ink2);max-width:820px;margin:0}
+.meta-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.meta-chips .chip{font-size:12px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.6);color:var(--ink2)}
+.meta-chips .chip b{color:var(--green);font-weight:600;margin-right:3px}
+body.anim .reveal{opacity:0;transform:translateY(16px);transition:opacity .6s ease, transform .6s ease}
+body.anim .reveal.in{opacity:1;transform:none}
+.section{margin-top:62px}
+.shead{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:18px}
+.num{font:500 12px/1 var(--mono);color:var(--green);letter-spacing:.08em;white-space:nowrap}
+h2{font-family:var(--serif);font-weight:700;font-size:clamp(21px,3vw,27px);letter-spacing:-.005em;color:var(--ink);margin:0;line-height:1.35}
+.intro{font-size:14.3px;color:var(--ink2);line-height:1.78;max-width:850px;margin:0 0 20px}
+h3{font-size:13.5px;font-weight:600;margin:0;line-height:1.5}
+p{margin:0}
+code{font:500 10.5px/1.4 var(--mono);background:rgba(20,23,30,.055);padding:2px 5px;border-radius:5px;color:var(--ink);overflow-wrap:anywhere}
+.caption{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--muted);line-height:1.7;margin-top:12px}
+.caption .icon{color:var(--green);margin-top:3px}
+.caption strong{color:var(--ink2);font-weight:600}
+
+/* 00 decisions */
+.dec4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.dec{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:14px 15px;min-width:0}
+.dec .dq{font:600 9px/1.5 var(--mono);letter-spacing:.07em;color:var(--green)}
+.dec h3{font-family:var(--serif);font-size:17px;font-weight:700;margin:5px 0 4px;color:var(--ink)}
+.dec p{font-size:12.3px;color:var(--ink2);line-height:1.62}
+.dec .dchoice{display:block;margin-top:9px;font:500 10.5px/1.6 var(--mono);color:var(--green);background:var(--green-soft);border-radius:8px;padding:5px 8px}
+.archmap{margin-top:14px;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:15px 16px;box-shadow:0 14px 36px -32px rgba(20,23,30,.3);display:flex;flex-direction:column;gap:12px}
+.am-row{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;align-items:center}
+.am-label{font:600 9.5px/1.5 var(--mono);letter-spacing:.06em;color:var(--muted);text-transform:uppercase}
+.am-items{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.am-box{border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.7);padding:8px 11px;min-width:0}
+.am-box b{display:block;font:600 12.5px/1.4 var(--sans);color:var(--ink)}
+.am-box span{display:block;font-size:11px;color:var(--muted);line-height:1.5}
+.am-box.ui{border-color:rgba(201,123,63,.35);background:rgba(201,123,63,.07)}
+.am-box.core{border-color:rgba(47,111,94,.35);background:rgba(47,111,94,.06)}
+.am-box.store{border-color:rgba(20,23,30,.18);background:rgba(20,23,30,.035)}
+.am-box.cloud{border-style:dashed}
+.arr{color:var(--green);font:600 13px/1 var(--mono)}
+.arr.down{color:var(--muted)}
+
+/* code cards */
+.codecard{border:1px solid var(--line);border-radius:14px;background:#fbf9f4;overflow:hidden;min-width:0}
+.chead{display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line-soft);font:500 10.5px/1.5 var(--mono);color:var(--muted);flex-wrap:wrap}
+.chead .dots{display:inline-flex;gap:5px;margin-right:4px}
+.chead .dots i{width:8px;height:8px;border-radius:50%;background:var(--line);display:block}
+.chead .dots i:first-child{background:var(--rose);opacity:.7}
+.chead .dots i:nth-child(2){background:var(--amber);opacity:.7}
+.chead .dots i:nth-child(3){background:var(--green);opacity:.7}
+.chead .badge{margin-left:auto;font:600 8.5px/1.4 var(--mono);letter-spacing:.06em;color:var(--green);background:var(--green-soft);padding:2px 8px;border-radius:999px}
+pre{margin:0;padding:13px 16px;overflow-x:auto;font:500 11px/1.8 var(--mono);color:var(--ink2);tab-size:2}
+pre .c{color:var(--muted)}
+pre .k{color:var(--green);font-weight:600}
+pre .s{color:#8b521f}
+pre .n{color:#8a4247}
+
+/* tables */
+.tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);min-width:0}
+table{width:100%;border-collapse:collapse;font-size:12.4px;min-width:640px}
+th{text-align:left;font:600 10.5px/1.6 var(--mono);letter-spacing:.02em;color:var(--muted);padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;background:rgba(20,23,30,.02)}
+td{padding:9px 12px;border-bottom:1px solid var(--line-soft);vertical-align:top;color:var(--ink2);line-height:1.6}
+tr:last-child td{border-bottom:0}
+td b{color:var(--ink);font-weight:600}
+td code{white-space:nowrap}
+.scrollhint{display:none;font:500 10px/1.5 var(--mono);color:var(--muted);margin-top:8px;text-align:right}
+.tname{font:600 10.5px/1.5 var(--mono);color:var(--green);white-space:nowrap}
+
+/* split, cards, grids */
+.split{display:grid;grid-template-columns:1.12fr .88fr;gap:14px;align-items:start}
+.split>*{min-width:0}
+.sidecards{display:flex;flex-direction:column;gap:10px}
+.minicard{border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.55);padding:11px 13px}
+.minicard h3{font-size:12.8px;color:var(--ink);display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.minicard h3 .icon{width:13px;height:13px;color:var(--green)}
+.minicard p{font-size:12px;color:var(--ink2);line-height:1.65}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:13px 15px;min-width:0}
+.card h3{font-family:var(--serif);font-size:17px;font-weight:700;margin:4px 0 6px;color:var(--ink)}
+.card p{font-size:12.4px;color:var(--ink2);line-height:1.68}
+.card .cn{font:600 9px/1.5 var(--mono);letter-spacing:.06em;color:var(--green)}
+.steps{display:flex;flex-direction:column;gap:8px;counter-reset:st}
+.step{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;align-items:start;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.55);padding:10px 13px}
+.step .sn{width:24px;height:24px;border-radius:50%;background:var(--green);color:#f7fbf9;display:flex;align-items:center;justify-content:center;font:600 11px/1 var(--mono);margin-top:1px}
+.step b{display:block;font-size:13px;font-weight:600;color:var(--ink)}
+.step span{display:block;font-size:12.2px;color:var(--ink2);line-height:1.62;margin-top:1px}
+.note{display:flex;gap:9px;align-items:flex-start;border:1px solid rgba(47,111,94,.25);background:var(--green-soft);border-radius:12px;padding:11px 14px;font-size:12.5px;color:var(--ink2);line-height:1.7;margin-top:14px}
+.note .icon{color:var(--green);margin-top:3px}
+.note strong{color:var(--ink)}
+.warn{border-color:rgba(201,123,63,.35);background:var(--amber-soft)}
+.warn .icon{color:var(--amber)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid2>*{min-width:0}
+/* opens */
+.opens{display:flex;flex-direction:column;gap:8px}
+.open-q{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;align-items:baseline;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.55);padding:11px 14px}
+.open-q .on{font:600 9.5px/1.6 var(--mono);color:var(--green);letter-spacing:.03em}
+.open-q h3{font-size:13.2px;font-weight:600;color:var(--ink)}
+.open-q p{font-size:12.2px;color:var(--ink2);line-height:1.65;margin-top:2px}
+footer{margin-top:72px;border-top:1px solid var(--line);padding-top:26px}
+.fquote{font-family:var(--serif);font-weight:700;font-size:clamp(18px,2.6vw,24px);line-height:1.55;color:var(--ink);max-width:820px}
+.fquote .hl{color:var(--green);white-space:nowrap;background:linear-gradient(transparent 70%, rgba(47,111,94,.14) 0);padding:0 2px}
+.fmeta{font:400 10.5px/1.8 var(--mono);color:var(--muted);margin-top:14px}
+
+@media (max-width:900px){
+  .dec4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid3{grid-template-columns:1fr}
+  .split{grid-template-columns:minmax(0,1fr)}
+  .scrollhint{display:block}
+}
+@media (max-width:560px){
+  .page{padding:34px 18px 64px}
+  .dec4{grid-template-columns:1fr}
+  .grid2{grid-template-columns:1fr}
+  .am-row{grid-template-columns:minmax(0,1fr);gap:5px}
+  table{min-width:560px}
+  pre{font-size:10.2px}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<div class="page">
+
+<header class="reveal">
+  <div class="eyebrow"><span class="dot"></span>MANGOZ<span class="sep">/</span>TECH NOTE 01<span class="sep">/</span><span>STORAGE</span><span class="sep">/</span><span class="date">2026-12-18</span></div>
+  <h1>骨架与数据存储：<br>账本在磁盘上<span class="hl">长什么样</span></h1>
+  <p class="lede">技术层第一篇。四个分叉已经拍板——Swift 同族栈、单进程菜单栏 App、JSONL 真相 + SQLite 投影、Swift 工具 + 手写 loop。这篇把它们落成能开工的东西：仓库怎么分包、磁盘上放什么、一条事件长什么样、投影有哪几张表、写坏了怎么修；以及 MangoY 踩过的六个坑，在每一处怎么堵上。</p>
+  <div class="meta-chips">
+    <span class="chip"><b>栈</b>Swift 原生 · SwiftUI + MangoZCore</span>
+    <span class="chip"><b>形态</b>单进程 · 菜单栏 App 常驻</span>
+    <span class="chip"><b>存储</b>JSONL 真相 → SQLite 投影 · FTS5 bigram</span>
+    <span class="chip"><b>模型</b>MiniMax-M4 / M3.1-Flash</span>
+    <span class="chip"><b>版本</b>v0.1 · 2026-12-18</span>
+  </div>
+</header>
+
+<!-- 00 -->
+<section class="section reveal" id="decided">
+  <div class="shead"><span class="num">00</span><h2>四个拍板，和一张全景图</h2></div>
+  <p class="intro">2026-12-18 你拍的四件事。后面所有章节都从这四行推出来；要改，先改这四行。</p>
+
+  <div class="dec4">
+    <div class="dec">
+      <span class="dq">DECISION 01</span>
+      <h3>技术栈</h3>
+      <p>同族栈：X 的电脑操作、Y 的 Web / PathGate 都是 Swift 现成件，搬过来就能用。</p>
+      <span class="dchoice">Swift 原生：SwiftUI + MangoZCore 包</span>
+    </div>
+    <div class="dec">
+      <span class="dq">DECISION 02</span>
+      <h3>进程形态</h3>
+      <p>一个进程：菜单栏 App 常驻，Core 是可单测的 SPM 包。退出 App = 她下线，下次启动补账。</p>
+      <span class="dchoice">单进程：菜单栏 App 常驻，Core 成包</span>
+    </div>
+    <div class="dec">
+      <span class="dq">DECISION 03</span>
+      <h3>存储与检索</h3>
+      <p>账本 JSONL 是唯一真相；SQLite 只是投影，删了能重建。检索先用 bigram + FTS5，不上向量。</p>
+      <span class="dchoice">SQLite + FTS5 中文 bigram，v1 不上向量</span>
+    </div>
+    <div class="dec">
+      <span class="dq">DECISION 04</span>
+      <h3>Agent 与工具</h3>
+      <p>没有框架、没有 MCP：工具全在 Swift 里，agent 手写 loop，32 个工具放每次请求的 tools 字段。</p>
+      <span class="dchoice">自研注册表 + 手写 loop · tools 字段</span>
+    </div>
+  </div>
+
+  <div class="archmap" aria-label="MangoZ 技术全景">
+    <div class="am-row">
+      <span class="am-label">界面</span>
+      <div class="am-items">
+        <div class="am-box ui"><b>MangoZApp · SwiftUI</b><span>S 菜单栏小窗 · M 贴边面板 · 设置 / 回看 / 状态页</span></div>
+        <span class="arr">↔</span>
+        <div class="am-box core"><b>MangoZCore · SPM 包</b><span>不 import SwiftUI —— 可单测、可 headless</span></div>
+      </div>
+    </div>
+    <div class="am-row">
+      <span class="am-label">内核</span>
+      <div class="am-items">
+        <div class="am-box core"><b>AgentRuntime</b><span>一回合的 loop · 上下文装配 · 工具执行 · 闸门</span></div>
+        <div class="am-box core"><b>WakeScheduler</b><span>心跳 31 次 · 节律 · 前瞻 · 合盖补账</span></div>
+        <div class="am-box core"><b>Narrative</b><span>夜间整理 · 召回 · 修订 · 遗忘 · 承诺</span></div>
+      </div>
+    </div>
+    <div class="am-row">
+      <span class="am-label">外面</span>
+      <div class="am-items">
+        <div class="am-box cloud"><b>MiniMax API</b><span>OpenAI 兼容 /v1 · tools 字段 · SSE</span></div>
+        <div class="am-box cloud"><b>32 个工具</b><span>Swift 实现 · 四档 effect · 审批卡</span></div>
+        <div class="am-box cloud"><b>Keychain</b><span>唯一放 API key 的地方</span></div>
+      </div>
+    </div>
+    <div class="am-row">
+      <span class="am-label">账与库</span>
+      <div class="am-items">
+        <div class="am-box store"><b>ledger-000N.jsonl</b><span>唯一真相 · 只追加 · seq 全局递增</span></div>
+        <span class="arr down">→</span>
+        <div class="am-box store"><b>Projector → mangoz.sqlite</b><span>投影 + FTS5 索引 · 可整库重建</span></div>
+        <span class="arr">＋</span>
+        <div class="am-box store"><b>ticks.jsonl</b><span>侧账 · 可丢 · 7 天轮转</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="caption">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <span><strong>一条总原则：</strong>所有「留下来的东西」都先变成账本里的一行；SQLite、快照、界面上的列表，全是从这一行读出来的视图。视图可以删，账不能。</span>
+  </p>
+</section>
+
+<!-- 01 -->
+<section class="section reveal" id="repo">
+  <div class="shead"><span class="num">01</span><h2>仓库与包边界：Core 里没有 SwiftUI</h2></div>
+  <p class="intro">照 MangoY 验证过的分工：Core 是本地 Swift Package，不 import SwiftUI、不 import AppKit；App 只是壳。这样 32 个工具、上下文装配、投影重建都能在命令行里跑单测——也是「评估与 dogfood」那份文档里离线回归集能跑起来的前提。</p>
+
+  <div class="codecard">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>mangoz/</span><span class="badge">LAYOUT</span></div>
+<pre>mangoz/
+├─ Package.swift                <span class="c"># MangoZCore + MangoZKit（本地 SPM 包，可单独 swift test）</span>
+├─ Sources/
+│  ├─ MangoZKit/                <span class="c"># 从 Y / X 搬来的共享底座 —— 只搬被验证过的</span>
+│  │  ├─ EventLog.swift         <span class="c"># JSONL 追加 / 读 / 坏尾行修复（Y 的 EventLog 改写）</span>
+│  │  ├─ PathGate.swift         <span class="c"># 文件路径准入（Y 现成）</span>
+│  │  ├─ UrlGuard.swift         <span class="c"># 出网 URL 准入（Y 现成）</span>
+│  │  ├─ Bigram.swift           <span class="c"># 中文 bigram 分词（Y 验证过：FTS5 + bigram）</span>
+│  │  └─ WebFetch.swift         <span class="c"># search / fetch（Y 现成，包一层）</span>
+│  ├─ MangoZCore/               <span class="c"># 不 import SwiftUI / AppKit</span>
+│  │  ├─ Ledger/                <span class="c"># LedgerWriter · LedgerReader · 事件信封</span>
+│  │  ├─ Projection/            <span class="c"># Projector · 迁移 · FTS 索引 · 重建</span>
+│  │  ├─ Runtime/               <span class="c"># AgentRuntime · ModelClient · ContextAssembler</span>
+│  │  ├─ Tools/                 <span class="c"># ToolRegistry · 32 个工具 · 闸门 · 审批</span>
+│  │  ├─ Wake/                  <span class="c"># WakeScheduler · 心跳 / 节律 / 前瞻 / 补账</span>
+│  │  ├─ Narrative/             <span class="c"># 六层：facts / episodes / recall / nightly / growth / forget</span>
+│  │  └─ Support/               <span class="c"># Clock · IDGen · 日志 · 预算</span>
+│  └─ MangoZApp/                <span class="c"># SwiftUI 壳：S 小窗、M 面板、设置、回看</span>
+│     ├─ MangoZApp.swift        <span class="c"># @main · NSStatusItem · 登录项 · 通知</span>
+│     ├─ Views/                 <span class="c"># 只读 Core 快照，不自己算状态</span>
+│     └─ Bridges/               <span class="c"># 睡眠唤醒通知 · 合盖检测 · Keychain</span>
+└─ Tests/
+   ├─ MangoZCoreTests/          <span class="c"># 单测：追加 / 取消 / 重建 / 闸门 / 预算</span>
+   └─ GoldenTests/              <span class="c"># 金样：账本 → 投影，逐步 apply 与整库重放必须逐表相等</span></pre>
+  </div>
+
+  <div class="tblwrap" style="margin-top:14px">
+    <table>
+      <thead><tr><th>边界</th><th>规则</th><th>为什么</th></tr></thead>
+      <tbody>
+        <tr><td><b>依赖方向</b></td><td>App → Core → Kit；Core/Kit 永不反向 import App</td><td>Core 可以在没有界面的情况下跑测试与评估</td></tr>
+        <tr><td><b>唯一写入口</b></td><td>状态变化只能走 <code>LedgerWriter.append</code>；投影只读账本事件</td><td>不会有「绕过账本改库」的第二条路</td></tr>
+        <tr><td><b>时间与 ID</b></td><td>一律从 <code>Clock</code> / <code>IDGen</code> 注入，不直接 <code>Date()</code></td><td>测试可复现、回放可对齐、eval 可重跑</td></tr>
+        <tr><td><b>网络</b></td><td>只走 <code>ModelClient</code> 协议一处；工具出网走 <code>UrlGuard</code></td><td>重试、计量、超时只在一处修</td></tr>
+        <tr><td><b>第三方依赖</b></td><td>v1 保持 0：SQLite 用系统 libsqlite3（FTS5 内建），JSON 用 Foundation</td><td>少一个会过期的依赖，就少一类「升级坏掉」</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+</section>
+
+<!-- 02 -->
+<section class="section reveal" id="disk">
+  <div class="shead"><span class="num">02</span><h2>磁盘布局：一个目录装下她的一生</h2></div>
+  <p class="intro">全部在 <code>~/Library/Application Support/MangoZ/</code> 下。数据本地、macOS only、暂不上架——所以不用沙盒容器；将来真要上架，只换 <code>Paths.root</code> 一处，路径全进枚举，代码里不出现散落的字符串。</p>
+
+  <div class="split">
+    <div class="codecard">
+      <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>~/Library/Application Support/MangoZ/</span><span class="badge">DISK</span></div>
+<pre>MangoZ/
+├─ ledger/
+│  ├─ ledger-0001.jsonl      <span class="c"># 主账本 · 满 64MB 换下一卷 · seq 不断</span>
+│  ├─ ledger-0002.jsonl
+│  └─ ticks.jsonl            <span class="c"># 侧账：心跳 / 空转 · 7 天轮转 · 可丢</span>
+├─ snapshots/
+│  └─ 9f2c…e1.json.gz        <span class="c"># 每轮真正发出去的上下文（可关）</span>
+├─ db/
+│  ├─ mangoz.sqlite          <span class="c"># 投影 + FTS5 索引 · 删了自动重建</span>
+│  ├─ mangoz.sqlite-wal
+│  └─ mangoz.sqlite-shm
+├─ blobs/                    <span class="c"># 截图 / 附件：文件名 = sha256</span>
+├─ cache/                    <span class="c"># 抓网页 / 模型调试 · 随时可删</span>
+├─ logs/                     <span class="c"># 本机诊断日志 · 7 天滚动</span>
+├─ backup/                   <span class="c"># 导出的 .mangoz.zip</span>
+└─ .lock                     <span class="c"># 单实例锁（flock）</span></pre>
+    </div>
+    <div class="sidecards">
+      <div class="minicard">
+        <h3><svg class="icon" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 5-3.5 7.5-7 9-3.5-1.5-7-4-7-9V7l7-4z"/></svg>单实例锁</h3>
+        <p>启动先抢 <code>.lock</code> 的排他锁。抢不到说明已有一个她在跑——把那个窗口叫到前面，新进程退出。两个进程同时写账本 = 灾难，MangoY 没锁这事不能再犯。</p>
+      </div>
+      <div class="minicard">
+        <h3><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>Keychain：只放两样</h3>
+        <p><code>service: app.mangoz.minimax</code> · <code>account: apiKey</code>。钥匙串里只有它；账本、日志、快照、导出包里都不会出现 key。连接器令牌以后进同一个 service。</p>
+      </div>
+      <div class="minicard">
+        <h3><svg class="icon" viewBox="0 0 24 24"><path d="M4 7v10M20 7v10M8 12h8"/></svg>blobs 与账本分开</h3>
+        <p>大对象（截图、附件）按内容 sha256 存；账本里只记 <code>{"blob":"sha256:7c2e…","bytes":19222,"mime":"image/png"}</code>。删 blob 不会让账本坏，只会让那行显示「缺 blob」。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="tblwrap" style="margin-top:14px">
+    <table>
+      <thead><tr><th>路径</th><th>是什么</th><th>丢了会怎样</th><th>默认保留</th></tr></thead>
+      <tbody>
+        <tr><td><code>ledger/ledger-*.jsonl</code></td><td><b>主账本（唯一真相）</b></td><td>没了就是没了——她的一生没了</td><td>永久 · 满 64 MB 换卷</td></tr>
+        <tr><td><code>ledger/ticks.jsonl</code></td><td>侧账：心跳 / 空转 / 被门挡下的苏醒</td><td>不影响任何事实，只是少一份成本账</td><td>7 天</td></tr>
+        <tr><td><code>snapshots/</code></td><td>每轮真正发出去的上下文（gzip）</td><td>可丢；回放 / 调 prompt 时才用</td><td>最近 200 份或 30 天 · 可关</td></tr>
+        <tr><td><code>db/mangoz.sqlite</code></td><td>投影 + FTS5 索引</td><td>删掉，下次启动从账本重建</td><td>随账本</td></tr>
+        <tr><td><code>blobs/</code></td><td>截图 / 附件大对象</td><td>账上引用还在，会显示「缺 blob」，不假装还在</td><td>随账本</td></tr>
+        <tr><td><code>cache/</code> · <code>logs/</code></td><td>抓取缓存、诊断日志</td><td>随时可删</td><td>随时 / 7 天</td></tr>
+        <tr><td><code>backup/</code></td><td>导出的 <code>.mangoz.zip</code></td><td>那是你的备份，不归她管</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+</section>
+
+<!-- 03 -->
+<section class="section reveal" id="envelope">
+  <div class="shead"><span class="num">03</span><h2>主账本：一行一个事件</h2></div>
+  <p class="intro">一条 JSON 就是一行，行尾 <code>\n</code>，没有外层数组、没有逗号连接。人能 <code>tail -f</code> 读懂，程序能按行重放。信封固定八个字段，<code>payload</code> 随类型变。</p>
+
+  <div class="codecard">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>ledger/ledger-0001.jsonl · 第 2050 行</span><span class="badge">EVENT</span></div>
+<pre>{"v":1,"seq":2050,"ts":"2026-12-18T09:31:22.418+08:00","turn":"t_7f3a",
+ "type":"user_message","source":"user","origin_seq":null,
+ "payload":{"text":"帮我看看 PR #123 的 CI","channel":"m"}}</pre>
+  </div>
+
+  <div class="tblwrap" style="margin-top:14px">
+    <table>
+      <thead><tr><th>字段</th><th>含义</th><th>规则</th></tr></thead>
+      <tbody>
+        <tr><td><code>v</code></td><td>事件格式版本</td><td>整数；老版本行永远读得懂，新字段只增不改</td></tr>
+        <tr><td><code>seq</code></td><td>全局序号</td><td>严格递增、永不复用；下一条 = <b>max(seq)+1</b>，不是 count+1</td></tr>
+        <tr><td><code>ts</code></td><td>发生时间</td><td>ISO8601 带毫秒和时区；由 <code>Clock</code> 注入</td></tr>
+        <tr><td><code>turn</code></td><td>回合短 id</td><td>同一回合的唤醒、工具、回复共享，如 <code>t_7f3a</code>；跨回合事件为 null</td></tr>
+        <tr><td><code>type</code></td><td>事件类型</td><td>见下表 15 类；新类型先加枚举再写</td></tr>
+        <tr><td><code>source</code></td><td>谁引起的</td><td><code>user · assistant · tool · timer · connector · heartbeat · rhythm · nightly · system</code></td></tr>
+        <tr><td><code>origin_seq</code></td><td>起因 seq</td><td>醒来、审批、纠正必填——「她为什么醒」在账本里找得到</td></tr>
+        <tr><td><code>payload</code></td><td>类型自己的字段</td><td>只放这一行需要的东西；大对象用 blob 引用</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+
+  <div class="tblwrap" style="margin-top:14px">
+    <table>
+      <thead><tr><th>组</th><th>type</th><th>谁写</th><th>关键 payload</th></tr></thead>
+      <tbody>
+        <tr><td class="tname">对话</td><td><code>user_message</code></td><td>UI · 唤醒</td><td>text, channel, blob?</td></tr>
+        <tr><td class="tname">对话</td><td><code>assistant_message</code></td><td>AgentRuntime</td><td>kind(chat|brief|ask), text, ctx_hash, usage, grounding</td></tr>
+        <tr><td class="tname">对话</td><td><code>context_snapshot</code></td><td>ContextAssembler</td><td>hash, system_version, blocks[每块 token 数]</td></tr>
+        <tr><td class="tname">醒来</td><td><code>wake</code></td><td>WakeScheduler</td><td>source, origin_seq, at</td></tr>
+        <tr><td class="tname">醒来</td><td><code>decision</code></td><td>三道门</td><td>wake_seq, open, why</td></tr>
+        <tr><td class="tname">做事</td><td><code>tool_call</code></td><td>AgentRuntime</td><td>call_id, name, args_digest, effect</td></tr>
+        <tr><td class="tname">做事</td><td><code>tool_result</code></td><td>ToolExecutor</td><td>call_id, status(ok|error|cancelled|pending_approval|denied), summary, receipt_id, ms</td></tr>
+        <tr><td class="tname">做事</td><td><code>approval</code></td><td>ApprovalCenter</td><td>id, tool, preview, status(requested|approved|rejected|expired), expires_at</td></tr>
+        <tr><td class="tname">叙事</td><td><code>prospect</code></td><td>工具 / 夜间</td><td>op(add|done|dropped|remind|expire), id, due_at</td></tr>
+        <tr><td class="tname">叙事</td><td><code>growth</code></td><td>修订工具 / 你</td><td>op(propose|apply|reject|freeze|unfreeze), tool, proposal_id, evidence[]</td></tr>
+        <tr><td class="tname">叙事</td><td><code>correction</code></td><td>你</td><td>target_id, new_statement, source_seq</td></tr>
+        <tr><td class="tname">叙事</td><td><code>forget</code></td><td>你</td><td>op(demote|expire|delete), ids[]</td></tr>
+        <tr><td class="tname">叙事</td><td><code>episode</code></td><td>夜间整理</td><td>id, day, title, body, from_seq, to_seq</td></tr>
+        <tr><td class="tname">夜间</td><td><code>nightly</code></td><td>NightlyJob</td><td>day, status(ok|failed), proposals, usage</td></tr>
+        <tr><td class="tname">系统</td><td><code>system</code></td><td>生命周期</td><td>op(start|stop|migrate|backfill|rebuild|scrub), detail</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+  <div class="note">
+    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+    <span><strong>和设计文档的简写对得上：</strong>架构那篇里举例写的 <code>user</code> / <code>assistant</code> / <code>timer</code> / <code>event</code>，就是这里的 <code>user_message</code> / <code>assistant_message</code> / <code>wake(source=timer)</code> / <code>tool_result</code> 或 <code>system</code>。以这张表为准。派生出来的东西（情景、提案）也回账本——所以「投影可重建」是纯函数重放，不靠再调一次模型。</span>
+  </div>
+</section>
+
+<!-- 04 -->
+<section class="section reveal" id="schema">
+  <div class="shead"><span class="num">04</span><h2>SQLite 投影：九张表 + 一张全文索引</h2></div>
+  <p class="intro">投影库只做两件事：让界面和召回查得快、让「六层」各自有个落脚的地方。除了 <code>events</code> 镜像表，其余每张表都从账本折叠出来——<b>把 db 删掉，重启就会重建出同一个库</b>。下面是 v1 的完整 DDL。</p>
+
+  <div class="codecard">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>Migration v1 · schema</span><span class="badge">SQL</span></div>
+<pre><span class="c">-- 打开时：PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; user_version=1</span>
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);  <span class="c">-- schema_version, last_seq, rebuilt_at</span>
+
+<span class="c">-- 账本的 SQL 可查副本（可整表重放）</span>
+CREATE TABLE events (
+  seq INTEGER PRIMARY KEY, ts TEXT NOT NULL, type TEXT NOT NULL,
+  turn TEXT, source TEXT, origin_seq INTEGER, payload TEXT NOT NULL);
+CREATE INDEX idx_events_type_ts ON events(type, ts);
+CREATE INDEX idx_events_turn ON events(turn);
+
+<span class="c">-- 消息：user_message / assistant_message 的读模型</span>
+CREATE TABLE messages (
+  seq INTEGER PRIMARY KEY, turn TEXT, role TEXT NOT NULL,       <span class="c">-- user | assistant</span>
+  kind TEXT NOT NULL DEFAULT 'chat', text TEXT NOT NULL,
+  ts TEXT NOT NULL, ctx_hash TEXT);
+CREATE INDEX idx_messages_turn ON messages(turn);
+
+<span class="c">-- 情景：夜间整理把一天压成几条 episode</span>
+CREATE TABLE episodes (
+  id TEXT PRIMARY KEY, day TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+  from_seq INTEGER NOT NULL, to_seq INTEGER NOT NULL, created_seq INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active');                       <span class="c">-- active | demoted | deleted</span>
+
+<span class="c">-- 事实：about='self' 是用户模型；about='p_001' 是朋友卡里的一条</span>
+CREATE TABLE facts (
+  id TEXT PRIMARY KEY, about TEXT NOT NULL DEFAULT 'self', topic TEXT,
+  statement TEXT NOT NULL, origin TEXT NOT NULL,                <span class="c">-- user_said | tool_output | inference</span>
+  status TEXT NOT NULL DEFAULT 'active',                        <span class="c">-- active | superseded | expired | deleted</span>
+  weight REAL NOT NULL DEFAULT 1.0, source_seq INTEGER NOT NULL,
+  observed_at TEXT NOT NULL, superseded_by INTEGER, updated_seq INTEGER NOT NULL);
+
+<span class="c">-- 人物抽屉</span>
+CREATE TABLE people (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, rel TEXT,
+  privacy TEXT NOT NULL DEFAULT 'normal',                       <span class="c">-- normal | private</span>
+  created_seq INTEGER NOT NULL, updated_seq INTEGER NOT NULL);
+
+<span class="c">-- 程序层：技能 / 做法</span>
+CREATE TABLE procedures (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, when_to_use TEXT,
+  steps TEXT NOT NULL,                                          <span class="c">-- JSON array</span>
+  source_seq INTEGER, status TEXT NOT NULL DEFAULT 'active', updated_seq INTEGER NOT NULL);
+
+<span class="c">-- 前瞻：承诺与提醒</span>
+CREATE TABLE prospects (
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL,                      <span class="c">-- promise | reminder</span>
+  title TEXT NOT NULL, due_at TEXT, expire_at TEXT,
+  status TEXT NOT NULL DEFAULT 'open',                          <span class="c">-- open | done | dropped | expired</span>
+  remind_count INTEGER NOT NULL DEFAULT 0, source_seq INTEGER NOT NULL,
+  created_seq INTEGER NOT NULL, closed_seq INTEGER, updated_seq INTEGER NOT NULL);
+CREATE INDEX idx_prospects_due ON prospects(status, due_at);
+
+<span class="c">-- 修订提案：夜间最多 3 条，等你点头</span>
+CREATE TABLE growth_proposals (
+  id TEXT PRIMARY KEY, tool TEXT NOT NULL, args TEXT NOT NULL, evidence TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'proposed',                      <span class="c">-- proposed | accepted | rejected | expired</span>
+  created_seq INTEGER NOT NULL, decided_seq INTEGER);
+
+<span class="c">-- 全文召回：统一一张 FTS5，toks 是 bigram 化之后的文本</span>
+CREATE VIRTUAL TABLE recall_fts USING fts5(
+  toks, kind UNINDEXED, ref_id UNINDEXED, seq UNINDEXED, ts UNINDEXED,
+  tokenize = 'unicode61');</pre>
+  </div>
+
+  <div class="grid3" style="margin-top:14px">
+    <div class="card">
+      <span class="cn">TABLE → EVENT</span>
+      <h3>每张表只有一个来处</h3>
+      <p><code>messages</code> ← 对话事件；<code>episodes</code> ← episode 事件；<code>facts</code> ← correction / growth / forget 事件；<code>prospects</code> ← prospect 事件。表里没有「用户直接改库」的入口，改叙事也先落事件。</p>
+    </div>
+    <div class="card">
+      <span class="cn">WHY BIGRAM</span>
+      <h3>两字词也要能搜到</h3>
+      <p>FTS5 自带的 trigram 分词要三个字起才命中，「拿铁」「阿哲」这种两字词搜不到。所以沿用 MangoY 的路：写入前把中文连续段切成相邻二字组，再用 <code>unicode61</code> 索引。</p>
+    </div>
+    <div class="card">
+      <span class="cn">NO VECTOR</span>
+      <h3>v1 不上向量</h3>
+      <p>召回靠「关键词命中 + 时间 / 人 / 权重排序」。语义召回留到 v2，接口先留成 <code>RecallIndex</code>，换实现不动调用方。</p>
+    </div>
+  </div>
+
+  <div class="codecard" style="margin-top:14px">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>MangoZKit/Bigram.swift</span><span class="badge">SWIFT</span></div>
+<pre>/// "今天天气不错" → "今天 天天 天气 气不 不错"；拉丁数字按词小写；标点变空格
+func bigram(_ text: String) -&gt; String {
+    // 中文连续段：相邻两字成一个 token；单字段原样保留
+    // 写入 recall_fts.toks 与查询时都走这一个函数 —— 只许有一个实现
+}
+
+// 查询："今天天气" → 短语匹配  "今天 天天 天气"
+// 两段不同来源的词之间用 OR；短语内部用双引号防止被拆散</pre>
+  </div>
+</section>
+
+<!-- 05 -->
+<section class="section reveal" id="write">
+  <div class="shead"><span class="num">05</span><h2>写入与一致性：只有一条路，六个步骤</h2></div>
+  <p class="intro">所有要留下的东西——一条消息、一次唤醒、一个工具回执、一条遗忘请求——都走同一条路。路只有这一条，所以每一处要守的规矩也只有一个地方要检查。</p>
+
+  <div class="steps">
+    <div class="step"><span class="sn">1</span><div><b>取号</b><span>启动时从最后一卷的尾部读出最后一个 <code>seq</code>，之后 <code>nextSeq += 1</code>。<b>永远不按行数推</b>（MangoY 的 seq 冲突就是 count+1 撞上坏行）。</span></div></div>
+    <div class="step"><span class="sn">2</span><div><b>编码成一行</b><span><code>JSONEncoder</code> → 一行 JSON + <code>\n</code>；当前卷写到 64 MB 就开下一卷，全局 seq 不断。</span></div></div>
+    <div class="step"><span class="sn">3</span><div><b>追加 + fsync</b><span>主账本每次 append 都落盘（fsync）。侧账 <code>ticks.jsonl</code> 不 fsync——它本来就可丢。</span></div></div>
+    <div class="step"><span class="sn">4</span><div><b>投影</b><span>同一条串行队列里立刻 <code>Projector.apply(ev)</code> 进 SQLite（一个事务）。投影失败不回滚账本：<code>meta.last_seq</code> 落后于账本，启动时自动追平。</span></div></div>
+    <div class="step"><span class="sn">5</span><div><b>通知界面</b><span>UI 只订阅投影变化（快照）；界面不写库、不算状态。</span></div></div>
+    <div class="step"><span class="sn">6</span><div><b>错了就补一行</b><span>纠正、撤回、遗忘全是新事件；旧行永远不动。唯一的例外：你点名的硬删 <code>scrub</code>（见 §06）。</span></div></div>
+  </div>
+
+  <div class="codecard" style="margin-top:14px">
+    <div class="chead"><span class="dots"><i></i><i></i><i></i></span><span>MangoZCore/Ledger/LedgerWriter.swift</span><span class="badge">SWIFT</span></div>
+<pre>actor LedgerWriter {
+    private var nextSeq: Int64          <span class="c">// 启动时 = ledger 最后一个 seq + 1</span>
+    private let clock: Clock            <span class="c">// 注入，测试里可拨表</span>
+
+    func append(_ draft: EventDraft) throws -&gt; LedgerEvent {
+        try Task.checkCancellation()                    <span class="c">// 取消就不落账</span>
+        let ev = LedgerEvent(v: 1, seq: nextSeq, ts: clock.now(),
+                             turn: draft.turn, type: draft.type,
+                             source: draft.source, originSeq: draft.originSeq,
+                             payload: draft.payload)
+        let line = try JSONEncoder().encode(ev) + newline
+        try segment.append(line)                        <span class="c">// 当前卷；满 64MB 换卷</span>
+        try segment.fsync()                             <span class="c">// 主账本：每行都 fsync</span>
+        nextSeq += 1                                    <span class="c">// 落盘成功才递增</span>
+        return ev
+    }
+}
+
+<span class="c">// 启动顺序：抢 .lock → 修尾行 → 读尾取 seq → 开 sqlite(WAL) → 追平投影 → 起调度 → 起 UI</span></pre>
+  </div>
+
+  <h3 style="margin:26px 0 10px;font-family:var(--serif);font-size:19px">MangoY 的六个坑，在 MangoZ 的每一处怎么堵</h3>
+  <div class="tblwrap">
+    <table>
+      <thead><tr><th>MangoY 已复核的坑</th><th>MangoZ 怎么写</th><th>在哪里被测到</th></tr></thead>
+      <tbody>
+        <tr><td><b>取消无效</b><br>点了停止仍写库、还标 done</td><td>每个 <code>await</code> 之后 <code>try Task.checkCancellation()</code>；落账口径单点——「取消前不落 <code>done</code>」，<code>tool_result</code> 只能落 <code>cancelled</code></td><td><code>CancelTests</code>：流式中途 cancel，断言账本无 done、无半条回复</td></tr>
+        <tr><td><b>标签孤儿</b><br>撤销后同名标签再也建不出</td><td>投影只由 <code>Projector</code> 写；唯一约束与清理都在投影内；重建后逐表对账</td><td><code>RebuildTests</code>：逐步 apply 与整库重放，逐表逐行相等</td></tr>
+        <tr><td><b>seq 冲突</b><br><code>nextSeq = count + 1</code></td><td><code>nextSeq = max(seq) + 1</code>，启动从卷尾读，不从行数推</td><td><code>LedgerTests</code>：中间删一行坏行后继续追加，seq 不重不跳</td></tr>
+        <tr><td><b>Agent 写任意路径</b><br>模型能把 <code>~/.ssh/id_rsa</code> 写进画布</td><td>所有文件路径参数进 <code>PathGate</code>，所有出网 URL 进 <code>UrlGuard</code>（Y 现成，搬来就用）</td><td><code>GateTests</code>：越界路径直接 denied，盘上无副作用</td></tr>
+        <tr><td><b>看门狗掐 ask</b><br>30 秒整体 abort 把长等待掐死</td><td>审批 30 分钟与请求生命周期解耦：<code>approve</code> 工具立刻回 <code>pending</code>，等的是下一条用户消息；模型流空闲超时 60 秒另算</td><td><code>ApprovalTests</code>：等 31 分钟 → 过期默认拒；流空闲 61 秒 → 重试</td></tr>
+        <tr><td><b>RAG 无 grounding</b><br>「证据不足」全靠模型自觉</td><td>召回结果强制带 <code>source_seq</code>；回复的 <code>grounding</code> 记下用了哪些证据、有没有无源断言；没有证据就答「不知道 / 我查一下」</td><td><code>GroundingTests</code>：无来源断言率 = 0；自己说过的话不进证据</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="scrollhint">← 表格可左右滑动 →</div>
+</section>
+
+<!-- 06 -->
+<section class="section reveal" id="rebuild">
+  <div class="shead"><span class="num">06</span><h2>重建、导出、迁移：账本能干的三件事</h2></div>
+  <p class="intro">「叙事是投影、可重建」不是一句口号，要有具体的三个动作撑着：把库从账本重算一遍、把她的一生打成一个包、把老格式的行读进新版本。</p>
+
+  <div class="grid3">
+    <div class="card">
+      <span class="cn">REBUILD</span>
+      <h3>重建索引</h3>
+      <p>入口：菜单「重建索引」，以及启动发现 <code>meta.last_seq &lt; ledger.max</code> 时自动追平。做法：建空库 → 按 seq 顺序 <code>Projector.apply</code> 全程重放 → 重建 FTS → 校验 <code>meta.last_seq == ledger.max</code>。10 万条事件是秒级。原库先改名 <code>mangoz.sqlite.bak</code> 再删。</p>
+    </div>
+    <div class="card">
+      <span class="cn">EXPORT</span>
+      <h3>导出 .mangoz.zip</h3>
+      <p>包里：<code>ledger/</code> 全部卷 + <code>blobs/</code> + 一份只读 <code>mangoz.sqlite</code>；可勾要不要带朋友卡与承诺。包内附 <code>manifest.json</code>（版本、导出时间、每卷最大 seq）。导出的东西能直接拷回来用——「带得走」。</p>
+    </div>
+    <div class="card">
+      <span class="cn">MIGRATE</span>
+      <h3>迁移</h3>
+      <p>两处版本号：SQLite 的 <code>user_version</code>、每行事件的 <code>v</code>。打开 db 前按版本号依次跑迁移闭包；老事件行按 <code>v</code> 解释、缺字段给默认值。迁移不联外网。</p>
+    </div>
+  </div>
+
+  <div class="note warn">
+    <svg class="icon" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg>
+    <span><strong>只追加的唯一例外——硬删 <code>scrub</code>：</strong>你点名要忘掉某条原文时，<code>mangozctl scrub --seq 1042</code> 做三件事：① 追加一条 <code>forget(delete)</code> 事件记账；② 把那一行所在的卷重写，原行换成「已抹除」的壳（<code>seq</code> 还占着，内容没了），原子换名；③ 删掉该条在投影与 FTS 里的行，并清空 <code>snapshots/</code>（上下文快照里也可能有原文）。这是整套系统里唯一改写历史文件的动作，只由你的明确命令触发——先写进测试，再写进代码。</span>
+  </div>
+</section>
+
+<!-- 07 -->
+<section class="section reveal" id="open">
+  <div class="shead"><span class="num">07</span><h2>还没定的（先按默认，随时改）</h2></div>
+  <p class="intro">这些不影响骨架，我先给了默认值；你点头或改，升 v0.2。</p>
+  <div class="opens">
+    <div class="open-q"><span class="on">01</span><div><h3>账本按什么分卷</h3><p>默认按大小：满 64 MB 换卷（大约 3–6 万字对话量级）。也可以改成按年分卷——文件更少，但单卷大小不可控。</p></div></div>
+    <div class="open-q"><span class="on">02</span><div><h3>上下文快照留不留</h3><p>我建议默认开：只留最近 30 天 / 200 份，gzip 后一份几 KB。它是回放「为什么这么说」的证据；关掉不影响正常使用，只是以后查不了老上下文。</p></div></div>
+    <div class="open-q"><span class="on">03</span><div><h3>FTS 索引哪些文本</h3><p>我建议：用户消息、她的回复、episode、facts 都进；参考排序里她的回复权重打 0.6。至少得索引 user 消息——不然「拿铁」搜不出来。</p></div></div>
+    <div class="open-q"><span class="on">04</span><div><h3>blobs 跟不跟导出</h3><p>我建议导出时给一个勾选：默认不带 blobs（包小），要归档就带上。账本里始终保留 blob 的 sha256 引用。</p></div></div>
+    <div class="open-q"><span class="on">05</span><div><h3>SQLite 封装方式</h3><p>我按「系统 libsqlite3 + 自己的薄封装（约 200 行）」写——零第三方依赖、SQL 全在明面上。嫌手写麻烦可以换 GRDB.swift，表结构一个字不用改。</p></div></div>
+  </div>
+</section>
+
+<footer class="reveal">
+  <p class="fquote">界面可以重画，索引可以重建，<br>只有<span class="hl">账本</span>不能没——所以它简单到<br>一行一个事件，永远只追加。</p>
+  <div class="fmeta">MangoZ · 技术方案 ① 骨架与数据存储 v0.1 · 2026-12-18 · 配套设计：自我叙事系统架构 v0.2 / 做事工具 v0.2 / 唤醒表 v0.2 / 人格宪法 v0.2 / 回看与关系层 v0.1 / 评估与 dogfood v0.1 · 底座：macOS only · 数据本地 · 模型 MiniMax</div>
+</footer>
+</div>
+<script>
+(function(){
+  document.body.classList.add("anim");
+  var reveals = document.querySelectorAll(".reveal");
+  if("IntersectionObserver" in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){ if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); } });
+    }, {threshold:0.05, rootMargin:"0px 0px -20px 0px"});
+    reveals.forEach(function(el){ io.observe(el); });
+  } else { reveals.forEach(function(el){ el.classList.add("in"); }); }
+  var bar = document.getElementById("progress");
+  function updateProgress(){
+    var h = document.documentElement, max = h.scrollHeight - h.clientHeight;
+    bar.style.width = (max > 0 ? (h.scrollTop / max) * 100 : 0) + "%";
+  }
+  window.addEventListener("scroll", updateProgress, {passive:true});
+  window.addEventListener("resize", updateProgress);
+  updateProgress();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangoZ · 瘦身版 UI — 只留 S 和 M</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f2efe7;
+  --paper:#fffdf9;
+  --ink:#14171e;
+  --ink2:#3a4256;
+  --muted:#7c7a72;
+  --line:#e7e0d2;
+  --line-soft:#f1ede3;
+  --green:#2f6f5e;
+  --green-deep:#245748;
+  --green-soft:rgba(47,111,94,.09);
+  --amber:#c97b3f;
+  --amber-soft:rgba(201,123,63,.13);
+  --rose:#b06367;
+  --rose-soft:rgba(176,99,103,.12);
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --serif:'Noto Serif SC','Songti SC','STSong',serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:
+    radial-gradient(900px 520px at 6% -6%, rgba(47,111,94,.08), transparent 60%),
+    radial-gradient(760px 460px at 98% 10%, rgba(201,123,63,.07), transparent 62%),
+    var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:14px;
+  line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+svg{display:block}
+.icon{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.stage{max-width:1160px;margin:0 auto;padding:38px 24px 56px}
+.eyebrow{display:flex;align-items:center;gap:9px;font:500 11px/1 var(--mono);letter-spacing:.09em;color:var(--green);text-transform:uppercase}
+.eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px var(--green-soft)}
+.eyebrow .sep{color:#cfc8b8}
+.eyebrow .date{color:var(--muted);letter-spacing:.04em}
+h1{font-family:var(--serif);font-weight:700;font-size:clamp(26px,4vw,40px);line-height:1.25;letter-spacing:-.01em;margin:14px 0 10px;color:var(--ink)}
+h1 .hl{color:var(--green);background:linear-gradient(transparent 70%, rgba(47,111,94,.16) 0);padding:0 2px}
+.sub{font-size:14px;color:var(--ink2);line-height:1.7;margin:0;max-width:740px}
+.hints{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.hints span{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;color:var(--ink2);padding:5px 11px 5px 6px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.55)}
+.hints b{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:var(--green-soft);color:var(--green);font:600 10px var(--mono)}
+
+/* ===== desktop mock ===== */
+.desktop{position:relative;height:740px;margin-top:26px;border-radius:20px;border:1px solid var(--line);overflow:hidden;background:
+  radial-gradient(760px 500px at 12% 18%, rgba(47,111,94,.10), transparent 62%),
+  radial-gradient(680px 460px at 52% 96%, rgba(201,123,63,.10), transparent 62%),
+  linear-gradient(140deg,#f6f2e9,#efeae0);
+  box-shadow:0 40px 80px -46px rgba(20,23,30,.38), 0 8px 22px -14px rgba(20,23,30,.12);
+  animation:deskIn .5s ease both;
+}
+@keyframes deskIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.menubar{position:relative;z-index:50;height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;background:rgba(255,253,249,.72);border-bottom:1px solid rgba(231,224,210,.8);backdrop-filter:blur(8px)}
+.mb-left{display:flex;align-items:center;gap:8px;font:500 10.5px/1 var(--mono);color:var(--muted);letter-spacing:.03em}
+.mb-logo{width:7px;height:7px;border-radius:2px;background:#c9c2b3;display:block}
+.mb-right{display:flex;align-items:center;gap:12px}
+.mb-item{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;font:500 11px/1 var(--mono);color:var(--ink2);padding:5px 9px;border-radius:7px;cursor:pointer;transition:background .18s ease,color .18s ease}
+.mb-item:hover{background:rgba(47,111,94,.08);color:var(--green)}
+.mb-item.active{background:var(--green);color:#f8fcfa}
+.mb-item .pdot{width:6px;height:6px;border-radius:50%;background:#86d6b4;display:block;animation:pulseDot 1.9s ease-out infinite}
+.mb-item.active .pdot{background:#bff0dd}
+.mb-clock{font:400 10px/1 var(--mono);color:var(--muted);letter-spacing:.02em}
+.desk-body{position:relative;height:calc(100% - 34px);overflow:hidden}
+.desk-ghost{position:absolute;left:30px;top:30px;max-width:330px;color:#918d82}
+.ghost-k{font:500 10px/1 var(--mono);letter-spacing:.08em;color:#a09b8f;text-transform:uppercase}
+.desk-ghost p{margin:8px 0 0;font-size:12.5px;line-height:1.75;color:#88857b}
+.ghost-mark{font-family:var(--serif);font-size:22px;color:#b8b2a4;margin-top:14px;letter-spacing:.01em}
+@keyframes pulseDot{0%{box-shadow:0 0 0 0 rgba(47,111,94,.38)}70%{box-shadow:0 0 0 7px rgba(47,111,94,0)}100%{box-shadow:0 0 0 0 rgba(47,111,94,0)}}
+
+/* ===== S popover ===== */
+.s-pop{position:absolute;z-index:60;top:44px;right:46px;width:322px;max-width:calc(100% - 24px);background:var(--paper);border:1px solid var(--line);border-radius:15px;padding:13px 14px;box-shadow:0 26px 54px -28px rgba(20,23,30,.5);transition:opacity .2s ease, transform .2s ease;transform-origin:top right}
+.s-pop:not(.open){opacity:0;transform:translateY(-6px) scale(.97);pointer-events:none}
+.s-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.s-title{font-size:12.5px;font-weight:600;color:var(--ink)}
+.s-state{font:500 9.5px/1.4 var(--mono);color:var(--green);transition:opacity .28s ease;text-align:right}
+.s-line{font-size:12.3px;color:var(--ink2);line-height:1.6;margin:7px 0 8px}
+.s-pending{display:flex;align-items:center;gap:7px;font-size:11px;color:#8b521f;background:var(--amber-soft);border-radius:8px;padding:6px 8px;line-height:1.4}
+.s-badge{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--amber);color:#fff;font:600 9px var(--mono);flex:none}
+.s-go{margin-left:auto;border:0;background:transparent;font:600 10.5px var(--sans);color:#8b521f;text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:0}
+.s-ok{font:500 10.5px var(--mono);color:var(--green)}
+.s-inputrow{display:flex;align-items:center;gap:6px;margin-top:9px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:4px 5px 4px 10px;transition:border-color .2s ease}
+.s-inputrow:focus-within{border-color:rgba(47,111,94,.5)}
+.s-inputrow input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:400 12px var(--sans);color:var(--ink);padding:4px 0}
+.s-inputrow input::placeholder{color:#a9a498}
+.s-send{width:24px;height:24px;border:0;border-radius:7px;background:var(--green);color:#f8fcfa;font:600 12px var(--mono);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .16s ease}
+.s-send:hover{background:var(--green-deep)}
+.s-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+.s-link{border:0;background:transparent;font:500 10.5px var(--sans);color:var(--muted);cursor:pointer;padding:2px 0;transition:color .16s ease}
+.s-link:hover{color:var(--green)}
+.s-link.strong{color:var(--green);font-weight:600}
+
+/* ===== edge handle ===== */
+.edge-handle{position:absolute;z-index:40;right:0;top:50%;transform:translateY(-50%);width:42px;padding:10px 0 12px;display:flex;flex-direction:column;align-items:center;gap:7px;border:1px solid var(--line);border-right:0;border-radius:16px 0 0 16px;background:var(--paper);box-shadow:-14px 0 34px -18px rgba(20,23,30,.28);cursor:pointer;transition:opacity .26s ease, transform .26s ease, background .18s ease;opacity:1}
+.edge-handle:hover{background:#fff}
+.desktop.m-open .edge-handle{opacity:0;pointer-events:none;transform:translateY(-50%) translateX(20px)}
+.eh-ava{position:relative;width:28px;height:28px;border-radius:50%;background:var(--green);color:#f7fbf9;display:flex;align-items:center;justify-content:center;font-family:var(--serif);font-size:13px;font-weight:700}
+.eh-ava .rdot{position:absolute;right:-1px;bottom:-1px;width:9px;height:9px;border-radius:50%;background:#7fd0ad;border:2px solid var(--paper)}
+.eh-badge{position:absolute;top:-6px;right:3px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--amber);color:#fff;font:600 9px/17px var(--mono);text-align:center;box-shadow:0 2px 6px rgba(20,23,30,.2)}
+.eh-badge[hidden]{display:none}
+.eh-label{writing-mode:vertical-rl;font-size:10px;color:var(--muted);letter-spacing:.16em;line-height:1}
+.eh-chev{font-family:var(--mono);font-size:11px;color:var(--green);line-height:1;animation:nudgeChev 2.2s ease-in-out infinite}
+@keyframes nudgeChev{0%,100%{transform:translateX(0)}50%{transform:translateX(-3px)}}
+
+/* ===== M panel ===== */
+.m-panel{position:absolute;z-index:30;top:8px;right:0;bottom:8px;width:min(420px,100%);background:var(--paper);border:1px solid var(--line);border-right:0;border-radius:18px 0 0 18px;box-shadow:-24px 0 60px -34px rgba(20,23,30,.42), -2px 0 8px -4px rgba(20,23,30,.08);overflow:hidden;transform:translateX(106%);transition:transform .36s cubic-bezier(.22,.85,.25,1)}
+.m-panel.open{transform:translateX(0)}
+.m-view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--paper);transition:transform .28s ease, opacity .28s ease}
+.m-view:not(.active){transform:translateX(26px);opacity:0;pointer-events:none}
+.m-head{flex:none;display:flex;align-items:center;gap:9px;padding:12px 12px 10px 16px;border-bottom:1px solid var(--line-soft)}
+.m-id{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.m-ava{position:relative;width:34px;height:34px;border-radius:50%;background:var(--green);color:#f7fbf9;display:flex;align-items:center;justify-content:center;font-family:var(--serif);font-size:16px;font-weight:700;flex:none}
+.m-ava .rdot{position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:#7fd0ad;border:2px solid var(--paper)}
+.m-meta{min-width:0}
+.m-name{font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.35}
+.m-state{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--muted);line-height:1.4;min-width:0}
+.m-state .st{transition:opacity .28s ease;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdot-s{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none;animation:pulseDot 1.9s ease-out infinite}
+.m-tools{display:flex;align-items:center;gap:2px;flex:none}
+.tool-btn{width:30px;height:30px;border:0;background:transparent;border-radius:9px;color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .16s ease,color .16s ease}
+.tool-btn:hover{background:var(--green-soft);color:var(--green)}
+.tool-btn.active{background:var(--green-soft);color:var(--green)}
+.tool-btn .icon{width:16px;height:16px}
+
+.m-stream{flex:1;min-height:0;overflow-y:auto;padding:10px 16px 12px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth}
+.m-stream::-webkit-scrollbar{width:7px}
+.m-stream::-webkit-scrollbar-thumb{background:rgba(20,23,30,.12);border-radius:99px;border:2px solid var(--paper)}
+.day-line{display:flex;align-items:center;gap:10px;font:500 9.5px/1 var(--mono);color:var(--muted);letter-spacing:.05em;margin:0 0 1px}
+.day-line::before,.day-line::after{content:"";height:1px;background:var(--line-soft);flex:1}
+.quiet-line{font:400 10.5px/1.5 var(--mono);color:#9a968c;display:flex;gap:7px;align-items:baseline}
+.quiet-line b{font-weight:500;color:#858880;font-family:var(--sans);font-size:11px}
+.quiet-line span.qm{color:#b3ae9f}
+.sitem{opacity:1;transform:none}
+.anim-on .sitem:not(.shown){opacity:0;transform:translateY(9px)}
+.sitem.shown{opacity:1;transform:none;transition:opacity .45s ease, transform .45s ease}
+.msg{max-width:86%;padding:8px 12px;border-radius:13px;font-size:13px;line-height:1.56;word-break:break-word}
+.msg.user{align-self:flex-end;background:rgba(47,111,94,.13);color:#173a30;border-bottom-right-radius:5px}
+.msg.ai{align-self:flex-start;background:#fff;border:1px solid var(--line);border-bottom-left-radius:5px;box-shadow:0 4px 14px -10px rgba(20,23,30,.2)}
+.ai-name{display:block;font:600 8.5px/1 var(--mono);color:var(--green);letter-spacing:.08em;margin-bottom:4px}
+.msg-time{display:inline-block;margin-left:7px;font:400 9px/1 var(--mono);color:var(--muted);vertical-align:1px}
+.msg-tools{display:flex;align-items:center;gap:6px;margin-top:6px}
+.prov-btn{border:0;background:transparent;font:500 10px var(--mono);color:var(--muted);cursor:pointer;padding:1px 0;display:inline-flex;align-items:center;gap:4px;transition:color .16s ease}
+.prov-btn:hover{color:var(--green)}
+.prov-btn .dot{width:5px;height:5px;border-radius:50%;background:var(--amber);display:block}
+.src-line{font:400 9.5px/1.5 var(--mono);color:var(--muted);padding:5px 8px;background:rgba(20,23,30,.035);border-radius:7px;display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px}
+.src-line[hidden]{display:none}
+.src-line .linkbtn{font-size:10px}
+.linkbtn{border:0;background:transparent;font:500 10.5px var(--sans);color:var(--green);text-decoration:underline;text-underline-offset:2px;cursor:pointer;padding:1px 0}
+.linkbtn:hover{opacity:.72}
+.linkbtn:disabled{color:var(--muted);text-decoration:none;cursor:default}
+.approval{align-self:flex-start;width:100%;background:#fff;border:1px solid rgba(201,123,63,.42);border-radius:13px;padding:11px 12px;box-shadow:0 14px 30px -24px rgba(201,123,63,.65);transition:border-color .3s ease, background .3s ease}
+.approval.flash{animation:warnFlash .7s ease}
+@keyframes warnFlash{0%,100%{box-shadow:0 14px 30px -24px rgba(201,123,63,.65)}40%{box-shadow:0 0 0 3px rgba(201,123,63,.25)}}
+.approval.done{border-color:rgba(47,111,94,.42);background:linear-gradient(180deg,rgba(47,111,94,.055),#fff);box-shadow:none}
+.approval.denied{border-color:var(--line);background:rgba(255,255,255,.6);box-shadow:none}
+.ap-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ap-tag{font:600 9px/1 var(--mono);letter-spacing:.05em;color:#8b521f;background:var(--amber-soft);padding:3px 7px;border-radius:5px}
+.ap-title{font-size:12.8px;font-weight:600;color:var(--ink);margin-top:6px;line-height:1.5}
+.ap-price{font-weight:500;color:var(--muted);font-size:11.5px;margin-left:5px}
+.ap-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.btn{appearance:none;font-size:11.5px;font-weight:500;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--paper);color:var(--ink2);cursor:pointer;transition:transform .16s ease, border-color .16s ease, background .16s ease, color .16s ease;line-height:1.4}
+.btn:hover{transform:translateY(-1px);border-color:rgba(47,111,94,.5);color:var(--green)}
+.btn.primary{background:var(--green);border-color:var(--green);color:#f8fcfa}
+.btn.primary:hover{background:var(--green-deep);border-color:var(--green-deep);color:#fff}
+.btn.ghost{background:transparent;color:var(--muted)}
+.btn.ghost:hover{color:var(--rose);border-color:rgba(176,99,103,.45)}
+.ap-done{display:flex;align-items:flex-start;gap:8px;animation:slideIn .3s ease}
+.ap-check{width:20px;height:20px;border-radius:50%;background:var(--green-soft);color:var(--green);display:flex;align-items:center;justify-content:center;font:600 11px var(--mono);flex:none;margin-top:1px}
+.approval.denied .ap-check{background:rgba(20,23,30,.06);color:var(--muted)}
+.ap-done b{display:block;font-size:12.3px;font-weight:600;color:var(--ink);line-height:1.5}
+.ap-meta{display:block;font:400 9.5px/1.5 var(--mono);color:var(--muted);margin-top:2px}
+.nudge{align-self:flex-start;width:100%;border-radius:13px;padding:11px 12px;background:linear-gradient(120deg, rgba(47,111,94,.11), rgba(255,255,255,.82));border:1px solid rgba(47,111,94,.3)}
+.nudge.pop{animation:nudgePop .9s ease}
+@keyframes nudgePop{0%{box-shadow:0 0 0 0 rgba(47,111,94,.3);transform:scale(1)}55%{transform:scale(1.012)}100%{box-shadow:0 0 0 14px rgba(47,111,94,0);transform:scale(1)}}
+.nc-kicker{display:flex;align-items:center;gap:6px;font:600 9px/1 var(--mono);color:var(--green);letter-spacing:.04em}
+.nc-kicker i{width:6px;height:6px;border-radius:50%;background:var(--green);display:block}
+.nc-text{font-size:12.8px;color:var(--ink);margin-top:5px;line-height:1.55}
+.nc-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.nc-done{font:500 10px/1.5 var(--mono);color:var(--green);display:flex;align-items:center;gap:5px;animation:slideIn .3s ease}
+@keyframes slideIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+
+.m-composer{flex:none;padding:8px 14px 11px;border-top:1px solid var(--line-soft);background:rgba(255,253,249,.94)}
+.m-inputrow{display:flex;align-items:center;gap:5px;background:#fff;border:1px solid var(--line);border-radius:13px;padding:4px 6px;transition:border-color .2s ease, box-shadow .2s ease}
+.m-inputrow:focus-within{border-color:rgba(47,111,94,.5);box-shadow:0 0 0 3px rgba(47,111,94,.08)}
+.m-inputrow input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:400 13px var(--sans);color:var(--ink);padding:6px 4px}
+.m-inputrow input::placeholder{color:#a9a498}
+.icon-btn{width:29px;height:29px;border:0;background:transparent;border-radius:8px;color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .16s ease,color .16s ease;flex:none}
+.icon-btn:hover{background:var(--green-soft);color:var(--green)}
+.icon-btn .icon{width:15px;height:15px}
+.sendbtn{display:flex;align-items:center;gap:4px;border:0;background:var(--green);color:#f8fcfa;font:600 11.5px var(--sans);padding:6px 10px;border-radius:8px;cursor:pointer;transition:background .16s ease,transform .16s ease;flex:none}
+.sendbtn:hover{background:var(--green-deep);transform:translateY(-1px)}
+.sendbtn .icon{width:12px;height:12px}
+.m-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding:0 2px}
+.perm-chip{border:0;background:transparent;font:500 10px var(--sans);color:var(--muted);cursor:pointer;padding:2px 0;display:inline-flex;align-items:center;gap:5px}
+.perm-chip i{width:5px;height:5px;border-radius:50%;background:var(--green);display:block}
+.perm-chip:hover{color:var(--green)}
+.perm-chip.direct{color:var(--amber)}
+.perm-chip.direct i{background:var(--amber)}
+.m-foot .hint-txt{font:400 9px/1 var(--mono);color:#aca79b}
+.typing{display:inline-flex;gap:4px;align-items:center;height:16px}
+.typing i{width:5px;height:5px;border-radius:50%;background:#9aa39e;display:block;animation:blink 1.2s infinite ease-in-out}
+.typing i:nth-child(2){animation-delay:.18s}
+.typing i:nth-child(3){animation-delay:.36s}
+@keyframes blink{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
+
+.toast{position:absolute;left:50%;bottom:88px;transform:translate(-50%,10px);opacity:0;pointer-events:none;background:#1b2128;color:#e7e4da;font:500 10px/1.5 var(--mono);padding:7px 12px;border-radius:9px;transition:opacity .25s ease, transform .25s ease;z-index:80;white-space:nowrap;max-width:92%;overflow:hidden;text-overflow:ellipsis}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ===== narrative second layer ===== */
+.m-head.narrow{padding:11px 12px 10px 8px}
+.nar-title{font-family:var(--serif);font-size:17px;font-weight:700;color:var(--ink);line-height:1.25}
+.nar-sub{font-size:10px;color:var(--muted);line-height:1.4;margin-top:1px}
+.nar-body{flex:1;min-height:0;overflow-y:auto;padding:10px 14px 12px}
+.nar-body::-webkit-scrollbar{width:7px}
+.nar-body::-webkit-scrollbar-thumb{background:rgba(20,23,30,.12);border-radius:99px;border:2px solid var(--paper)}
+.nar-lead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 8px}
+.nar-lead h2{font-family:var(--serif);font-size:14px;font-weight:700;margin:0;color:var(--ink)}
+.nar-lead span{font:500 9px/1.4 var(--mono);color:var(--muted);white-space:nowrap}
+.facts{display:flex;flex-direction:column;gap:7px}
+.fact{position:relative;border:1px solid var(--line);background:#fff;border-radius:12px;padding:9px 11px;transition:opacity .3s ease,border-color .3s ease,background .3s ease}
+.fact:hover{border-color:rgba(47,111,94,.32)}
+.f-text{font-size:12.3px;font-weight:500;color:var(--ink);line-height:1.5}
+.f-meta{display:flex;flex-wrap:wrap;gap:4px 7px;margin-top:5px;font:400 9.5px/1.4 var(--mono);color:var(--muted);align-items:center}
+.f-meta .msrc{color:var(--green)}
+.f-actions{display:flex;gap:4px;margin-top:7px;flex-wrap:wrap}
+.f-actions button{appearance:none;font:500 10px var(--sans);padding:3px 7px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink2);cursor:pointer;transition:all .16s ease}
+.f-actions button:hover{border-color:rgba(47,111,94,.5);color:var(--green)}
+.f-actions button[data-act="del"]:hover{border-color:rgba(176,99,103,.5);color:var(--rose)}
+.f-state{margin-top:6px;font:500 9.5px/1.5 var(--mono);color:var(--green);background:rgba(47,111,94,.07);padding:5px 8px;border-radius:7px;animation:slideIn .25s ease}
+.f-state[hidden]{display:none}
+.fact.corrected{border-color:rgba(47,111,94,.55);background:rgba(47,111,94,.055)}
+.fact.dimmed{opacity:.45}
+.fact.deleted{opacity:.5;border-style:dashed;background:rgba(20,23,30,.025)}
+.fact.deleted .f-state{color:var(--rose);background:var(--rose-soft)}
+.nar-mini{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.nar-mini .nm{display:flex;gap:8px;align-items:baseline;padding:8px 10px;border:1px dashed var(--line);border-radius:10px;background:rgba(255,255,255,.45);font-size:11.5px;color:var(--ink2);line-height:1.5}
+.nar-mini .nm b{font:600 8.5px/1.5 var(--mono);color:var(--muted);letter-spacing:.04em;flex:none}
+.nar-foot{margin:10px 2px 0;font:400 9.5px/1.6 var(--mono);color:#9c988d}
+
+/* ===== statebar ===== */
+.statebar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:20px}
+.statebar .sb-label{font:600 10px/1 var(--mono);letter-spacing:.06em;color:var(--muted);margin-right:3px}
+.statebar button{border:1px solid var(--line);background:rgba(255,255,255,.55);color:var(--ink2);font:500 11.5px var(--sans);padding:6px 11px;border-radius:999px;cursor:pointer;transition:all .18s ease}
+.statebar button:hover{border-color:rgba(47,111,94,.5);color:var(--green)}
+.statebar button.active{background:var(--green);border-color:var(--green);color:#f8fcfa;font-weight:600}
+.statebar .sb-note{font-size:10.5px;color:#9a968c;margin-left:4px}
+.statebar + .desktop{margin-top:14px}
+
+/* ===== narrative layer extras ===== */
+.layer-chips{display:flex;gap:5px;overflow-x:auto;padding:0 0 8px;margin:0 -2px 2px;scrollbar-width:none}
+.layer-chips::-webkit-scrollbar{display:none}
+.lchip{flex:none;border:1px solid var(--line);background:rgba(255,255,255,.62);border-radius:999px;padding:4px 10px;font:500 10.5px/1.4 var(--sans);color:var(--ink2);cursor:pointer;white-space:nowrap;transition:all .16s ease}
+.lchip:hover{border-color:rgba(47,111,94,.45);color:var(--green)}
+.lchip.active{background:var(--green-soft);border-color:rgba(47,111,94,.32);color:var(--green);font-weight:600}
+.layer-pane{display:none}
+.layer-pane.active{display:block;animation:slideIn .24s ease}
+.ep-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.ep-list li{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--line);background:#fff;border-radius:11px;padding:8px 10px}
+.ep-time{font:500 9.5px/1.7 var(--mono);color:var(--muted);flex:none;width:34px}
+.ep-list b{display:block;font-size:12.3px;font-weight:500;color:var(--ink);line-height:1.5}
+.ep-list small{display:block;font:400 9.5px/1.5 var(--mono);color:var(--muted);margin-top:2px}
+.file-line{background:#1b2128;color:#d9d6cd;font:400 10px/1.8 var(--mono);border-radius:11px;padding:10px 12px;margin-bottom:8px;white-space:pre-wrap;overflow-x:auto}
+.file-line span{color:#8fd0b8}
+
+/* ===== legend / notes ===== */
+.legend{margin-top:26px;display:flex;flex-direction:column;gap:9px}
+.lg{display:grid;grid-template-columns:196px 1fr;gap:14px;align-items:start;padding:10px 13px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.5)}
+.lg-k{font:600 10px/1.6 var(--mono);letter-spacing:.03em;color:var(--green)}
+.lg p{margin:0;font-size:12.3px;color:var(--ink2);line-height:1.65}
+.lg p b{color:var(--ink);font-weight:600}
+.stage-foot{margin-top:30px;text-align:center;font:400 10px/1.7 var(--mono);color:var(--muted);letter-spacing:.02em}
+
+/* ===== responsive ===== */
+@media (max-width:880px){
+  .stage{padding:24px 14px 44px}
+  .desktop{height:700px;border-radius:18px}
+  .desk-ghost{display:none}
+  .mb-clock{display:none}
+  .s-pop{right:10px;top:42px;width:306px}
+  .m-panel{width:calc(100% - 6px)}
+  .edge-handle{width:38px}
+  .lg{grid-template-columns:1fr;gap:3px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001s !important;animation-iteration-count:1 !important;transition-duration:.001s !important}
+}
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <header>
+    <div class="eyebrow"><span class="dot"></span> MangoZ · SLIM UI PROTOTYPE <span class="sep">/</span> <span class="date">2026-12-17</span></div>
+    <h1>只留 <span class="hl">S</span> 和 <span class="hl">M</span>。</h1>
+    <p class="sub">S 菜单栏小窗：看一眼，说一句。M 贴边面板：聊一会儿，回看；缩回是右缘一枚窄标签。没有左栏，没有统计，没有展开态——叙事是 M 里的第二层。</p>
+    <div class="hints">
+      <span><b>1</b> 点右缘标签展开 / 点面板右上 › 缩回</span>
+      <span><b>2</b> 点菜单栏 MangoZ 看 S</span>
+      <span><b>3</b> 面板右上 layers 图标 → 叙事第二层</span>
+    </div>
+  </header>
+
+  <div class="statebar" role="group" aria-label="演示状态">
+    <span class="sb-label">演示状态</span>
+    <button type="button" class="active" data-state="today">M · 今天</button>
+    <button type="button" data-state="narrative">M · 叙事（第二层）</button>
+    <button type="button" data-state="collapsed">缩回右缘</button>
+    <span class="sb-note">也可以直接在面板里点右上 layers 图标 / ›</span>
+  </div>
+
+  <div class="desktop m-open" id="desktop">
+    <div class="menubar">
+      <div class="mb-left"><span class="mb-logo"></span>桌面</div>
+      <div class="mb-right">
+        <button type="button" class="mb-item" id="mbApp" aria-expanded="false">MangoZ <span class="pdot"></span></button>
+        <span class="mb-clock">12月17日 周四 21:42</span>
+      </div>
+    </div>
+
+    <div class="desk-body">
+      <div class="desk-ghost">
+        <div class="ghost-k">你的桌面 · 其他应用</div>
+        <div class="ghost-mark">MangoZ 贴边待着。</div>
+        <p>全屏应用里：只保留菜单栏图标和热键 ⌥Space；不做边缘悬停，避免误触。</p>
+      </div>
+
+      <!-- S popover -->
+      <div class="s-pop" id="sPop" role="dialog" aria-label="MangoZ 菜单栏小窗">
+        <div class="s-head">
+          <span class="s-title">她在这</span>
+          <span class="s-state" id="sState">在整理昨天的对话</span>
+        </div>
+        <div class="s-line">“15:30 · 连轴转两小时了，起来走两步，喝口水？”</div>
+        <div class="s-pending" id="sPending">
+          <span class="s-badge">1</span><span>件等你确认 · 楼下咖啡拿铁</span>
+          <button type="button" class="s-go" id="sGoApprove">去看</button>
+        </div>
+        <div class="s-inputrow">
+          <input id="sInput" type="text" placeholder="跟她说一句…" autocomplete="off" aria-label="跟她说一句">
+          <button type="button" class="s-send" id="sSend" aria-label="发送">↑</button>
+        </div>
+        <div class="s-foot">
+          <button type="button" class="s-link" id="sMute">静音 2 小时</button>
+          <button type="button" class="s-link strong" id="sOpenM">展开 M →</button>
+        </div>
+      </div>
+
+      <!-- collapsed edge handle -->
+      <button type="button" class="edge-handle" id="edgeHandle" aria-label="展开 MangoZ">
+        <span class="eh-ava">Z<span class="rdot"></span></span>
+        <span class="eh-badge" id="ehBadge">1</span>
+        <span class="eh-label">她在这</span>
+        <span class="eh-chev">‹</span>
+      </button>
+
+      <!-- M panel -->
+      <aside class="m-panel open" id="mPanel" aria-label="MangoZ 贴边面板">
+
+        <!-- layer 1: today -->
+        <div class="m-view active" id="mToday">
+          <div class="m-head">
+            <div class="m-id">
+              <span class="m-ava">Z<span class="rdot"></span></span>
+              <div class="m-meta">
+                <div class="m-name">MangoZ</div>
+                <div class="m-state"><span class="pdot-s"></span><span class="st" id="mState">在整理昨天的对话</span></div>
+              </div>
+            </div>
+            <div class="m-tools">
+              <button type="button" class="tool-btn" id="openNarrative" title="她记得的你" aria-label="她记得的你">
+                <svg class="icon" viewBox="0 0 24 24"><path d="m12 3-9 5 9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
+              </button>
+              <button type="button" class="tool-btn" id="pinBtn" title="钉住" aria-label="钉住">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.8V4h6v6.8l2 3.2H7Z"/></svg>
+              </button>
+              <button type="button" class="tool-btn" id="collapseBtn" title="缩回" aria-label="缩回">
+                <svg class="icon" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="m-stream" id="stream">
+            <div class="day-line"><span>12月17日 · 周四</span></div>
+            <div class="quiet-line sitem" data-delay="0"><span class="qm">09:12</span><b>读完 3 封邮件，写了摘要</b></div>
+
+            <div class="sitem" data-delay="1">
+              <div class="msg user">帮我点一杯咖啡<span class="msg-time">15:31</span></div>
+            </div>
+
+            <div class="sitem" data-delay="2">
+              <div class="msg ai">
+                <span class="ai-name">MANGOZ</span>
+                拿铁？你前天还爱美式呢，昨天又改口了——今天喝哪个？
+                <div class="msg-tools">
+                  <button type="button" class="prov-btn" id="provBtn"><span class="dot"></span>来源</button>
+                </div>
+                <div class="src-line" id="srcLine" hidden>
+                  来源 · seq 1024 / 1536
+                  <button type="button" class="linkbtn" data-correct="mem">记错了</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sitem" data-delay="3">
+              <div class="approval" id="approvalCard">
+                <div class="ap-top"><span class="ap-tag">等你确认 · 15:32</span></div>
+                <div class="ap-title">楼下咖啡 · 拿铁（热 · 少糖）<span class="ap-price">¥24</span></div>
+                <div class="ap-actions" id="approvalActions">
+                  <button type="button" class="btn primary" data-approve="once">允许一次</button>
+                  <button type="button" class="btn" data-approve="always">总是</button>
+                  <button type="button" class="btn ghost" data-approve="deny">拒绝</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sitem" data-delay="4">
+              <div class="nudge" id="nudgeCard">
+                <div class="nc-kicker"><i></i>她主动来找你 · 15:30</div>
+                <div class="nc-text">连轴转两小时了，起来走两步，喝口水？</div>
+                <div class="nc-actions" id="nudgeActions">
+                  <button type="button" class="btn primary" data-nudge="ok">好</button>
+                  <button type="button" class="btn" data-nudge="later">20 分钟后</button>
+                  <button type="button" class="btn ghost" data-nudge="mute">别提醒</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="m-composer">
+            <div class="m-inputrow">
+              <button type="button" class="icon-btn" aria-label="添加图片（粘贴 / 拖入）">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-4.5-4.5L7 20"/></svg>
+              </button>
+              <button type="button" class="icon-btn" aria-label="语音">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 19v3"/></svg>
+              </button>
+              <input id="chatInput" type="text" placeholder="跟她说点什么…" autocomplete="off" aria-label="跟她说点什么">
+              <button type="button" class="sendbtn" id="sendBtn">发送
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+              </button>
+            </div>
+            <div class="m-foot">
+              <button type="button" class="perm-chip" id="permChip"><i></i>替你办 · 先问我</button>
+              <span class="hint-txt">ESC 缩回</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- layer 2: narrative -->
+        <div class="m-view" id="mNarrative">
+          <div class="m-head narrow">
+            <button type="button" class="tool-btn" id="backToday" title="返回今天" aria-label="返回今天">
+              <svg class="icon" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+            </button>
+            <div class="m-meta" style="flex:1;min-width:0">
+              <div class="nar-title">她记得的你</div>
+              <div class="nar-sub">Self-Narrative · 第二层 · 可续写 可修订</div>
+            </div>
+            <button type="button" class="tool-btn" id="exportNar" title="导出 / 带走" aria-label="导出或带走">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+            </button>
+          </div>
+          <div class="nar-body">
+            <div class="layer-chips" role="tablist" aria-label="六层叙事结构">
+              <button type="button" class="lchip active" role="tab" aria-selected="true" data-layer="um">用户模型</button>
+              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="ep">情景</button>
+              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="pr">程序</button>
+              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="pro">前瞻</button>
+              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="wm">工作</button>
+              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="ar">原始档案</button>
+            </div>
+
+            <div class="layer-pane active" id="layer-um" role="tabpanel">
+              <div class="nar-lead">
+                <h2>她眼中的你</h2>
+                <span>核心层 · 带来源 / 置信度</span>
+              </div>
+              <div class="facts">
+                <div class="fact">
+                  <div class="f-text">喜欢结论先行，讨厌被反复追问细节</div>
+                  <div class="f-meta"><span class="msrc">来源 · 12-12 seq 1510</span><span>置信度 高</span><span>长期有效</span></div>
+                  <div class="f-actions"><button type="button" data-act="fix">纠正</button><button type="button" data-act="down">降权</button><button type="button" data-act="del">删除</button></div>
+                  <div class="f-state" hidden></div>
+                </div>
+                <div class="fact">
+                  <div class="f-text">咖啡：最近爱喝拿铁（前天美式，已失效）</div>
+                  <div class="f-meta"><span class="msrc">来源 · 12-15 seq 1536</span><span>置信度 高</span><span>有效期 30 天</span></div>
+                  <div class="f-actions"><button type="button" data-act="fix">纠正</button><button type="button" data-act="down">降权</button><button type="button" data-act="del">删除</button></div>
+                  <div class="f-state" hidden></div>
+                </div>
+                <div class="fact">
+                  <div class="f-text">连轴转两小时后，需要被提醒喝水</div>
+                  <div class="f-meta"><span class="msrc">来源 · 12-10 seq 1402</span><span>置信度 中</span><span>有效期 14 天</span></div>
+                  <div class="f-actions"><button type="button" data-act="fix">纠正</button><button type="button" data-act="down">降权</button><button type="button" data-act="del">删除</button></div>
+                  <div class="f-state" hidden></div>
+                </div>
+              </div>
+              <div class="nar-foot">每条都带来源、置信度、有效期；改的是叙事投影，原始档案只追加。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-ep" role="tabpanel">
+              <div class="nar-lead"><h2>情景记忆</h2><span>带时间 · 衰减快</span></div>
+              <ul class="ep-list">
+                <li><span class="ep-time">12-16</span><div><b>你开始做 MangoZ</b><small>src seq 2048 · 置信度高</small></div></li>
+                <li><span class="ep-time">12-15</span><div><b>你说“我爱拿铁”</b><small>src seq 1536 · 置信度高</small></div></li>
+                <li><span class="ep-time">12-14</span><div><b>你说“我爱美式”</b><small>src seq 1024 · 已被更晚陈述覆盖</small></div></li>
+              </ul>
+              <div class="nar-foot">事件原样留在原始档案；这里只放带时间、地点、人物的回忆。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-pr" role="tabpanel">
+              <div class="nar-lead"><h2>程序记忆</h2><span>做事的方式 · 改前确认 · 可回滚</span></div>
+              <div class="nar-mini">
+                <div class="nm"><b>习惯</b><span>改动你的东西之前，先问一句</span></div>
+                <div class="nm"><b>风格</b><span>先说结论，再给理由，不反复追问细节</span></div>
+                <div class="nm"><b>节奏</b><span>白天轻写入，夜里重整理</span></div>
+              </div>
+              <div class="nar-foot">从反复成功的协作里提炼；自然语言改不动的习惯，才叫程序记忆。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-pro" role="tabpanel">
+              <div class="nar-lead"><h2>前瞻记忆</h2><span>承诺不衰减 · 到点触发</span></div>
+              <div class="nar-mini">
+                <div class="nm"><b>今晚 21:00</b><span>提醒你给母亲回电话</span></div>
+                <div class="nm"><b>每天 15:30</b><span>连轴转两小时就提醒你起身喝水</span></div>
+                <div class="nm"><b>周五 18:00</b><span>把本周周报的要点整理给你</span></div>
+              </div>
+              <div class="nar-foot">答应过的事不会淡忘；改期、完成、关闭都在「承诺」里，不占今天的流。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-wm" role="tabpanel">
+              <div class="nar-lead"><h2>工作记忆</h2><span>工作台 · 用完即清</span></div>
+              <div class="nar-mini">
+                <div class="nm"><b>当前任务</b><span>给楼下咖啡下单 · 拿铁（等你确认）</span></div>
+                <div class="nm"><b>刚刚</b><span>读完 3 封邮件，摘要已放进事流</span></div>
+              </div>
+              <div class="nar-foot">工作台不是长期层：任务结束就清空，只有值得留的才投影进叙事。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-ar" role="tabpanel">
+              <div class="nar-lead"><h2>原始档案</h2><span>唯一真相 · 只追加</span></div>
+              <div class="file-line">life.jsonl <span>▸</span> 只追加 · 全局 seq 连续 · 永不 reset
+
+system prompt · user · assistant · tool call / result
+图片引用 · 定时器 · 回执 · 来信事件</div>
+              <div class="nar-mini">
+                <div class="nm"><b>可带走</b><span>导出 JSONL + 叙事摘要，换个地方也能续写</span></div>
+                <div class="nm"><b>可删除</b><span>按要求硬删时写墓碑 / 脱敏事件，留痕不篡改旧行</span></div>
+              </div>
+              <div class="nar-foot">看得见 · 改得动 · 关得掉 · 带得走</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div class="legend" aria-label="三个要点">
+    <div class="lg"><div class="lg-k">S · 菜单栏小窗　322pt</div><p><b>看一眼，说一句。</b>点菜单栏「MangoZ」弹出：她的一行状态、至多一件等你的、一个输入框；「展开 M →」进入面板。</p></div>
+    <div class="lg"><div class="lg-k">M · 贴边面板　420pt</div><p><b>聊一会儿，回看。</b>点右缘标签或悬停 450ms 滑出；点外面 / ESC / 右上 › 缩回；可钉住；30 秒无操作自动缩回。输入条左侧：图片（粘贴 / 拖入 → 存 blob、只带引用）与麦克风（点一下开始 / 再点结束，识别结果<b>只填草稿、不自动发送</b>）。</p></div>
+    <div class="lg"><div class="lg-k">没有 L · 深度靠层级</div><p>叙事是 M 内的<b>第二层</b>（右上 layers 图标进入）；后台事件折叠成一行；需要大屏看的东西，交给原生 App。</p></div>
+  </div>
+
+  <footer class="stage-foot">MangoZ · 瘦身版 UI 原型 · 2026-12-17 · S 菜单栏小窗 + M 贴边面板 · 无左栏 / 无统计 / 无展开态</footer>
+</div>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var toastEl = $("toast");
+  var toastTimer = null;
+  function toast(text){
+    toastEl.textContent = text;
+    toastEl.classList.add("show");
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toastEl.classList.remove("show"); }, 2300);
+  }
+
+  /* ===== reveal stagger ===== */
+  document.body.classList.add("anim-on");
+  document.querySelectorAll("#stream .sitem").forEach(function(it){
+    var d = parseInt(it.getAttribute("data-delay") || "0", 10);
+    setTimeout(function(){ it.classList.add("shown"); }, 260 + d * 160);
+  });
+  setTimeout(function(){
+    var n = $("nudgeCard");
+    if(n) n.classList.add("pop");
+  }, 260 + 4 * 160 + 300);
+
+  /* ===== M open / close ===== */
+  var desktop = $("desktop"), mPanel = $("mPanel"), edgeHandle = $("edgeHandle");
+  var pinBtn = $("pinBtn"), collapseBtn = $("collapseBtn");
+  var pinned = false, idleTimer = null, hoverTimer = null;
+  function openM(){
+    desktop.classList.add("m-open");
+    mPanel.classList.add("open");
+    edgeHandle.setAttribute("aria-expanded", "true");
+    resetIdle();
+    if(typeof syncState === "function") syncState();
+  }
+  function closeM(force){
+    if(pinned && !force) return;
+    desktop.classList.remove("m-open");
+    mPanel.classList.remove("open");
+    edgeHandle.setAttribute("aria-expanded", "false");
+    if(idleTimer) clearTimeout(idleTimer);
+    if(typeof syncState === "function") syncState();
+  }
+  function resetIdle(){
+    if(idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(function(){
+      if(mPanel.classList.contains("open") && !pinned) closeM();
+    }, 30000);
+  }
+  edgeHandle.setAttribute("aria-expanded", "true");
+  edgeHandle.addEventListener("click", function(){ clearTimeout(hoverTimer); openM(); });
+  edgeHandle.addEventListener("mouseenter", function(){
+    hoverTimer = setTimeout(openM, 450);
+  });
+  edgeHandle.addEventListener("mouseleave", function(){ clearTimeout(hoverTimer); });
+  collapseBtn.addEventListener("click", function(){ closeM(true); });
+  pinBtn.addEventListener("click", function(){
+    pinned = !pinned;
+    pinBtn.classList.toggle("active", pinned);
+    toast(pinned ? "已钉住 · 点外面不会缩回" : "取消钉住 · 点外面会缩回");
+    if(!pinned) resetIdle();
+  });
+  mPanel.addEventListener("pointerdown", function(){ resetIdle(); });
+  mPanel.addEventListener("keydown", function(){ resetIdle(); });
+  desktop.addEventListener("click", function(e){
+    if(e.target.closest("#mPanel") || e.target.closest("#sPop") || e.target.closest("#edgeHandle") || e.target.closest("#mbApp")) return;
+    if(mPanel.classList.contains("open") && !pinned) closeM();
+    if(sOpen) toggleS(false);
+  });
+  document.addEventListener("keydown", function(e){
+    if(e.key === "Escape"){
+      if(sOpen){ toggleS(false); return; }
+      closeM();
+    }
+  });
+
+  /* ===== view switching inside M ===== */
+  var mToday = $("mToday"), mNar = $("mNarrative");
+  var stateBtns = document.querySelectorAll(".statebar button[data-state]");
+  function setActiveState(name){
+    stateBtns.forEach(function(b){ b.classList.toggle("active", b.getAttribute("data-state") === name); });
+  }
+  function syncState(){
+    if(!mPanel.classList.contains("open")){ setActiveState("collapsed"); return; }
+    setActiveState(mNar.classList.contains("active") ? "narrative" : "today");
+  }
+  function showNarrative(){
+    mToday.classList.remove("active");
+    mNar.classList.add("active");
+    syncState();
+  }
+  function showToday(){
+    mNar.classList.remove("active");
+    mToday.classList.add("active");
+    syncState();
+  }
+  $("openNarrative").addEventListener("click", showNarrative);
+  $("backToday").addEventListener("click", showToday);
+  stateBtns.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var s = btn.getAttribute("data-state");
+      if(s === "collapsed"){ closeM(true); }
+      else {
+        openM();
+        if(s === "narrative"){ showNarrative(); } else { showToday(); }
+      }
+    });
+  });
+  // layer chips inside narrative second layer
+  var lchips = document.querySelectorAll(".lchip");
+  var lpaneList = document.querySelectorAll(".layer-pane");
+  lchips.forEach(function(chip){
+    chip.addEventListener("click", function(){
+      var id = chip.getAttribute("data-layer");
+      lchips.forEach(function(c){
+        var on = c === chip;
+        c.classList.toggle("active", on);
+        c.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      lpaneList.forEach(function(p){ p.classList.toggle("active", p.id === "layer-" + id); });
+    });
+  });
+  // export / 带走
+  var exportBtn = $("exportNar");
+  if(exportBtn){
+    exportBtn.addEventListener("click", function(){ toast("已导出叙事包（life.jsonl + 摘要）· 可带走"); });
+  }
+  syncState();
+
+  /* ===== presence cycle ===== */
+  var states = ["在整理昨天的对话", "在等你确认一份周报", "在跟阿岚聊天", "在翻昨天的账本"];
+  var si = 0;
+  var mState = $("mState"), sState = $("sState");
+  setInterval(function(){
+    si = (si + 1) % states.length;
+    mState.style.opacity = "0";
+    sState.style.opacity = "0";
+    setTimeout(function(){
+      mState.textContent = states[si];
+      sState.textContent = states[si];
+      mState.style.opacity = "1";
+      sState.style.opacity = "1";
+    }, 280);
+  }, 3800);
+
+  /* ===== S popover ===== */
+  var mbApp = $("mbApp"), sPop = $("sPop");
+  var sOpen = false;
+  function toggleS(force){
+    sOpen = (typeof force === "boolean") ? force : !sOpen;
+    sPop.classList.toggle("open", sOpen);
+    mbApp.classList.toggle("active", sOpen);
+    mbApp.setAttribute("aria-expanded", sOpen ? "true" : "false");
+  }
+  mbApp.addEventListener("click", function(){ toggleS(); });
+  $("sOpenM").addEventListener("click", function(){ toggleS(false); openM(); });
+  $("sMute").addEventListener("click", function(){
+    this.textContent = "已静音到 23:42";
+    this.disabled = true;
+    this.style.color = "var(--green)";
+    toast("已静音 2 小时 · 到点自动恢复");
+  });
+  $("sGoApprove").addEventListener("click", function(){
+    toggleS(false); openM(); showToday();
+    var ac = $("approvalCard");
+    if(ac){ ac.scrollIntoView({ block: "center" }); ac.classList.remove("flash"); void ac.offsetWidth; ac.classList.add("flash"); }
+  });
+
+  /* ===== approval ===== */
+  var approvalCard = $("approvalCard");
+  var pendingLeft = 1;
+  function markPendingDone(){
+    pendingLeft = 0;
+    var badge = $("ehBadge"); if(badge) badge.hidden = true;
+    var sp = $("sPending");
+    if(sp) sp.innerHTML = '<span class="s-ok">✓ 没有等你的了</span>';
+  }
+  approvalCard.addEventListener("click", function(e){
+    var btn = e.target.closest("button[data-approve]");
+    if(!btn) return;
+    var act = btn.getAttribute("data-approve");
+    var title, meta;
+    if(act === "deny"){
+      approvalCard.classList.add("denied");
+      title = "已拒绝 · 没有下单";
+      meta = "未产生回执 · 没有副作用";
+    } else {
+      approvalCard.classList.add("done");
+      title = act === "always" ? "已下单 · 拿铁（总是允许）" : "已下单 · 拿铁（热 · 少糖）";
+      meta = "回执已写回账本 · seq 2053";
+    }
+    approvalCard.innerHTML = '<div class="ap-done"><span class="ap-check">✓</span><div><b>' + title + '</b><span class="ap-meta">' + meta + '</span></div></div>';
+    markPendingDone();
+    toast(act === "deny" ? "已拒绝 · 没有产生任何副作用" : "已写回账本 · seq 2053");
+  });
+
+  /* ===== nudge ===== */
+  var nudgeCard = $("nudgeCard");
+  nudgeCard.addEventListener("click", function(e){
+    var btn = e.target.closest("button[data-nudge]");
+    if(!btn) return;
+    var act = btn.getAttribute("data-nudge");
+    var text = act === "ok" ? "已记下 · 好好休息 · seq 2055"
+      : act === "later" ? "已记下 · 20 分钟后再叫你 · seq 2055"
+      : "今天不再提醒 · seq 2055";
+    nudgeCard.innerHTML = '<div class="nc-done">✓ ' + text + '</div>';
+    toast("已写回账本 · seq 2055");
+  });
+
+  /* ===== provenance toggle + correct ===== */
+  $("provBtn").addEventListener("click", function(){
+    var line = $("srcLine");
+    line.hidden = !line.hidden;
+  });
+  document.querySelectorAll(".linkbtn[data-correct]").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      btn.textContent = "已纠正";
+      btn.disabled = true;
+      toast("已追加纠正事件 · 旧条目标失效 · JSONL +1 行");
+    });
+  });
+
+  /* ===== composer ===== */
+  var stream = $("stream");
+  var input = $("chatInput");
+  var sendBtn = $("sendBtn");
+  function scrollBottom(){ stream.scrollTop = stream.scrollHeight; }
+  function addUserMsg(text){
+    var item = document.createElement("div");
+    item.className = "sitem shown";
+    var b = document.createElement("div");
+    b.className = "msg user";
+    b.textContent = text;
+    var t = document.createElement("span");
+    t.className = "msg-time";
+    t.textContent = "15:34";
+    b.appendChild(t);
+    item.appendChild(b);
+    stream.appendChild(item);
+    scrollBottom();
+  }
+  function addTyping(){
+    var item = document.createElement("div");
+    item.className = "sitem shown";
+    var b = document.createElement("div");
+    b.className = "msg ai";
+    var nm = document.createElement("span");
+    nm.className = "ai-name";
+    nm.textContent = "MANGOZ";
+    b.appendChild(nm);
+    var dots = document.createElement("span");
+    dots.className = "typing";
+    dots.innerHTML = "<i></i><i></i><i></i>";
+    b.appendChild(dots);
+    item.appendChild(b);
+    stream.appendChild(item);
+    scrollBottom();
+    return item;
+  }
+  function replyFor(text){
+    if(text.indexOf("咖啡") >= 0 || text.indexOf("拿铁") >= 0 || text.indexOf("美式") >= 0){
+      return { text: "好，还是拿铁，热的。这次先不问你了吧？", src: "来源 · 12-15 对话 seq 1536" };
+    }
+    if(text.indexOf("记得") >= 0 || text.indexOf("记忆") >= 0 || text.indexOf("叙事") >= 0){
+      return { text: "我记得你前天说爱美式，昨天换成了拿铁——这是你自己告诉我的。", src: "来源 · seq 1024 / 1536" };
+    }
+    if(text.indexOf("你是谁") >= 0 || text.indexOf("名字") >= 0){
+      return { text: "我是 MangoZ。没有新建会话，只有这一条一直在写的流。", src: "来源 · 人设 spec v12" };
+    }
+    return { text: "好，我记下了。这条会写进今天的账里。", src: "已写入账本 · seq 2058" };
+  }
+  function typeReply(bubble, full, src){
+    var textSpan = bubble.querySelector(".msg-text");
+    var i = 0;
+    var t = setInterval(function(){
+      i += 1;
+      textSpan.textContent = full.slice(0, i);
+      scrollBottom();
+      if(i >= full.length){
+        clearInterval(t);
+        var time = document.createElement("span");
+        time.className = "msg-time";
+        time.textContent = "15:34";
+        bubble.appendChild(time);
+        if(src){
+          var row = document.createElement("div");
+          row.className = "src-line";
+          row.style.marginTop = "6px";
+          row.textContent = src;
+          bubble.appendChild(row);
+        }
+        scrollBottom();
+      }
+    }, 26);
+  }
+  function send(){
+    var text = input.value.trim();
+    if(!text) return;
+    input.value = "";
+    addUserMsg(text);
+    var typingItem = addTyping();
+    setTimeout(function(){
+      var r = replyFor(text);
+      var b = typingItem.querySelector(".msg");
+      b.innerHTML = "";
+      var nm = document.createElement("span");
+      nm.className = "ai-name";
+      nm.textContent = "MANGOZ";
+      b.appendChild(nm);
+      var tx = document.createElement("span");
+      tx.className = "msg-text";
+      b.appendChild(tx);
+      typeReply(b, r.text, r.src);
+    }, 760);
+    input.focus();
+  }
+  sendBtn.addEventListener("click", send);
+  input.addEventListener("keydown", function(e){
+    if(e.key === "Enter"){ e.preventDefault(); send(); }
+  });
+
+  /* S input → open M and send */
+  var sInput = $("sInput"), sSend = $("sSend");
+  function sendFromS(){
+    var text = sInput.value.trim();
+    if(!text) return;
+    sInput.value = "";
+    toggleS(false);
+    openM();
+    showToday();
+    input.value = text;
+    send();
+  }
+  sSend.addEventListener("click", sendFromS);
+  sInput.addEventListener("keydown", function(e){
+    if(e.key === "Enter"){ e.preventDefault(); sendFromS(); }
+  });
+
+  /* ===== permission chip ===== */
+  var perm = $("permChip");
+  perm.addEventListener("click", function(){
+    var direct = perm.classList.toggle("direct");
+    perm.innerHTML = '<i></i>替你办 · ' + (direct ? "直接办（已切换）" : "先问我");
+    perm.style.color = direct ? "var(--amber)" : "";
+    toast(direct ? "已切换：有副作用的动作不再先问" : "已切换：有副作用的动作会先过你");
+  });
+
+  /* ===== narrative fact actions ===== */
+  document.querySelectorAll(".fact").forEach(function(fact){
+    var acts = fact.querySelector(".f-actions");
+    if(!acts) return;
+    acts.addEventListener("click", function(e){
+      var btn = e.target.closest("button");
+      if(!btn) return;
+      var act = btn.getAttribute("data-act");
+      var state = fact.querySelector(".f-state");
+      acts.remove();
+      state.hidden = false;
+      if(act === "fix"){
+        fact.classList.add("corrected");
+        state.textContent = "✓ 已追加纠正事件 · 旧条目失效 · seq 2061";
+        toast("已纠正 · 叙事投影已重建");
+      } else if(act === "down"){
+        fact.classList.add("dimmed");
+        state.textContent = "已降权 · 淡出检索，数据仍保留（可恢复）";
+        toast("已降权 · 数据仍留在原始档案里");
+      } else {
+        fact.classList.add("deleted");
+        fact.querySelector(".f-text").style.display = "none";
+        fact.querySelector(".f-meta").style.display = "none";
+        state.textContent = "已硬删 · 写入墓碑事件，原始档案已脱敏";
+        toast("已硬删 · 墓碑事件已追加 · seq 2062");
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>

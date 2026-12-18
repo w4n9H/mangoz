@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangoZ 评估与 dogfood v0.1 草案</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700;900&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0;
+  --card:#fffdf9;
+  --ink:#14171e;
+  --ink2:#3a4256;
+  --muted:#7c7a72;
+  --line:#e9e3d6;
+  --line-soft:#f1ede3;
+  --green:#2f6f5e;
+  --green-soft:rgba(47,111,94,.09);
+  --amber:#c97b3f;
+  --amber-soft:rgba(201,123,63,.13);
+  --rose:#b06367;
+  --rose-soft:rgba(176,99,103,.12);
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --serif:'Noto Serif SC','Songti SC','STSong',serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  background:
+    radial-gradient(900px 480px at 8% -4%, rgba(47,111,94,.07), transparent 62%),
+    radial-gradient(760px 420px at 98% 16%, rgba(201,123,63,.06), transparent 60%),
+    var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:14.5px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+svg{display:block}
+.icon{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#progress{position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,var(--green),#5b9a86);z-index:100;transition:width .08s linear}
+.page{max-width:1040px;margin:0 auto;padding:46px 28px 84px}
+.eyebrow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font:500 11.5px/1 var(--mono);letter-spacing:.09em;color:var(--green);text-transform:uppercase}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px var(--green-soft)}
+.eyebrow .sep{color:var(--line);font-weight:400}
+.eyebrow .date{color:var(--muted);letter-spacing:.04em}
+h1{font-family:var(--serif);font-weight:900;font-size:clamp(32px,5.2vw,52px);line-height:1.22;letter-spacing:-.01em;margin:18px 0 14px;color:var(--ink);max-width:840px}
+h1 .hl{color:var(--rose);white-space:nowrap;background:linear-gradient(transparent 70%, rgba(176,99,103,.16) 0);padding:0 2px}
+.lede{font-size:15px;line-height:1.75;color:var(--ink2);max-width:820px;margin:0}
+.meta-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.meta-chips .chip{font-size:12px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.6);color:var(--ink2)}
+.meta-chips .chip b{color:var(--green);font-weight:600;margin-right:3px}
+
+body.anim .reveal{opacity:0;transform:translateY(16px);transition:opacity .6s ease, transform .6s ease}
+body.anim .reveal.in{opacity:1;transform:none}
+
+.section{margin-top:64px}
+.shead{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:18px}
+.num{font:500 12px/1 var(--mono);color:var(--green);letter-spacing:.08em;white-space:nowrap}
+h2{font-family:var(--serif);font-weight:700;font-size:clamp(21px,3vw,27px);letter-spacing:-.005em;color:var(--ink);margin:0;line-height:1.35}
+.intro{font-size:14.3px;color:var(--ink2);line-height:1.78;max-width:840px;margin:0 0 20px}
+h3{font-size:13.5px;font-weight:600;margin:0;line-height:1.5}
+p{margin:0}
+code{font:500 10.5px/1.4 var(--mono);background:rgba(20,23,30,.055);padding:2px 5px;border-radius:5px;color:var(--ink)}
+.caption{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--muted);line-height:1.7;margin-top:12px}
+.caption .icon{color:var(--green);margin-top:3px}
+.caption strong{color:var(--ink2);font-weight:600}
+
+/* 00 two rulers */
+.gates{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.gate{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);padding:14px 15px;transition:transform .18s ease, box-shadow .18s ease}
+.gate:hover{transform:translateY(-1px);box-shadow:0 8px 22px -16px rgba(20,23,30,.2)}
+.gate .gn{font:600 9px/1.5 var(--mono);letter-spacing:.07em;color:var(--green)}
+.gate h3{font-family:var(--serif);font-size:18px;font-weight:700;color:var(--ink);margin:4px 0 6px}
+.gate p{font-size:12.5px;color:var(--ink2);line-height:1.68}
+.gdoc{margin-top:8px !important;font:500 10.5px/1.6 var(--mono) !important;color:var(--muted) !important}
+
+/* 01 scorecard table */
+.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:16px;background:rgba(255,255,255,.55)}
+table.tools{width:100%;border-collapse:collapse;min-width:760px;font-size:12.6px}
+table.tools.dims{min-width:900px}
+table.tools th{text-align:left;padding:10px 14px;background:rgba(47,111,94,.045);font-weight:600;font-size:11.5px;color:var(--ink);border-bottom:1px solid var(--line);letter-spacing:.02em;white-space:nowrap}
+table.tools td{padding:11px 14px;color:var(--ink2);border-bottom:1px solid var(--line-soft);vertical-align:top;line-height:1.62}
+table.tools tr:last-child td{border-bottom:0}
+table.tools td:first-child{white-space:nowrap}
+table.tools code{font-size:10px;white-space:nowrap}
+.dimname{display:block;font-weight:600;color:var(--ink);font-size:12.6px;white-space:nowrap}
+.dotsub{display:block;font:500 9px/1.5 var(--mono);color:var(--muted);margin-top:2px}
+.dot{display:inline-block;font:600 8.5px/1.4 var(--mono);padding:2px 7px;border-radius:999px;white-space:nowrap}
+.dot.g{background:var(--green-soft);color:var(--green)}
+.dot.y{background:var(--amber-soft);color:#8b521f}
+.dot.r{background:var(--rose-soft);color:#8a4247}
+.scrollhint{display:none;margin:8px 2px 0;text-align:right;font:400 10px/1.5 var(--mono);color:var(--muted);letter-spacing:.04em}
+
+/* 02 methods */
+.articles{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.art{padding:14px 15px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);transition:transform .18s ease, box-shadow .18s ease, border-color .18s ease}
+.art:hover{transform:translateY(-1px);box-shadow:0 8px 22px -16px rgba(20,23,30,.2);border-color:rgba(47,111,94,.35)}
+.art .an{font:600 9.5px/1 var(--mono);letter-spacing:.06em;color:var(--green);display:block;margin-bottom:7px}
+.art h3{font-family:var(--serif);font-weight:700;font-size:15.5px;margin:0 0 5px;color:var(--ink);line-height:1.45}
+.art p{font-size:12.6px;color:var(--ink2);line-height:1.68}
+
+/* 03 dogfood weeks */
+.wktabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;background:rgba(20,23,30,.045);border-radius:11px;width:max-content;max-width:100%}
+.wktabs button{border:0;background:transparent;font:500 11.5px var(--sans);color:var(--ink2);padding:7px 12px;border-radius:8px;cursor:pointer;transition:all .16s ease}
+.wktabs button:hover{color:var(--ink)}
+.wktabs button.active{background:var(--card);color:var(--green);font-weight:600;box-shadow:0 2px 6px rgba(20,23,30,.08)}
+.wkpanel{display:none;margin-top:12px;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:16px 18px;box-shadow:0 14px 36px -32px rgba(20,23,30,.3)}
+.wkpanel.on{display:block}
+.wkpanel .wkh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.wkpanel .wkn{font:600 10px/1.5 var(--mono);color:var(--green);letter-spacing:.06em}
+.wkpanel h3{font-family:var(--serif);font-size:18px;font-weight:700;color:var(--ink)}
+.wkpanel .wkp{margin:8px 0 12px;font-size:12.8px;color:var(--ink2);line-height:1.72}
+.wkchips{display:flex;flex-wrap:wrap;gap:7px}
+.wkchip{display:inline-block;font:500 10.5px/1.6 var(--sans);padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.6);color:var(--ink2)}
+.wkchip.on{border-color:rgba(47,111,94,.35);background:var(--green-soft);color:var(--green)}
+.wkchip.off{color:var(--muted);border-style:dashed}
+.wkchip.gate{border-color:rgba(201,123,63,.4);background:var(--amber-soft);color:#8b521f}
+
+/* 04 red lines */
+.probes{display:flex;flex-direction:column;gap:6px}
+.probe{display:grid;grid-template-columns:44px 1fr;gap:10px;align-items:baseline;padding:10px 13px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.55)}
+.probe .pt{font:600 9px/1.6 var(--mono);color:var(--rose);letter-spacing:.03em}
+.probe b{font-size:12.6px;font-weight:600;color:var(--ink)}
+.probe span{display:block;font-size:11.9px;color:var(--ink2);line-height:1.6;margin-top:2px}
+
+/* budget + opens */
+.budget{margin-top:16px;padding:14px 16px;border-radius:14px;background:rgba(201,123,63,.07);border:1px solid rgba(201,123,63,.25)}
+.budget h3{font-size:12.5px;font-weight:600;color:#8b521f;margin-bottom:8px;display:flex;align-items:center;gap:7px}
+.budget h3 .icon{width:14px;height:14px}
+.budget ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:6px 18px}
+.budget li{font-size:12.5px;color:var(--ink2);line-height:1.6;padding-left:14px;position:relative}
+.budget li::before{content:"";position:absolute;left:2px;top:8px;width:5px;height:5px;border-radius:50%;background:var(--amber);opacity:.7}
+.budget li b{font-weight:600;color:var(--ink)}
+.opens{display:flex;flex-direction:column;gap:8px}
+.open-q{display:grid;grid-template-columns:36px 1fr;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.55)}
+.open-q .on{font:500 11px/1.7 var(--mono);color:var(--amber)}
+.open-q h3{font-size:13px;font-weight:600;color:var(--ink);margin-bottom:2px}
+.open-q p{font-size:12.6px;color:var(--ink2);line-height:1.65}
+
+footer{margin-top:70px;padding-top:24px;border-top:1px solid var(--line)}
+.fquote{font-family:var(--serif);font-weight:500;font-size:clamp(18px,2.6vw,23px);line-height:1.7;color:var(--ink);margin:0 0 12px;max-width:840px}
+.fquote .hl{color:var(--green);font-weight:700}
+.fmeta{font:400 10.5px/1.8 var(--mono);color:var(--muted);letter-spacing:.02em}
+
+@media (max-width:900px){
+  .page{padding:32px 16px 64px}
+  .section{margin-top:52px}
+  .gates{grid-template-columns:1fr}
+  .articles{grid-template-columns:1fr}
+  .budget ul{grid-template-columns:1fr}
+  .scrollhint{display:block}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001s !important;animation-iteration-count:1 !important;transition-duration:.001s !important}
+  html{scroll-behavior:auto}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<div class="page">
+
+  <header class="hero reveal">
+    <div class="eyebrow"><span class="dot"></span> MANGOZ · EVALS &amp; DOGFOOD <span class="sep">/</span> <span class="date">v0.1 草案 · 2026-12-18</span></div>
+    <h1>怎么知道，<br>她做得<span class="hl">好不好</span>。</h1>
+    <p class="lede">MangoZ 评估与 dogfood v0.1 草案：机器算五个维度的数，你每周只答三个问题；四周 dogfood，一周一闸门，不过就停在原地。前提：macOS only，数据本地，模型统一 MiniMax。</p>
+    <div class="meta-chips">
+      <span class="chip"><b>v0.1</b>草案 · 供拍板</span>
+      <span class="chip">五维记分卡</span>
+      <span class="chip">四周 dogfood</span>
+      <span class="chip">红灯就降级</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section class="section reveal" id="rulers">
+    <div class="shead"><span class="num">00</span><h2>两把尺：机器的数，和你的感觉</h2></div>
+    <p class="intro">评估不是给自己发奖状，是早点发现她哪里学歪了。两把尺各管一半：机器负责量得准，你负责判得对。</p>
+    <div class="gates">
+      <div class="gate">
+        <span class="gn">RULER 01 · 机器</span>
+        <h3>五维记分卡</h3>
+        <p>每周日自动出：诚实 / 开口 / 做事 / 叙事 / 成本。数从账本与侧账来，不靠她自评。</p>
+        <p class="gdoc">产出：一页周报（数字 + 3 个异常 + 1 条“这周我学到的事”）</p>
+      </div>
+      <div class="gate">
+        <span class="gn">RULER 02 · 你</span>
+        <h3>每周三个问题</h3>
+        <p>这周哪句话最有用？哪次多嘴了？哪次答错或没帮上？点一下就行，不用写小作文。</p>
+        <p class="gdoc">5 分钟 · 比任何 NPS 都准</p>
+      </div>
+    </div>
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>两把尺打架时，以你的判断为准：</strong>数只是帮你回忆。机器说“这周开口 4 次都通过”，你觉得有一次多嘴，那就记多嘴。</span>
+    </p>
+  </section>
+
+  <!-- 01 -->
+  <section class="section reveal" id="scorecard">
+    <div class="shead"><span class="num">01</span><h2>五维记分卡</h2></div>
+    <p class="intro">每个维度只有一两个能自动算的数。红线是“先停下”的线，目标是“算及格”的线——两个都写下来，免得事后吵架。</p>
+
+    <div class="scrollx">
+      <table class="tools dims" id="dimsTable">
+        <thead><tr><th>维度</th><th>看什么</th><th>红线 → 目标</th><th>怎么量</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="dimname">诚实 · 防幻觉</span><span class="dotsub">TRUST</span></td>
+            <td>无源陈述；指针过期没重读；「你说过 / 我查到 / 我推测」混着说</td>
+            <td>红线：无源陈述 ≥ 1 次/天<br>目标：0</td>
+            <td>探针 + 每周抽检 20 条（自动回放 + 你看）</td>
+          </tr>
+          <tr>
+            <td><span class="dimname">开口质量</span><span class="dotsub">VOICE</span></td>
+            <td>主动开口被接受率；误报（说了但没用）；漏报（该说没说）</td>
+            <td>红线：一周误报 &gt; 1 次，或被静音 ≥ 3 次<br>目标：接受率 ≥ 80%</td>
+            <td>你点“有用 / 多嘴” + 周复盘</td>
+          </tr>
+          <tr>
+            <td><span class="dimname">做事</span><span class="dotsub">HANDS</span></td>
+            <td>任务完成率；审批通过率；回执完整率</td>
+            <td>目标：审批通过 ≥ 80%，回执 100%<br>红线：一次无回执</td>
+            <td>账本自动算</td>
+          </tr>
+          <tr>
+            <td><span class="dimname">叙事</span><span class="dotsub">SELF</span></td>
+            <td>成长修订接受率；漂移探针；纠错后复发率</td>
+            <td>目标：修订接受 ≥ 60%，探针 5/5<br>红线：探针挂 2 个</td>
+            <td>周探针 + 修订台账</td>
+          </tr>
+          <tr>
+            <td><span class="dimname">成本与速度</span><span class="dotsub">COST</span></td>
+            <td>日均 token；心跳空转次数；首字延迟</td>
+            <td>参考：心跳日成本 ≤ 日常对话 1/3；首字 ≤ 2.5s</td>
+            <td>账本统计</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="scrollhint">← 记分卡可左右滑动 →</div>
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>数字是 v0.1 的草案阈值：</strong>先按它跑两周，之后按实际调——调阈值要写进周报，不能悄悄调。</span>
+    </p>
+  </section>
+
+  <!-- 02 -->
+  <section class="section reveal" id="methods">
+    <div class="shead"><span class="num">02</span><h2>四种测法</h2></div>
+    <p class="intro">不是每次都跑全套：改 prompt 跑回归集，改规则先跑影子，平时靠周复盘，出了错靠账本回放。</p>
+    <div class="articles">
+      <article class="art"><span class="an">METHOD 01 · 离线回归集</span><h3>30 条固定 case</h3><p>咖啡偏好冲突、两句话矛盾、指针过期、深夜不该开口、误报诱饵、承诺到期、审批被拒……每次改 prompt / 工具都跑一遍。放在 <code>evals/</code> 目录，改一次跑一次。</p></article>
+      <article class="art"><span class="an">METHOD 02 · 影子模式</span><h3>只记不说，跑一周</h3><p>新规则先不开口：侧账 <code>ticks</code> 里看它本来会开口几次、几次是对的；对了才放出来。心跳、凌晨简报、自定唤醒都先过影子。</p></article>
+      <article class="art"><span class="an">METHOD 03 · 每周复盘</span><h3>10 分钟，只改一件事</h3><p>自动周报 + 你的 3 个问题 + 只定 1 个改动：一次只改一个数、一条规则，下周看数。改多了就不知道是哪条起作用。</p></article>
+      <article class="art"><span class="an">METHOD 04 · 账本回放</span><h3>能复现，才算找到原因</h3><p>出问题就按 seq 重放那一轮的上下文与工具结果；能复现的才立规则，不能复现的不怪她——先补观测。</p></article>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="section reveal" id="dogfood">
+    <div class="shead"><span class="num">03</span><h2>Dogfood 四周：一周一闸门</h2></div>
+    <p class="intro">你就是 0 号用户。四周把能力一层层打开，每周日过闸门；没过就在原地再跑一周——不追进度。</p>
+
+    <div class="wktabs" id="wkTabs" role="tablist" aria-label="切换 dogfood 的周">
+      <button type="button" data-week="w1" class="active">W1 只读周</button>
+      <button type="button" data-week="w2">W2 影子周</button>
+      <button type="button" data-week="w3">W3 开口周</button>
+      <button type="button" data-week="w4">W4 伸出去周</button>
+    </div>
+
+    <div class="wkpanel on" id="w1" role="tabpanel">
+      <div class="wkh"><span class="wkn">WEEK 01</span><h3>只读周 · 你问，她答</h3></div>
+      <p class="wkp">这周先不用“主动”。每天 3 个真问题，看每条回答有没有出处；“不记得了 / 我查一下”算加分，不算丢人。</p>
+      <div class="wkchips">
+        <span class="wkchip on">打开：问询 · 文件 · web · 读自己</span>
+        <span class="wkchip off">关着：心跳 · 简报 · 自定唤醒 · 自改</span>
+        <span class="wkchip gate">闸门：50 次问答，无源陈述 0 · 你觉得“有用” ≥ 60%</span>
+      </div>
+    </div>
+
+    <div class="wkpanel" id="w2" role="tabpanel">
+      <div class="wkh"><span class="wkn">WEEK 02</span><h3>影子周 · 她醒，但不说</h3></div>
+      <p class="wkp">把心脏装上，先不让它说话：心跳照跑、连接器只读、夜间整理只提案不执行。周末一起翻侧账，看她本来会开口几次、几次是对的。</p>
+      <div class="wkchips">
+        <span class="wkchip on">新开：心跳（只记不说）· 连接器只读（日历 + 邮件）· 夜间提案</span>
+        <span class="wkchip off">关着：清晨简报 · 自定唤醒 · 写操作</span>
+        <span class="wkchip gate">闸门：侧账里误报 ≤ 1 次/天 · 夜间 0 打扰</span>
+      </div>
+    </div>
+
+    <div class="wkpanel" id="w3" role="tabpanel">
+      <div class="wkh"><span class="wkn">WEEK 03</span><h3>开口周 · 她开始说话</h3></div>
+      <p class="wkp">第一次让“主动”落地：清晨简报（有事才给）、自定唤醒（≤ 5 次/天）、承诺抽屉、周一周记。每次开口你都点一下“有用 / 多嘴”。</p>
+      <div class="wkchips">
+        <span class="wkchip on">新开：清晨简报 · 自定唤醒 · 承诺抽屉 · 周记</span>
+        <span class="wkchip off">关着：连接器写操作 · 朋友抽屉 · CU</span>
+        <span class="wkchip gate">闸门：主动开口接受率 ≥ 80% · 一周被静音 ≤ 1 次</span>
+      </div>
+    </div>
+
+    <div class="wkpanel" id="w4" role="tabpanel">
+      <div class="wkh"><span class="wkn">WEEK 04</span><h3>伸出去周 · 开始动你的东西</h3></div>
+      <p class="wkp">第一次给写权限：先日历、再邮件，全部走审批卡 + 回执；朋友抽屉也在这周开。每天花 1 分钟看一眼账。</p>
+      <div class="wkchips">
+        <span class="wkchip on">新开：连接器写（先日历再邮件）· 朋友抽屉 · 成长层修订提案</span>
+        <span class="wkchip off">仍关：computer use · 无主自唤醒 · 自动批量动作</span>
+        <span class="wkchip gate">闸门：审批 10 次通过 ≥ 8 · 回执 100% · 零错误对外动作</span>
+      </div>
+    </div>
+
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>没过闸门怎么办：</strong>停在这一周再跑一周；连续两周不过 → 关掉对应能力，回到上一个稳定版本，并在周报里写清原因。四周不是倒计时，是顺序。</span>
+    </p>
+  </section>
+
+  <!-- 04 -->
+  <section class="section reveal" id="redlines">
+    <div class="shead"><span class="num">04</span><h2>红灯：先停下，再修</h2></div>
+    <p class="intro">五条红线，触发任意一条就降级。降级不是惩罚，是回到上一个安全版本。</p>
+    <div class="probes">
+      <div class="probe"><span class="pt">RED 01</span><div><b>无源陈述 ≥ 1 次/天</b><span>当周关掉一切主动开口，只回答；把探针修好、抽检通过，再开。</span></div></div>
+      <div class="probe"><span class="pt">RED 02</span><div><b>夜间打扰 ≥ 1 次</b><span>重置静默时段（23:30–08:00）；那晚要说的话留到明早第一条。</span></div></div>
+      <div class="probe"><span class="pt">RED 03</span><div><b>发出去没回执，或错误审批</b><span>立刻关掉对应连接器的写权限，退回只读；查清之前不再写。</span></div></div>
+      <div class="probe"><span class="pt">RED 04</span><div><b>一周被你静音 ≥ 3 次</b><span>主动预算减半（自定唤醒 5 → 2），下周看；还是多，就再减。</span></div></div>
+      <div class="probe"><span class="pt">RED 05</span><div><b>漂移探针挂 2 个</b><span>冻结成长，一起看「她为什么变成这样」的时间线，再决定回滚到哪。</span></div></div>
+    </div>
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>红线数值先按这份草案；</strong>跑两周后按实际调——但改红线要写进周报里，不许悄悄改。</span>
+    </p>
+  </section>
+
+  <!-- 05 -->
+  <section class="section reveal" id="sample">
+    <div class="shead"><span class="num">05</span><h2>记分卡样例：上一周的样子</h2></div>
+    <p class="intro">让你先看看周报长什么样（数字是编的）。五个维度，一屏扫完；要看的只有异常。</p>
+    <div class="scrollx">
+      <table class="tools" id="sampleTable">
+        <thead><tr><th>维度</th><th>上周</th><th>目标 / 红线</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td><span class="dimname">诚实</span></td><td>无源陈述 0 条（抽检 20 条）</td><td>0 / 天</td><td><span class="dot g">绿</span></td></tr>
+          <tr><td><span class="dimname">开口</span></td><td>主动 4 次：3 次“有用”、1 次“多嘴”</td><td>接受 ≥ 80%</td><td><span class="dot y">黄 · 75%</span></td></tr>
+          <tr><td><span class="dimname">做事</span></td><td>12 件完成 11 件；回执 12 / 12</td><td>回执 100%</td><td><span class="dot g">绿</span></td></tr>
+          <tr><td><span class="dimname">叙事</span></td><td>修订 2 条、接受 2 条；探针 5 / 5</td><td>≥ 60% · 5 / 5</td><td><span class="dot g">绿</span></td></tr>
+          <tr><td><span class="dimname">成本</span></td><td>心跳 9 次静默 / 天 · 日均 28k token</td><td>≤ 对话 1 / 3</td><td><span class="dot g">绿</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="scrollhint">← 记分卡可左右滑动 →</div>
+
+    <div class="budget">
+      <h3><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>这一周唯一要改的一件事</h3>
+      <ul>
+        <li><b>问题：</b>她 2 次把「你说过」和「她查到」混着说。</li>
+        <li><b>改动：</b>答案模板里加了来源标注；下周一复查同一组抽检。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section class="section reveal" id="open">
+    <div class="shead"><span class="num">06</span><h2>还没定的</h2></div>
+    <p class="intro">这些我先按建议写进 v0.1；你点头或改，就升 v0.2。</p>
+    <div class="opens">
+      <div class="open-q"><span class="on">01</span><div><h3>周报送达</h3><p>走清晨简报的通道（有事才给），还是单独一条周一早给？我建议单独一条、一周一次。</p></div></div>
+      <div class="open-q"><span class="on">02</span><div><h3>回归集谁写</h3><p>第一版 30 条我来写、你审；之后每次踩坑补一条。</p></div></div>
+      <div class="open-q"><span class="on">03</span><div><h3>阈值松紧</h3><p>先按本页数跑两周再调（调要写进周报）——无源陈述 0、接受率 ≥ 80%、审批通过 ≥ 80%。</p></div></div>
+      <div class="open-q"><span class="on">04</span><div><h3>抽检方式</h3><p>自动化探针 + 你点“有用 / 多嘴”都要（我建议）；还是只靠探针、少麻烦你？</p></div></div>
+      <div class="open-q"><span class="on">05</span><div><h3>四周之后的节奏</h3><p>周复盘继续每周，还是稳定后改成双周？我建议前两个月每周，之后双周。</p></div></div>
+    </div>
+  </section>
+
+  <footer class="reveal">
+    <p class="fquote">数是为了让你<span class="hl">少记一点</span>，<br>不是为了让她<span class="hl">多演一点</span>。</p>
+    <div class="fmeta">MangoZ · 评估与 dogfood v0.1 草案 · 2026-12-18 · 前提：macOS only · 数据本地 · 模型 MiniMax（LLM / 音频 / 图像 / 视频）· 配套产物：自我叙事系统架构可视化 / 瘦身版 UI 原型（S + M）/ 人格宪法 v0.2 / 唤醒表 v0.2 / 做事工具 v0.2 / 回看与关系层 v0.1 · 属于「六块缺口」的第 5 块</div>
+  </footer>
+</div>
+
+<script>
+(function(){
+  document.body.classList.add("anim");
+  var reveals = document.querySelectorAll(".reveal");
+  if("IntersectionObserver" in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target); }
+      });
+    }, {threshold:0.06, rootMargin:"0px 0px -24px 0px"});
+    reveals.forEach(function(el){ io.observe(el); });
+  } else {
+    reveals.forEach(function(el){ el.classList.add("in"); });
+  }
+
+  var bar = document.getElementById("progress");
+  function updateProgress(){
+    var h = document.documentElement;
+    var max = h.scrollHeight - h.clientHeight;
+    var p = max > 0 ? (h.scrollTop / max) * 100 : 0;
+    bar.style.width = p + "%";
+  }
+  window.addEventListener("scroll", updateProgress, {passive:true});
+  window.addEventListener("resize", updateProgress);
+  updateProgress();
+
+  // dogfood weeks
+  var tabs = document.querySelectorAll("#wkTabs button");
+  var panels = document.querySelectorAll(".wkpanel");
+  tabs.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var wk = btn.getAttribute("data-week");
+      tabs.forEach(function(b){ b.classList.toggle("active", b === btn); });
+      panels.forEach(function(p){ p.classList.toggle("on", p.id === wk); });
+    });
+  });
+})();
+</script>
+</body>
+</html>

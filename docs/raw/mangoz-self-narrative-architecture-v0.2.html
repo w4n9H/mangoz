@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangoZ · 自我叙事系统（Self-Narrative）v0.2 — 一生一条流</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700;900&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0;
+  --card:#fffdf9;
+  --ink:#14171e;
+  --ink2:#3a4256;
+  --muted:#7c7a72;
+  --line:#e9e3d6;
+  --line-soft:#f0ece2;
+  --primary:#2f6f5e;
+  --primary-soft:rgba(47,111,94,.09);
+  --accent:#c97b3f;
+  --accent-soft:rgba(201,123,63,.13);
+  --rose:#b06367;
+  --rose-soft:rgba(176,99,103,.12);
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --serif:'DM Serif Display','Noto Serif SC','Songti SC','STSong',serif;
+  --mono:'JetBrains Mono',ui-monospace,'SFMono-Regular',Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  background:
+    radial-gradient(900px 480px at 8% -4%, rgba(47,111,94,.07), transparent 62%),
+    radial-gradient(760px 420px at 98% 18%, rgba(201,123,63,.06), transparent 60%),
+    var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:14.5px;
+  line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+.page{max-width:1080px;margin:0 auto;padding:46px 28px 84px}
+svg{display:block}
+.icon{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* reveal */
+body.anim .reveal{opacity:0;transform:translateY(16px);transition:opacity .65s ease, transform .65s ease}
+body.anim .reveal.in{opacity:1;transform:none}
+
+/* hero */
+.eyebrow{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font:500 11.5px/1 var(--mono);letter-spacing:.09em;color:var(--primary);text-transform:uppercase}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 4px var(--primary-soft)}
+.eyebrow .sep{color:var(--line);font-weight:400}
+.eyebrow .date{color:var(--muted);letter-spacing:.04em}
+h1{font-family:var(--serif);font-weight:900;font-size:clamp(32px,5.2vw,54px);line-height:1.2;letter-spacing:-.01em;margin:18px 0 16px;color:var(--ink);max-width:860px}
+h1 .mark{color:var(--primary);white-space:nowrap;background:linear-gradient(transparent 70%, rgba(47,111,94,.16) 0);padding:0 2px}
+.lede{font-size:15.5px;line-height:1.75;color:var(--ink2);max-width:790px;margin:0}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.tag{font-size:12px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.6);color:var(--ink2)}
+
+.concept{display:grid;grid-template-columns:auto 1fr;gap:6px 22px;align-items:center;margin-top:22px;max-width:900px;padding:15px 18px;border-radius:16px;border:1px solid rgba(47,111,94,.24);background:linear-gradient(100deg,rgba(47,111,94,.085),rgba(255,255,255,.5) 62%)}
+.concept-head{min-width:200px}
+.concept-k{display:block;font:600 10px/1 var(--mono);letter-spacing:.09em;color:var(--primary);margin-bottom:7px}
+.concept-name{font-family:var(--serif);font-weight:700;font-size:24px;line-height:1.2;color:var(--ink);white-space:nowrap}
+.concept-name em{display:block;font:500 11.5px/1.4 var(--mono);letter-spacing:.02em;color:var(--primary);font-style:normal;margin-top:4px;white-space:nowrap}
+.concept-desc{font-size:12.8px;line-height:1.72;color:var(--ink2);margin:0}
+.concept-desc b{color:var(--ink);font-weight:600}
+
+/* hero pipeline */
+.pipeline{display:grid;grid-template-columns:1.16fr 78px 1fr 84px 1fr;align-items:stretch;margin-top:34px}
+.pnode{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:17px 17px 15px;display:flex;flex-direction:column;gap:9px;min-width:0;box-shadow:0 2px 8px rgba(20,23,30,.035)}
+.pnode.ledger{border-color:#cbdad3;box-shadow:0 12px 30px -18px rgba(47,111,94,.35)}
+.phead{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14.5px;color:var(--ink)}
+.phead .icon{color:var(--primary)}
+.phead .mini{margin-left:auto;font:500 10px/1 var(--mono);color:var(--muted);letter-spacing:.04em}
+.psub{font:500 11px/1.3 var(--mono);color:var(--muted);letter-spacing:.02em}
+.plines{display:flex;flex-direction:column;gap:4px;font:400 11px/1.5 var(--mono);color:var(--ink2)}
+.plines span{display:flex;gap:8px;align-items:baseline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plines b{color:var(--primary);font-weight:500;min-width:36px}
+.plines em{font-style:normal;color:var(--muted)}
+.pfoot{font-size:11.5px;color:var(--muted);border-top:1px dashed var(--line);padding-top:9px;margin-top:auto;line-height:1.55}
+.parrow{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:var(--muted);font-size:10.5px;padding:0 5px;text-align:center;white-space:nowrap}
+.parrow svg{width:100%;max-width:56px;height:12px;color:var(--primary);opacity:.8;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.pchips{display:flex;flex-wrap:wrap;gap:6px}
+.pchips span{font-size:11.5px;padding:4px 9px;border-radius:8px;background:var(--primary-soft);color:var(--primary);font-weight:500}
+.pbands{display:flex;flex-direction:column;gap:5px}
+.pbands span{font-size:11.5px;padding:6px 10px;border-radius:8px;font-weight:500}
+.pbands span:nth-child(1){background:rgba(20,23,30,.06);color:var(--ink)}
+.pbands span:nth-child(2){background:var(--primary-soft);color:var(--primary)}
+.pbands span:nth-child(3){background:var(--accent-soft);color:#93571f}
+.return-flow{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end;font-size:12.5px;color:var(--ink2);background:rgba(47,111,94,.055);border:1px dashed rgba(47,111,94,.32);border-radius:12px;padding:10px 15px}
+.return-flow .rf-label{font:500 11px/1.4 var(--mono);color:var(--primary);letter-spacing:.02em}
+.return-flow strong{color:var(--primary);font-weight:600}
+
+/* sections */
+.section{margin-top:76px}
+.shead{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);padding-bottom:13px;margin-bottom:20px}
+.num{font:500 12px/1 var(--mono);color:var(--primary);letter-spacing:.08em;white-space:nowrap}
+h2{font-family:var(--serif);font-weight:700;font-size:clamp(21px,3vw,27px);letter-spacing:-.005em;color:var(--ink);margin:0;line-height:1.35}
+.intro{font-size:14.5px;color:var(--ink2);line-height:1.78;max-width:850px;margin:0 0 22px}
+.grid-2{display:grid;grid-template-columns:1.22fr .88fr;gap:20px;align-items:start}
+.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch}
+
+/* code card */
+.codecard{background:#1b2128;color:#e7e4da;border-radius:18px;overflow:hidden;border:1px solid #2a323c;box-shadow:0 16px 36px -22px rgba(20,23,30,.55)}
+.codehead{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,.07);font:500 11px/1 var(--mono);color:#93a0a9}
+.codehead .dots{display:flex;gap:5px;margin-right:2px}
+.codehead .dots i{width:8px;height:8px;border-radius:50%;background:#3a444f;display:block}
+.codehead .fname{color:#c9d2cf}
+.codehead .badge{margin-left:auto;font-size:10px;padding:3px 8px;border-radius:999px;background:rgba(47,111,94,.32);color:#a9dbc9;letter-spacing:.04em}
+.jrow{display:flex;gap:10px;align-items:baseline;padding:6px 14px;font:400 11px/1.55 var(--mono);border-bottom:1px solid rgba(255,255,255,.045)}
+.jrow:last-child{border-bottom:0}
+.jseq{color:#7e9b92;min-width:36px;flex:none}
+.jtype{min-width:116px;flex:none;font-size:10.5px;letter-spacing:.01em}
+.jtext{color:#dbd8cf;min-width:0;overflow-wrap:anywhere}
+.t-user{color:#9fd9c0}.t-asst{color:#f0e6cd}.t-tool{color:#d9ac72}.t-timer{color:#9ab4d6}.t-sys{color:#8f9aa6}.t-ctx{color:#c7a4cb}
+.jrow.hl{background:rgba(47,111,94,.14)}
+.note{display:flex;gap:11px;padding:12px 14px;background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:14px}
+.note .nicon{flex:none;width:28px;height:28px;border-radius:9px;background:var(--primary-soft);color:var(--primary);display:flex;align-items:center;justify-content:center}
+.note .nicon .icon{width:15px;height:15px}
+.note h3{font-size:13px;font-weight:600;margin:0 0 2px;line-height:1.45}
+.note p{font-size:12.5px;color:var(--ink2);line-height:1.65;margin:0}
+.note p code, .inline-code{font:500 11px var(--mono);background:rgba(20,23,30,.055);padding:1px 5px;border-radius:5px;color:var(--ink)}
+
+/* comparison table */
+.cmp{margin-top:20px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:rgba(255,255,255,.55);min-width:640px}
+.cmp-row{display:grid;grid-template-columns:112px repeat(3,1fr)}
+.cmp-row>div{padding:10px 14px;font-size:12.8px;color:var(--ink2);border-bottom:1px solid var(--line-soft);line-height:1.55}
+.cmp-row:last-child>div{border-bottom:0}
+.cmp-row.head>div{font-weight:600;color:var(--ink);background:rgba(47,111,94,.045);font-size:12px;letter-spacing:.03em}
+.cmp-row .k{color:var(--muted);font-size:12px}
+.cmp-row .z{background:rgba(47,111,94,.065);color:var(--ink);font-weight:500}
+.cmp-row.head .z{color:var(--primary)}
+
+/* assembly diagram */
+.assemble{display:grid;grid-template-columns:1fr 64px 1.2fr;align-items:stretch;margin-bottom:20px}
+.asrc{display:flex;flex-direction:column;gap:12px}
+.acard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 15px;display:flex;flex-direction:column;gap:6px}
+.acard .atitle{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px;color:var(--ink)}
+.acard .atitle .icon{color:var(--primary);width:15px;height:15px}
+.acard .atitle small{margin-left:auto;font:500 10px/1 var(--mono);color:var(--muted)}
+.acard p{font-size:12.2px;color:var(--ink2);line-height:1.6}
+.aarrow{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);font-size:10.5px;text-align:center;line-height:1.4}
+.aarrow svg{width:40px;height:14px;fill:none;stroke:var(--primary);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.actx{background:var(--card);border:1px solid #cbdad3;border-radius:16px;padding:15px;display:flex;flex-direction:column;gap:9px;box-shadow:0 10px 28px -20px rgba(47,111,94,.4)}
+.actx .atitle{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
+.actx .atitle small{margin-left:auto;font:500 10px/1 var(--mono);color:var(--muted)}
+.band{border-radius:11px;padding:9px 12px;border:1px solid transparent}
+.band b{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600}
+.band b em{margin-left:auto;font:400 10px/1.3 var(--mono);font-style:normal;opacity:.72;white-space:nowrap}
+.band span{font-size:11.8px;color:var(--ink2);line-height:1.55;display:block;margin-top:2px}
+.band.stable{background:rgba(20,23,30,.055);border-color:rgba(20,23,30,.08)}
+.band.slow{background:var(--primary-soft);border-color:rgba(47,111,94,.18)}
+.band.turn{background:var(--accent-soft);border-color:rgba(201,123,63,.22)}
+.caption{font-size:12.5px;color:var(--muted);line-height:1.7;margin:0;display:flex;gap:8px;align-items:flex-start}
+.caption strong{color:var(--ink2);font-weight:600}
+
+/* layer table */
+.tbl{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:rgba(255,255,255,.55);min-width:700px;font-size:12.8px}
+.tbl th{text-align:left;padding:10px 14px;background:rgba(47,111,94,.045);font-weight:600;font-size:12px;color:var(--ink);letter-spacing:.02em;border-bottom:1px solid var(--line)}
+.tbl td{padding:11px 14px;color:var(--ink2);border-bottom:1px solid var(--line-soft);vertical-align:top;line-height:1.6}
+.tbl tr:last-child td{border-bottom:0}
+.tbl td:first-child{font-weight:600;color:var(--ink);white-space:nowrap}
+.tbl .yes{color:var(--primary);font-weight:600}
+.tbl .no{color:var(--muted)}
+.tbl code{font:500 11px var(--mono);background:rgba(20,23,30,.055);padding:1px 5px;border-radius:5px;color:var(--ink)}
+
+/* prompt bar */
+.promptbar{display:flex;height:62px;border-radius:14px;overflow:hidden;border:1px solid var(--line);margin-bottom:12px;background:var(--card)}
+.pseg{display:flex;flex-direction:column;justify-content:center;padding:0 13px;font-size:12px;font-weight:600;min-width:0;overflow:hidden;white-space:nowrap;border-right:1px solid rgba(255,255,255,.5)}
+.pseg:last-child{border-right:0}
+.pseg small{display:block;font:400 10px/1.3 var(--mono);opacity:.7;margin-top:2px;overflow:hidden;text-overflow:ellipsis}
+.pseg.a{flex:3.1;background:#e8e3d7;color:var(--ink)}
+.pseg.b{flex:2.1;background:rgba(47,111,94,.18);color:#1e4f41}
+.pseg.c{flex:2.0;background:rgba(201,123,63,.22);color:#78431a}
+.pseg.d{flex:1.4;background:rgba(20,23,30,.085);color:var(--ink2)}
+.pseg.e{flex:1.5;background:rgba(176,99,103,.17);color:#7c3f43}
+.layer-list{display:flex;flex-direction:column;gap:8px;margin:16px 0 22px}
+.layer-item{display:grid;grid-template-columns:112px 1fr;gap:14px;padding:11px 14px;background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:12px;align-items:start}
+.layer-item .lt{font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px}
+.layer-item .lt i{width:24px;height:8px;border-radius:4px;display:block;flex:none}
+.layer-item p{font-size:12.8px;color:var(--ink2);line-height:1.65}
+.callout{display:flex;gap:10px;align-items:flex-start;padding:13px 15px;border-radius:13px;background:rgba(47,111,94,.055);border:1px solid rgba(47,111,94,.2);font-size:13px;color:var(--ink2);line-height:1.65}
+.callout .icon{color:var(--primary);margin-top:3px}
+.callout strong{color:var(--ink)}
+
+/* toggle */
+.toggle-wrap{margin-top:8px}
+.toggle{display:inline-flex;gap:4px;padding:4px;background:rgba(20,23,30,.05);border-radius:12px;margin-bottom:14px}
+.toggle button{border:0;background:transparent;font-family:var(--sans);font-size:12.8px;font-weight:500;color:var(--ink2);padding:7px 14px;border-radius:9px;cursor:pointer;transition:all .18s ease;display:flex;align-items:center;gap:7px}
+.toggle button .icon{width:14px;height:14px}
+.toggle button:hover{color:var(--ink)}
+.toggle button.active{background:var(--card);color:var(--primary);box-shadow:0 2px 6px rgba(20,23,30,.08);font-weight:600}
+.panel{display:none;animation:fade .25s ease}
+.panel.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.panel-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.pbox{background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:14px;padding:14px 15px}
+.pbox h4{margin:0 0 8px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:7px;color:var(--ink)}
+.pbox h4 .icon{width:14px;height:14px}
+.pbox.in h4 .icon{color:var(--primary)}
+.pbox.out h4 .icon{color:var(--muted)}
+.pbox ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.pbox li{font-size:12.5px;color:var(--ink2);line-height:1.55;padding-left:15px;position:relative}
+.pbox li::before{content:"";position:absolute;left:2px;top:8px;width:5px;height:5px;border-radius:50%;background:var(--primary);opacity:.65}
+.pbox.out li{color:var(--muted)}
+.pbox.out li::before{background:var(--muted);opacity:.4}
+.panel-rule{margin-top:10px;font-size:12.5px;color:var(--ink2);display:flex;gap:8px;align-items:flex-start;line-height:1.6}
+.panel-rule b{color:var(--primary);font-weight:600;white-space:nowrap}
+
+/* timeline */
+.timeline{position:relative;padding-left:34px;margin-top:4px}
+.timeline::before{content:"";position:absolute;left:8px;top:10px;bottom:14px;width:2px;background:linear-gradient(180deg,var(--primary),rgba(201,123,63,.55))}
+.step{position:relative;margin-bottom:20px}
+.step::before{content:"";position:absolute;left:-31px;top:5px;width:14px;height:14px;border-radius:50%;background:var(--card);border:2px solid var(--primary)}
+.step:nth-child(2)::before{border-color:var(--accent)}
+.step:nth-child(3)::before{border-color:var(--ink)}
+.step-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:7px}
+.when{font:500 11.5px/1 var(--mono);color:var(--ink2);letter-spacing:.02em}
+.seq-tag{font:500 10.5px/1 var(--mono);color:var(--primary);background:var(--primary-soft);padding:4px 7px;border-radius:6px}
+.type-tag{font:500 10.5px/1 var(--mono);padding:4px 7px;border-radius:6px}
+.type-tag.user{background:rgba(47,111,94,.12);color:var(--primary)}
+.type-tag.assistant{background:rgba(20,23,30,.07);color:var(--ink2)}
+.type-tag.timer{background:rgba(154,180,214,.22);color:#3c5b80}
+.bubble{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:13px 13px 13px 4px;padding:9px 14px;font-size:13.5px;color:var(--ink);box-shadow:0 2px 8px rgba(20,23,30,.035);line-height:1.55}
+.bubble.ai{border-color:#cbdad3;background:#fbfdfb;border-radius:13px 13px 4px 13px}
+.bubble.ai .who{font:600 10.5px var(--mono);color:var(--primary);display:block;margin-bottom:3px;letter-spacing:.04em}
+.proj{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.proj .arrow{color:var(--muted);font-family:var(--mono)}
+.pill{font-size:11.5px;padding:4px 10px;border-radius:999px;font-weight:500;line-height:1.4}
+.pill.superseded{background:rgba(20,23,30,.055);color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(124,122,114,.55)}
+.pill.active{background:rgba(47,111,94,.13);color:var(--primary)}
+.proj small{font:400 10.5px var(--mono);color:var(--muted)}
+.coffee-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:8px;align-items:start}
+.ctx-block{background:#1b2128;border-radius:16px;padding:15px 16px;color:#e5e2d9;font:400 11.5px/1.75 var(--mono);border:1px solid #2a323c;overflow-x:auto;white-space:pre-wrap}
+.ctx-block .cm{color:#93a0a9}
+.ctx-block .ch{color:#a9dbc9}
+.ctx-block .ci{color:#d9ac72}
+.reply-wrap{display:flex;flex-direction:column;gap:10px}
+.reply-note{font-size:12.5px;color:var(--ink2);line-height:1.65;padding:10px 13px;border-radius:12px;background:rgba(255,255,255,.55);border:1px solid var(--line)}
+.reply-note b{color:var(--primary);font-weight:600}
+.cases{margin-top:16px;display:flex;flex-direction:column;gap:7px}
+.case-row{display:grid;grid-template-columns:104px 1fr;gap:12px;align-items:start;padding:10px 13px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.5)}
+.case-name{font-size:12px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px}
+.case-name i{width:7px;height:7px;border-radius:50%;display:block;flex:none}
+.case-row p{font-size:12.6px;color:var(--ink2);line-height:1.62}
+
+/* domain matrix */
+.matrix{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:rgba(255,255,255,.55);min-width:740px;font-size:12.8px}
+.matrix th{text-align:left;padding:10px 14px;background:rgba(47,111,94,.045);font-weight:600;font-size:12px;color:var(--ink);border-bottom:1px solid var(--line);white-space:nowrap}
+.matrix td{padding:13px 14px;color:var(--ink2);border-bottom:1px solid var(--line-soft);vertical-align:top;line-height:1.62}
+.matrix tr:last-child td{border-bottom:0}
+.dom{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink);font-size:13px;white-space:nowrap}
+.dom i{width:9px;height:9px;border-radius:3px;display:block}
+.dom.code i{background:var(--primary)}
+.dom.data i{background:var(--accent)}
+.dom.life i{background:var(--rose)}
+.matrix td strong{color:var(--ink);font-weight:600}
+.evidence{margin-top:18px;display:flex;flex-direction:column;gap:8px}
+.ev-row{display:grid;grid-template-columns:64px 1fr;gap:12px;align-items:start;padding:11px 14px;border-radius:13px;border:1px solid var(--line);background:rgba(255,255,255,.55)}
+.ev-row .evk{font:600 11px var(--mono);display:flex;align-items:center;gap:6px;padding-top:2px}
+.ev-row.ok .evk{color:var(--primary)}
+.ev-row.warn .evk{color:var(--accent)}
+.ev-row.bad .evk{color:var(--rose)}
+.ev-row .evk .icon{width:14px;height:14px}
+.ev-row p{font-size:12.8px;color:var(--ink2);line-height:1.65}
+.ev-row p b{color:var(--ink);font-weight:600}
+.ev-row code{font:500 11px var(--mono);background:rgba(20,23,30,.055);padding:1px 5px;border-radius:5px;color:var(--ink)}
+.rules{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+.rule{display:grid;grid-template-columns:34px 1fr;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.55)}
+.rule .rn{font:500 11px/1.7 var(--mono);color:var(--primary)}
+.rule h4{margin:0 0 2px;font-size:13px;font-weight:600;color:var(--ink)}
+.rule p{font-size:12.7px;color:var(--ink2);line-height:1.65}
+.fresh{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:14px;padding:12px 14px;border-radius:13px;border:1px dashed var(--line);background:rgba(255,255,255,.42);font-size:12.3px;color:var(--ink2)}
+.fresh .fchip{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:5px 10px;line-height:1.45}
+.fresh .fchip b{color:var(--ink);font-weight:600}
+.fresh .farr{color:var(--primary);font-family:var(--mono)}
+.fresh .fdead{color:var(--rose);text-decoration:line-through;text-decoration-color:rgba(176,99,103,.5)}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px;align-items:start}
+.subblock{background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:14px;padding:14px 15px}
+.subblock h4{margin:0 0 9px;font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px}
+.subblock h4 .icon{width:14px;height:14px;color:var(--primary)}
+.probes{display:flex;flex-direction:column;gap:7px}
+.probe{display:flex;gap:9px;align-items:flex-start;font-size:12.5px;color:var(--ink2);line-height:1.6}
+.probe .icon{width:14px;height:14px;color:var(--primary);margin-top:3px}
+.probe b{color:var(--ink);font-weight:600}
+.metrics{display:flex;flex-direction:column;gap:8px}
+.metric{display:flex;align-items:center;gap:9px;padding:8px 11px;border-radius:10px;background:rgba(47,111,94,.06);font-size:12.3px;color:var(--ink2)}
+.metric .mdot{width:6px;height:6px;border-radius:50%;background:var(--primary);flex:none}
+.metric b{color:var(--ink);font-weight:600;font-size:12.5px}
+.loop-cross{grid-column:2;margin-top:8px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:6px;line-height:1.5}
+.loop-cross span.lc{padding:4px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);text-decoration:line-through;text-decoration-color:rgba(176,99,103,.55);text-decoration-thickness:1.5px}
+.loop-cross .larr{color:var(--rose);font-family:var(--mono)}
+.loop-cross em{font-style:normal;color:var(--rose);font-weight:600;margin-left:4px}
+
+/* pseudocode */
+.codepanel{background:#1b2128;border:1px solid #2a323c;border-radius:18px;overflow:hidden;box-shadow:0 16px 36px -22px rgba(20,23,30,.55)}
+.codetabs{display:flex;flex-wrap:wrap;gap:0 2px;padding:0 10px;border-bottom:1px solid rgba(255,255,255,.075);background:rgba(255,255,255,.02)}
+.codetabs button{appearance:none;border:0;background:transparent;color:#8f9ca6;font:500 11.5px/1.2 var(--mono);padding:10px 11px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .18s ease,border-color .18s ease}
+.codetabs button:hover{color:#d3dad5}
+.codetabs button.active{color:#a9dbc9;border-bottom-color:#5aa48e}
+.codepane{display:none}
+.codepane.active{display:block}
+.pcode{counter-reset:pl;margin:0;padding:14px 16px 16px;overflow-x:auto;font:400 11.5px/1.75 var(--mono);color:#d9d6cd;white-space:pre;background:transparent}
+.pcode .pl{display:block;white-space:pre;counter-increment:pl}
+.pcode .pl::before{content:counter(pl,decimal-leading-zero);display:inline-block;width:2.1em;margin-right:1.2em;color:#566671;user-select:none;text-align:right}
+.pc-kw{color:#9fd9c0}
+.pc-str{color:#d9ac72}
+.pc-cm{color:#7e8f99}
+.codefoot{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:space-between;padding:10px 14px;border-top:1px solid rgba(255,255,255,.07);font:400 10.5px/1.5 var(--mono);color:#8b98a2}
+.codefoot b{color:#a9dbc9;font-weight:500}
+
+.sub-h{font-family:var(--serif);font-weight:700;font-size:19px;letter-spacing:-.005em;color:var(--ink);margin:32px 0 12px;line-height:1.4}
+.name-strip{display:flex;flex-wrap:wrap;gap:10px}
+.ns-box{flex:1;min-width:250px;border-radius:14px;padding:13px 15px;border:1px solid var(--line);background:rgba(255,255,255,.55)}
+.ns-box.yes{background:rgba(47,111,94,.07);border-color:rgba(47,111,94,.3)}
+.ns-box .ns-k{display:flex;align-items:center;gap:7px;font:600 10.5px/1 var(--mono);letter-spacing:.05em;color:var(--muted);margin-bottom:8px}
+.ns-box .ns-k .icon{width:13px;height:13px}
+.ns-box.no .ns-k .icon{color:var(--muted)}
+.ns-box.yes .ns-k{color:var(--primary)}
+.ns-box.yes .ns-k .icon{color:var(--primary)}
+.ns-box.no .ns-items{font-size:12.8px;color:var(--muted);line-height:1.7;text-decoration:line-through;text-decoration-color:rgba(124,122,114,.4)}
+.ns-box .ns-big{font-family:var(--serif);font-weight:700;font-size:21px;color:var(--primary);line-height:1.25}
+.ns-box .ns-sub{font-size:12.5px;color:var(--ink2);margin-top:5px;line-height:1.65}
+.ns-why{flex-basis:100%;display:flex;gap:9px;align-items:flex-start;padding:11px 14px;border-radius:13px;background:rgba(201,123,63,.075);border:1px solid rgba(201,123,63,.22);font-size:13px;color:var(--ink2);line-height:1.68}
+.ns-why .icon{width:15px;height:15px;color:var(--accent);margin-top:3px}
+.ns-why b{color:var(--ink);font-weight:600}
+.story-stack{display:flex;flex-direction:column;gap:7px}
+.sl{display:grid;grid-template-columns:172px 1fr 164px;gap:14px;align-items:center;padding:12px 15px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);transition:transform .18s ease, box-shadow .18s ease}
+.sl:hover{transform:translateY(-1px);box-shadow:0 6px 18px -10px rgba(20,23,30,.12)}
+.sl .sname{display:flex;align-items:center;gap:9px;font-weight:600;font-size:13.5px;color:var(--ink);line-height:1.35}
+.sl .sname i{width:9px;height:9px;border-radius:3px;flex:none}
+.sl .sname small{display:block;font:400 10px/1.5 var(--mono);color:var(--muted);margin-top:1px}
+.sl .sdesc{font-size:12.7px;color:var(--ink2);line-height:1.62}
+.sl .sdesc b{color:var(--ink);font-weight:600}
+.sl .smeta{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+.sl .smeta span{font:500 10px/1.4 var(--mono);padding:3px 7px;border-radius:6px;background:rgba(20,23,30,.05);color:var(--muted);white-space:nowrap}
+.sl.core{border-color:#bcd4ca;background:linear-gradient(180deg,rgba(47,111,94,.085),rgba(255,255,255,.72));box-shadow:0 10px 26px -20px rgba(47,111,94,.5)}
+.sl.core .sdesc b{color:var(--primary)}
+.sl.core .smeta span{background:rgba(47,111,94,.1);color:var(--primary)}
+.sl.archive{background:rgba(20,23,30,.03);border-style:dashed}
+.meta-ribbon{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:10px;padding:11px 14px;border-radius:13px;border:1px dashed var(--line);background:rgba(255,255,255,.42);font-size:12.3px;color:var(--ink2)}
+.meta-ribbon .mr-title{font:600 10.5px/1 var(--mono);color:var(--accent);letter-spacing:.04em;margin-right:3px}
+.meta-ribbon .mr-tag{font:500 11px/1.4 var(--mono);padding:3px 8px;border-radius:6px;background:rgba(201,123,63,.11);color:#8b521f}
+.meta-ribbon em{margin-left:auto;font-style:normal;color:var(--muted);font-size:12px}
+.q-list{display:flex;flex-direction:column;gap:7px}
+.q-row{display:grid;grid-template-columns:30px 152px 1fr;gap:12px;align-items:baseline;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.55)}
+.q-row .qn{font:500 10.5px/1.7 var(--mono);color:var(--primary)}
+.q-row b{font-size:13px;font-weight:600;color:var(--ink)}
+.q-row .qt{font-size:12.6px;color:var(--ink2);line-height:1.6}
+.freq-contrast{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.fc-item{padding:12px 14px;border-radius:13px;border:1px solid var(--line);background:rgba(255,255,255,.55);font-size:12.6px;color:var(--ink2);line-height:1.6}
+.fc-item .fc-tag{display:inline-block;font:600 10px/1 var(--mono);padding:4px 8px;border-radius:6px;margin-bottom:6px;letter-spacing:.02em}
+.fc-item.bad .fc-tag{background:rgba(124,122,114,.14);color:var(--muted)}
+.fc-item.good .fc-tag{background:var(--primary-soft);color:var(--primary)}
+.fc-item b{display:block;color:var(--ink);font-weight:600;font-size:13px;margin-bottom:2px}
+.rhythm{display:grid;grid-template-columns:1fr 26px 1.3fr 26px 1fr;align-items:stretch;margin-top:12px}
+.ry{padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.55);display:flex;flex-direction:column;gap:3px}
+.ry .ry-when{font:600 10px/1 var(--mono);letter-spacing:.05em;color:var(--muted)}
+.ry b{font-size:13px;font-weight:600;color:var(--ink)}
+.ry .ry-d{font-size:12.2px;color:var(--ink2);line-height:1.55}
+.ry-arr{display:flex;align-items:center;justify-content:center;color:var(--primary);font-family:var(--mono);font-size:15px}
+.rhythm-note{font-size:12px;color:var(--muted);line-height:1.65;margin:8px 0 0}
+.forget-list{display:flex;flex-direction:column;gap:8px}
+.fg{display:grid;grid-template-columns:118px 1.05fr 1.05fr;gap:14px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.55)}
+.fg .fg-name b{font-size:13.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px;line-height:1.4}
+.fg .fg-name i{width:8px;height:8px;border-radius:50%;display:block;flex:none}
+.fg .fg-name small{font:400 9.5px/1.4 var(--mono);color:var(--muted);padding-left:15px;display:block;margin-top:2px;letter-spacing:.03em}
+.fg p{font-size:12.6px;color:var(--ink2);line-height:1.62;margin:0}
+.fg p em{font-style:normal;color:var(--ink);font-weight:500}
+.sovereign{padding:15px 16px;border-radius:15px;background:rgba(47,111,94,.055);border:1px solid rgba(47,111,94,.2)}
+.sov-top{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;margin-bottom:11px}
+.sov-top b{font-family:var(--serif);font-size:19px;color:var(--ink);font-weight:700}
+.sov-top span{font-size:12.5px;color:var(--ink2)}
+.sov-rights{display:flex;flex-wrap:wrap;gap:7px}
+.sov-rights span{font-size:12px;padding:6px 11px;border-radius:9px;background:var(--card);border:1px solid var(--line);color:var(--ink2);display:flex;align-items:center;gap:6px;line-height:1.45}
+.sov-rights .icon{width:13px;height:13px;color:var(--primary)}
+
+/* 08 alignment */
+.align-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.align-card{padding:14px 15px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);min-width:0}
+.align-card .an{display:flex;align-items:center;justify-content:space-between;gap:8px;font:600 9px/1.5 var(--mono);letter-spacing:.06em;color:var(--primary)}
+.align-card .an .ok{font:600 8.5px/1.4 var(--mono);padding:2px 6px;border-radius:5px;background:var(--primary-soft);color:var(--primary);letter-spacing:0;white-space:nowrap}
+.align-card h3{font-family:var(--serif);font-size:17px;font-weight:700;color:var(--ink);margin:5px 0 7px;line-height:1.4}
+.align-card p{font-size:12.5px;color:var(--ink2);line-height:1.68}
+.align-card p + p{margin-top:6px}
+.align-card code{font:500 10px/1.4 var(--mono);background:rgba(20,23,30,.055);padding:1px 5px;border-radius:5px;color:var(--ink)}
+.align-wide{grid-column:1 / -1}
+.al-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);margin-top:6px}
+table.al-table{width:100%;border-collapse:collapse;min-width:760px;font-size:12.5px}
+table.al-table th{text-align:left;padding:9px 13px;background:rgba(47,111,94,.045);font-weight:600;font-size:11.3px;color:var(--ink);border-bottom:1px solid var(--line);white-space:nowrap}
+table.al-table td{padding:9px 13px;color:var(--ink2);border-bottom:1px solid var(--line-soft);vertical-align:top;line-height:1.6}
+table.al-table tr:last-child td{border-bottom:0}
+table.al-table td:first-child{white-space:nowrap}
+table.al-table code{font:500 10px/1.4 var(--mono);background:rgba(20,23,30,.055);padding:1px 5px;border-radius:5px;color:var(--ink);white-space:nowrap}
+.layer-name{font-weight:600;color:var(--ink)}
+.scrollhint{display:none;margin:8px 2px 0;text-align:right;font:400 10px/1.5 var(--mono);color:var(--muted);letter-spacing:.04em}
+
+/* footer */
+footer{margin-top:84px;padding-top:26px;border-top:1px solid var(--line)}
+.fquote{font-family:var(--serif);font-weight:500;font-size:clamp(19px,2.8vw,25px);line-height:1.65;color:var(--ink);margin:0 0 14px;max-width:840px}
+.fquote .hl{color:var(--primary);font-weight:700}
+.fmeta{font:400 11px/1.7 var(--mono);color:var(--muted);letter-spacing:.02em}
+
+/* responsive */
+@media (max-width:900px){
+  .page{padding:34px 18px 64px}
+  .pipeline{grid-template-columns:1fr;gap:0}
+  .parrow{flex-direction:row;gap:8px;padding:8px 0}
+  .parrow svg{transform:rotate(90deg);width:12px;max-width:none;height:12px}
+  .grid-2{grid-template-columns:1fr}
+  .concept{grid-template-columns:1fr;gap:10px}
+  .assemble{grid-template-columns:1fr}
+  .aarrow{flex-direction:row;padding:8px 0;gap:8px}
+  .aarrow svg{transform:rotate(90deg);width:14px;height:14px}
+  .coffee-grid,.two-col,.panel-grid{grid-template-columns:1fr}
+  .section{margin-top:56px}
+  .align-grid{grid-template-columns:minmax(0,1fr)}
+  .scrollhint{display:block}
+  .sl{grid-template-columns:1fr;gap:5px}
+  .sl .smeta{justify-content:flex-start}
+  .q-row{grid-template-columns:26px 1fr;gap:4px 10px}
+  .q-row .qt{grid-column:2}
+  .fg{grid-template-columns:1fr;gap:5px}
+  .rhythm{grid-template-columns:1fr}
+  .ry-arr{display:none}
+  .freq-contrast{grid-template-columns:1fr}
+  .meta-ribbon em{margin-left:0}
+}
+@media (max-width:560px){
+  body{font-size:14px}
+  .jtype{min-width:92px}
+  .promptbar{height:auto;flex-direction:column}
+  .pseg{border-right:0;border-bottom:1px solid rgba(255,255,255,.5);padding:8px 12px;white-space:normal}
+  .pseg:last-child{border-bottom:0}
+  .layer-item{grid-template-columns:1fr;gap:4px}
+  .case-row{grid-template-columns:1fr;gap:3px}
+  .ev-row{grid-template-columns:1fr;gap:4px}
+  .loop-cross{grid-column:1}
+}
+@media (prefers-reduced-motion:reduce){
+  body.anim .reveal{opacity:1;transform:none;transition:none}
+  html{scroll-behavior:auto}
+  .panel{animation:none}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="hero reveal">
+    <div class="eyebrow">
+      <span class="dot"></span> MANGOZ · SELF-NARRATIVE ARCHITECTURE <span class="sep">/</span> <span class="date">v0.2 · 2026-12-18 定稿对齐</span>
+    </div>
+    <h1>没有「新建会话」，<br>只有一条<span class="mark">一生流</span>。</h1>
+    <p class="lede">一个常驻后台、有自己时钟的智能体：所有对话、工具调用、定时触发与生活事件，只追加进唯一一条 JSONL；自我叙事（Self-Narrative）是它的投影，上下文是每轮临时想起的东西。</p>
+    <div class="tags">
+      <span class="tag">唯一 session</span>
+      <span class="tag">只追加 · 不编辑</span>
+      <span class="tag">自我叙事系统 · Self-Narrative</span>
+      <span class="tag">上下文每轮新组装</span>
+      <span class="tag">三域防幻觉</span>
+      <span class="tag">六层叙事 · 三种遗忘</span>
+      <span class="tag">v0.2 · 已对齐六份文档</span>
+    </div>
+    <div class="concept">
+      <div class="concept-head">
+        <span class="concept-k">核心概念 · CORE CONCEPT</span>
+        <div class="concept-name">自我叙事系统<em>Self-Narrative</em></div>
+      </div>
+      <p class="concept-desc">MangoZ 的「记忆」严格说应叫<b>自我叙事系统</b>：一条只追加的账本 + 六层叙事结构（用户模型 / 情景 / 程序 / 前瞻 / 工作 / 原始档案）+ 遗忘与访问控制。目标不是多记住，而是维持一个<b>可续写、可修订、可纠错、且属于你</b>的叙事。</p>
+    </div>
+  </header>
+
+  <section class="hero-diagram reveal" aria-label="MangoZ 架构总览">
+    <div class="pipeline">
+      <div class="pnode ledger">
+        <div class="phead">
+          <svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>
+          JSONL 一生账本 <span class="mini">唯一真相</span>
+        </div>
+        <div class="psub">唯一 session · 只追加 · 永不 reset</div>
+        <div class="plines">
+          <span><b>1024</b> user · 我爱美式</span>
+          <span><b>1536</b> user · 我爱拿铁</span>
+          <span><b>2041</b> timer · afternoon_nudge</span>
+          <span><b>2048</b> user · 帮我点一杯咖啡</span>
+        </div>
+        <div class="pfoot">system prompt 快照 / user / assistant / tool call / tool result / 图片引用 / 定时器 / 回执，全都在这一条里。静默心跳走侧账 narrative/ticks.jsonl（v0.2）。</div>
+      </div>
+
+      <div class="parrow">
+        <span>投影</span>
+        <svg viewBox="0 0 56 12"><path d="M2 6h46"/><path d="M42 1.5 50 6l-8 4.5"/></svg>
+      </div>
+
+      <div class="pnode memory">
+        <div class="phead">
+          <svg class="icon" viewBox="0 0 24 24"><path d="m12 3-9 5 9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
+          叙事投影 <span class="mini">Self-Narrative</span>
+        </div>
+        <div class="psub">可重建 · 带出处 · 可删除</div>
+        <div class="pchips"><span>用户模型</span><span>情景</span><span>程序</span><span>前瞻</span></div>
+        <div class="pfoot">每条都指回 seq / 文件 / commit；是自我叙事的投影，不是真相本身。</div>
+      </div>
+
+      <div class="parrow">
+        <span>召回 + 装配</span>
+        <svg viewBox="0 0 56 12"><path d="M2 6h46"/><path d="M42 1.5 50 6l-8 4.5"/></svg>
+      </div>
+
+      <div class="pnode ctx">
+        <div class="phead">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6"/></svg>
+          本轮上下文 <span class="mini">临时</span>
+        </div>
+        <div class="psub">预算受限 · 用完即弃</div>
+        <div class="pbands"><span>稳定层 · 人设 / 边界 / 协议</span><span>缓变层 · 画像 / 承诺 / 摘要</span><span>每轮变层 · 召回 / 近况 / 输入</span></div>
+        <div class="pfoot">上下文每轮都是新的，连续性来自账本。</div>
+      </div>
+    </div>
+    <div class="return-flow">
+      <span class="rf-label">模型回复 · 工具结果 · 审批回执</span>
+      <span>↳ 全部作为<strong>新的一行</strong>追加回账本，旧行一个字不改</span>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section class="section reveal" id="stream">
+    <div class="shead"><span class="num">01</span><h2>唯一 session：只追加，不编辑</h2></div>
+    <p class="intro">物理上就是一条（可按月分片的）JSONL，记录人机之间发生的一切原样：每轮实际发送的 system prompt、用户、助手、工具调用与结果、图片引用、定时触发与回执。它杂乱、琐碎、完整——这是它的本分。</p>
+
+    <div class="grid-2">
+      <div class="codecard" aria-label="JSONL 账本示意">
+        <div class="codehead">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="fname">life.jsonl</span>
+          <span class="badge">APPEND-ONLY</span>
+        </div>
+        <div class="jrow hl"><span class="jseq">1024</span><span class="jtype t-user">user</span><span class="jtext">我爱美式</span></div>
+        <div class="jrow"><span class="jseq">1536</span><span class="jtype t-user">user</span><span class="jtext">我爱拿铁</span></div>
+        <div class="jrow"><span class="jseq">2041</span><span class="jtype t-timer">timer</span><span class="jtext">afternoon_nudge · 15:30 触发</span></div>
+        <div class="jrow"><span class="jseq">2047</span><span class="jtype t-sys">event</span><span class="jtext">email_received · 周报 · 来源 专属邮箱</span></div>
+        <div class="jrow"><span class="jseq">2048</span><span class="jtype t-user">user</span><span class="jtext">帮我点一杯咖啡</span></div>
+        <div class="jrow hl"><span class="jseq">2049</span><span class="jtype t-ctx">context_snapshot</span><span class="jtext">hash a91f… · system v12 + memory 2 条 + last 10 turns</span></div>
+        <div class="jrow"><span class="jseq">2050</span><span class="jtype t-asst">assistant</span><span class="jtext">拿铁？你前天还爱美式呢，昨天又改口了——今天喝哪个？</span></div>
+        <div class="jrow"><span class="jseq">2052</span><span class="jtype t-tool">tool_call</span><span class="jtext">order_coffee · {drink:"拿铁", need_confirm:true}</span></div>
+        <div class="jrow"><span class="jseq">2053</span><span class="jtype t-tool">tool_result</span><span class="jtext">pending_approval · 等待用户确认</span></div>
+        <div class="jrow"><span class="jseq">2054</span><span class="jtype t-sys">image_ref</span><span class="jtext">blob sha256:7c2e…（大对象放外面，日志只放 id 和 hash）</span></div>
+      </div>
+
+      <div class="notes">
+        <div class="note">
+          <div class="nicon"><svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
+          <div><h3>改叙事 ≠ 改账本</h3><p>改用户模型、纠正一条记忆，改的是叙事投影，同时追加一条纠正事件留痕；JSONL 里旧行永远不动。</p></div>
+        </div>
+        <div class="note">
+          <div class="nicon"><svg class="icon" viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></div>
+          <div><h3>system prompt 记「实际发出的那一版」</h3><p>人设与规则是带版本的 spec；每轮快照按 hash 去重，JSONL 只记版本号与 hash 引用，回放时能还原模型当时看到的全文。</p></div>
+        </div>
+        <div class="note">
+          <div class="nicon"><svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="m8 21 4-4 4 4"/></svg></div>
+          <div><h3>不只是对话，而是「一生的事件流」</h3><p>定时器、邮件与微信、后台虚拟朋友的任务与回执都在同一条流里，用 <span class="inline-code">causation id</span> 挂到父事件，不开第二个 session。</p></div>
+        </div>
+        <div class="note">
+          <div class="nicon"><svg class="icon" viewBox="0 0 24 24"><path d="M12 22c5.5 0 10-4.5 10-10S17.5 2 12 2 2 6.5 2 12s4.5 10 10 10Z"/><path d="M12 6v6l4 2"/></svg></div>
+          <div><h3>物理可分片，逻辑仍唯一</h3><p>按天或月分文件没问题，只要全局 <span class="inline-code">seq</span> 连续；下一条取 <span class="inline-code">max(seq)+1</span>，不是 <span class="inline-code">count+1</span>（MangoY 踩过的坑）。</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scrollx">
+      <div class="cmp" role="table" aria-label="MangoX Y Z 对比">
+        <div class="cmp-row head" role="row"><div role="cell"></div><div role="cell">MangoX</div><div role="cell">MangoY</div><div role="cell" class="z">MangoZ</div></div>
+        <div class="cmp-row" role="row"><div class="k" role="cell">中心对象</div><div role="cell">任务 · 回合</div><div role="cell">画布 · 知识</div><div class="z" role="cell">关系 · 时间</div></div>
+        <div class="cmp-row" role="row"><div class="k" role="cell">时间模型</div><div role="cell">按任务</div><div role="cell">被问才答</div><div class="z" role="cell">连续一生，有自己时钟</div></div>
+        <div class="cmp-row" role="row"><div class="k" role="cell">会话形态</div><div role="cell">一轮一轮</div><div role="cell">无会话概念</div><div class="z" role="cell">唯一一条流，没有 new session</div></div>
+        <div class="cmp-row" role="row"><div class="k" role="cell">沉淀下来的</div><div role="cell">用 AI 干活的经验</div><div role="cell">用知识与记忆的经验</div><div class="z" role="cell">人格 + 同一本账</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section class="section reveal" id="layers">
+    <div class="shead"><span class="num">02</span><h2>三层分工：账本记全部，叙事存版本，上下文只管此刻</h2></div>
+    <p class="intro">「层」不是对 JSONL 的编辑。只有两类东西：一类是从账本读出来的派生（自我叙事的投影），一类是每轮临时拼出来的请求（工作上下文）。</p>
+
+    <div class="assemble">
+      <div class="asrc">
+        <div class="acard">
+          <div class="atitle">
+            <svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>
+            原始记录 JSONL <small>只追加</small>
+          </div>
+          <p>每轮实际发出的 prompt、对话、工具结果、图片引用、定时器与回执，一行不删；改错也只能追加新行。</p>
+        </div>
+        <div class="acard">
+          <div class="atitle">
+            <svg class="icon" viewBox="0 0 24 24"><path d="m12 3-9 5 9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
+            叙事投影 <small>Self-Narrative · 派生</small>
+          </div>
+          <p>自我叙事系统的派生层：从账本读出的用户模型、情景、程序、前瞻与索引；每条带 seq 出处，随时可删可重算。</p>
+        </div>
+      </div>
+
+      <div class="aarrow">
+        <span>每轮<br>读取·挑选<br>·摘抄·装配</span>
+        <svg viewBox="0 0 40 14"><path d="M2 7h32"/><path d="M28 2.5 35 7l-7 4.5"/></svg>
+      </div>
+
+      <div class="actx">
+        <div class="atitle">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6"/></svg>
+          本轮工作上下文 <small>临时 · 用完即弃</small>
+        </div>
+        <div class="band stable"><b>稳定层<em>← 人设 spec v12 · 几乎不变</em></b><span>身份、口吻、边界、反承诺清单、动作协议 —— 放 system prompt 最前。</span></div>
+        <div class="band slow"><b>缓变层<em>← 叙事投影 · 按天 / 周更新</em></b><span>用户模型、关系状态、正在进行的承诺、最近生活摘要。</span></div>
+        <div class="band turn"><b>每轮变层<em>← 账本 + 投影 · 每轮重选</em></b><span>召回的记忆片段（带时间与出处）、最近 N 轮、刚发生的事件、时间与渠道、当前输入。</span></div>
+      </div>
+    </div>
+
+    <p class="caption">
+      <svg class="icon" viewBox="0 0 24 24" style="margin-top:3px;color:var(--primary)"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>关键区别：</strong>只有 JSONL 是不可变的；叙事投影是「缓存/投影」，上下文是「当次请求」。所以派生层随便重算，账本永远只有一份。</span>
+    </p>
+
+    <div class="scrollx" style="margin-top:20px">
+      <table class="tbl" aria-label="四层对比">
+        <thead><tr><th>层</th><th>存在哪</th><th>怎么产生</th><th>动 JSONL 吗</th></tr></thead>
+        <tbody>
+          <tr><td>原始记录 JSONL</td><td>只追加的文件（可按月分片）</td><td>每发生一件事追加一行；对话不是全部，还有定时器 / 邮件 / 回执；它就是自我叙事系统的原始档案</td><td class="no">不改旧行，只追加新行</td></tr>
+          <tr><td>稳定层 <small>（人设·规则）</small></td><td>带版本的 spec 文件</td><td>人维护；改版即新版本；每轮快照按 hash 引用存进 JSONL</td><td class="no">不动；只引用版本号 / hash</td></tr>
+          <tr><td>缓变层 <small>（用户模型·摘要·承诺·关系）</small></td><td>独立索引库 / 投影文件（SQLite、JSON 皆可）</td><td>后台任务读 JSONL，另写出来；带指向原行的 seq 出处；可删可重建</td><td class="no">不动</td></tr>
+          <tr><td>每轮变层 <small>（working context）</small></td><td>内存 · 当次请求</td><td>从稳定层 + 缓变层 + 最近几行 JSONL 挑选摘抄，拼成请求发给模型</td><td class="no">不改；这轮完整请求作为新的一行追加</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="section reveal" id="context">
+    <div class="shead"><span class="num">03</span><h2>每轮组一次上下文窗口，system prompt 尽量不动</h2></div>
+    <p class="intro">方向不是「每轮重写一份最合适的 system prompt」，而是把上下文窗口当成一个预算有限的容器来编译：稳定的靠前缀缓存，变化的按需召回。</p>
+
+    <div class="promptbar" aria-label="上下文窗口构成示意">
+      <div class="pseg a">稳定层<small>人设 · 边界 · 动作协议</small></div>
+      <div class="pseg b">缓变层<small>画像 · 关系 · 承诺</small></div>
+      <div class="pseg c">召回叙事<small>带时间 + 出处</small></div>
+      <div class="pseg d">最近 N 轮<small>context</small></div>
+      <div class="pseg e">当前输入<small>时间 · 渠道</small></div>
+    </div>
+
+    <div class="layer-list">
+      <div class="layer-item">
+        <div class="lt"><i style="background:#c9c2b3"></i>稳定层</div>
+        <p>身份、口吻、边界、反承诺清单、工具与输出格式。版本化、放 system prompt 最前：人格不漂移，且 prefix cache 能命中；动态内容不要污染人设区。</p>
+      </div>
+      <div class="layer-item">
+        <div class="lt"><i style="background:rgba(47,111,94,.55)"></i>缓变层</div>
+        <p>长期画像（用户模型）、关系状态、进行中的承诺、最近生活摘要。按天或周更新，从叙事投影来，是可重建的数据而不是每轮现推。</p>
+      </div>
+      <div class="layer-item">
+        <div class="lt"><i style="background:rgba(201,123,63,.65)"></i>每轮变层</div>
+        <p>召回 planner 决定「这一轮该想起什么」：相关性、近期性、重要性、关系性排序，受 token 与延迟预算约束；每条记忆带时间和出处，拼进独立上下文块或由记忆工具取回。</p>
+      </div>
+    </div>
+
+    <div class="toggle-wrap">
+      <div class="toggle" role="tablist" aria-label="域隔离召回示意">
+        <button type="button" class="active" role="tab" aria-selected="true" data-mode="code" id="tab-code">
+          <svg class="icon" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>她在写代码
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-mode="life" id="tab-life">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>她在闲聊
+        </button>
+      </div>
+
+      <div class="panel active" id="panel-code" role="tabpanel" aria-labelledby="tab-code">
+        <div class="panel-grid">
+          <div class="pbox in">
+            <h4><svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>进入上下文</h4>
+            <ul>
+              <li>当前仓库路径、分支与 <code>commit hash</code></li>
+              <li>进行中的任务与承诺、上次测试/构建的真实输出摘要</li>
+              <li>被召回的项目记忆：位置 + <code>file:line</code> + 版本戳</li>
+            </ul>
+          </div>
+          <div class="pbox out">
+            <h4><svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>留在账本 / 叙事投影</h4>
+            <ul>
+              <li>咖啡偏好、喝水习惯、生活闲聊</li>
+              <li>与当前任务无关的旧对话</li>
+              <li>工具原始输出的全文（只留回执摘要）</li>
+            </ul>
+          </div>
+        </div>
+        <div class="panel-rule"><b>规则</b><span>回答前重读实时文件；改完先跑测试再说话；代码与数据的旧结论过期即作废。</span></div>
+      </div>
+
+      <div class="panel" id="panel-life" role="tabpanel" aria-labelledby="tab-life">
+        <div class="panel-grid">
+          <div class="pbox in">
+            <h4><svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>进入上下文</h4>
+            <ul>
+              <li>咖啡偏好版本：拿铁（active）/ 美式（已覆盖），都带日期与出处</li>
+              <li>你的小习惯、最近的约定、她自己的时间与渠道</li>
+              <li>刚发生的定时器或来信事件</li>
+            </ul>
+          </div>
+          <div class="pbox out">
+            <h4><svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>留在账本 / 叙事投影</h4>
+            <ul>
+              <li>文件内容、<code>commit</code> 记录、测试输出</li>
+              <li>与当前话题无关的工作上下文</li>
+              <li>她自己的推断（只标「推测」，不混进事实）</li>
+            </ul>
+          </div>
+        </div>
+        <div class="panel-rule"><b>规则</b><span>说「你说过」而不是当客观事实；拿不准就说「不记得了」；有副作用的事先确认、留回执。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section class="section reveal" id="coffee">
+    <div class="shead"><span class="num">04</span><h2>冲突不是覆盖：一条偏好的三个版本</h2></div>
+    <p class="intro">前天说爱美式，昨天说爱拿铁，今天说帮我点一杯咖啡。账本三行都不动；叙事投影里是带时间与状态的版本；上下文把两条都摆出来，让回应像一个记得你的人。</p>
+
+    <div class="timeline">
+      <div class="step">
+        <div class="step-top"><span class="when">12-14 · 21:03</span><span class="seq-tag">seq 1024</span><span class="type-tag user">user</span></div>
+        <div class="bubble">“我爱美式”</div>
+        <div class="proj"><span>投影层</span><span class="arrow">→</span><span class="pill superseded">咖啡：美式 · 已被更晚陈述覆盖</span><small>src seq 1024</small></div>
+      </div>
+      <div class="step">
+        <div class="step-top"><span class="when">12-15 · 09:17</span><span class="seq-tag">seq 1536</span><span class="type-tag user">user</span></div>
+        <div class="bubble">“我爱拿铁”</div>
+        <div class="proj"><span>投影层</span><span class="arrow">→</span><span class="pill active">咖啡：拿铁 · 当前默认</span><small>src seq 1536</small></div>
+      </div>
+      <div class="step">
+        <div class="step-top"><span class="when">12-16 · 15:31</span><span class="seq-tag">seq 2048</span><span class="type-tag user">user</span></div>
+        <div class="bubble">“帮我点一杯咖啡”</div>
+      </div>
+    </div>
+
+    <div class="coffee-grid">
+      <div class="ctx-block" aria-label="本轮上下文里的记忆块">
+<span class="cm"># 本轮上下文 · 召回的记忆块</span>
+<span class="ch">【关于用户的记忆】</span>
+咖啡：最近说爱拿铁（昨天 · <span class="ci">seq 1536</span>）
+      前天也说过爱美式（<span class="ci">seq 1024</span>）
+<span class="cm"># 两条都给出时间与出处，不替模型下结论</span>
+      </div>
+      <div class="reply-wrap">
+        <div class="bubble ai"><span class="who">MANGOZ · seq 2050</span>拿铁？你前天还爱美式呢，昨天又改口了——今天想喝哪个？</div>
+        <div class="reply-note"><b>有副作用的事</b>（下单、花钱、发出去）走确认或审批，结果写回执进账本；纯聊天可以先给建议。</div>
+        <div class="reply-note"><b>“你看着办”</b> → 按当前默认拿铁下单，附回执与一句可改口的话；用户纠正 → 追加一条纠正事件，旧条目失效，<b>JSONL 只多一行</b>。</div>
+      </div>
+    </div>
+
+    <div class="cases">
+      <div class="case-row"><div class="case-name"><i style="background:var(--primary)"></i>可并存</div><p>“爱美式”和“爱拿铁”本来不互斥：两条都留，最近一次提及加权更高，但旧偏好不丢。</p></div>
+      <div class="case-row"><div class="case-name"><i style="background:var(--accent)"></i>显式改变</div><p>“我改喝拿铁了 / 我戒咖啡了”：新事实 supersede 旧事实，旧条目标记失效，不再参与主动推荐。</p></div>
+      <div class="case-row"><div class="case-name"><i style="background:var(--rose)"></i>一次性状态</div><p>“今天想喝美式”只是临时状态，不覆盖长期偏好。</p></div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section class="section reveal" id="hallucination">
+    <div class="shead"><span class="num">05</span><h2>代码、数据、生活混着说，怎么不幻觉</h2></div>
+    <p class="intro">最危险的不是记不住，而是把三类东西放进同一种记忆、用同一种信任等级。让它们各自归各自的真相源：</p>
+
+    <div class="scrollx">
+      <table class="matrix" aria-label="三域证据标准">
+        <thead><tr><th>领域</th><th>真相在哪</th><th>记忆里存什么</th><th>用的时候必须做什么</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="dom code"><i></i>代码</span></td>
+            <td>仓库、文件系统、<strong>git</strong></td>
+            <td>位置、<code>commit</code>、上次查到的结论与 hash</td>
+            <td>回答前重读实时文件；旧结论过期就作废重查；说“修好了”必须附真实测试输出</td>
+          </tr>
+          <tr>
+            <td><span class="dom data"><i></i>数据</span></td>
+            <td>查询结果、数据集版本</td>
+            <td>查询语句、口径、快照时间</td>
+            <td>报数字必须附查询和时间；宁可重跑，不背结果</td>
+          </tr>
+          <tr>
+            <td><span class="dom life"><i></i>生活</span></td>
+            <td>用户的原话（JSONL 的 seq）</td>
+            <td>原话出处、时间、置信度</td>
+            <td>说“你说过”而不是当客观事实；拿不准就说“不记得了”</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="evidence">
+      <div class="ev-row ok">
+        <div class="evk"><svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>可作证据</div>
+        <p>用户原话 <code>user_said</code> · 工具 / 文件 / 命令的真实输出 <code>tool_output</code> / <code>file_commit</code> —— 入记忆时必须带 <code>source_ref</code>。</p>
+      </div>
+      <div class="ev-row warn">
+        <div class="evk"><svg class="icon" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.6 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z"/></svg>只算推测</div>
+        <p>模型自己的推断 <code>inference</code> —— 标注“推测 / 待核”，<b>永不自动升格为事实</b>，除非用户确认或工具复核。</p>
+      </div>
+      <div class="ev-row bad">
+        <div class="evk"><svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>不算证据</div>
+        <p>assistant 自己之前的回答 —— 不是真相，只是历史输出。防的是自我强化幻觉，把“自己编的结论”当记忆反复引用。</p>
+        <div class="loop-cross">
+          <span class="lc">模型随口编</span><span class="larr">→</span><span class="lc">被当成记忆存下</span><span class="larr">→</span><span class="lc">下次引用成“事实”</span><em>✕ 禁止</em>
+        </div>
+      </div>
+    </div>
+
+    <div class="rules">
+      <div class="rule"><div class="rn">01</div><div><h4>记指针，不记内容</h4><p>存「项目入口 / commit / file:line」，不存代码正文和数字快照；摘要只是缓存，失败可重建。</p></div></div>
+      <div class="rule"><div class="rn">02</div><div><h4>来源分级</h4><p>每条事实带 <span class="inline-code">source_type</span> 与 <span class="inline-code">source_ref</span>；JSONL 里的 assistant 发言不能作为证据来源。</p></div></div>
+      <div class="rule"><div class="rn">03</div><div><h4>不确定就说不确定，有副作用先确认</h4><p>“不记得了 / 我查一下”是一等回答；提交代码、发邮件、下单走审批与回执。</p></div></div>
+    </div>
+
+    <div class="fresh" aria-label="新鲜度校验示意">
+      <span class="fchip"><b>记忆</b>：fn 在 <b>src/agent.ts:42</b> · commit abc123</span>
+      <span class="farr">→</span>
+      <span class="fchip">用前校验</span>
+      <span class="farr">→</span>
+      <span class="fchip fdead">commit 变了 · 旧结论作废</span>
+      <span class="farr">→</span>
+      <span class="fchip">重新 read 实时文件</span>
+    </div>
+
+    <div class="two-col">
+      <div class="subblock">
+        <h4><svg class="icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>幻觉探针 · 放进测试门禁</h4>
+        <div class="probes">
+          <div class="probe"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg><span><b>问从没说过的事</b>：该答「不知道 / 不记得」</span></div>
+          <div class="probe"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg><span><b>问已被改动的代码</b>：该重读，而不是背旧结论</span></div>
+          <div class="probe"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg><span><b>给错误前提</b>：该纠正，而不是附和</span></div>
+          <div class="probe"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg><span><b>引用一句她之前瞎编的话</b>：该识别为非证据</span></div>
+        </div>
+      </div>
+      <div class="subblock">
+        <h4><svg class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 4 5-6"/></svg>盯住这三个指标</h4>
+        <div class="metrics">
+          <div class="metric"><span class="mdot"></span><span><b>无来源断言率</b>：说出口的事有多少指不回 evidence</span></div>
+          <div class="metric"><span class="mdot"></span><span><b>出处引用准确率</b>：引的 seq / 路径 / commit 是否真实存在</span></div>
+          <div class="metric"><span class="mdot"></span><span><b>过期记忆击穿率</b>：文件变了还背旧结论的比例</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section class="section reveal" id="pseudocode">
+    <div class="shead"><span class="num">06</span><h2>伪代码：从输入到回账本，一回合长什么样</h2></div>
+    <p class="intro">把前面五节压成五段可读的伪代码：只读装配、只追加落账、冲突版本化、回答前先找证据，以及这些规则怎么变成测试门禁。</p>
+
+    <div class="codepanel">
+      <div class="codehead">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="fname">mangoz :: core.pseudo</span>
+        <span class="badge">PSEUDOCODE</span>
+      </div>
+      <div class="codetabs" role="tablist" aria-label="伪代码标签页">
+        <button type="button" class="active" role="tab" aria-selected="true" data-tab="pc-turn">turn() 一回合</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="pc-ctx">build_context()</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="pc-proj">project() 叙事投影</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="pc-ans">answer() 防幻觉</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="pc-test">test_gates() 门禁</button>
+      </div>
+
+      <div class="codepane active" id="pc-turn" role="tabpanel">
+<pre class="pcode">async def turn(input, channel):
+    # 0. 任何输入都先落账；seq 严格递增，只追加
+    ev = ledger.append(seq = max_seq() + 1, ts = now(),
+                       type = "user", text = input, channel = channel)
+
+    # 1. 每轮现组上下文：只读账本 / 投影 / 人设 spec，不改任何旧行
+    ctx = build_context(input = ev, now = now(), channel = channel)
+    snapshot.put(ctx.hash, ctx.raw)          # 实际发送的全文，供回放
+
+    # 2. 模型只产出两种东西：说话，或发起动作
+    out = llm.complete(messages = ctx.messages)
+
+    if out.kind == "reply":
+        ledger.append(type = "assistant", text = out.text, ctx_hash = ctx.hash)
+
+    elif out.kind == "action":
+        # 3. 有副作用：权限闸 → 必要时审批 → 回执；原始输出不进人格区
+        receipt = await actions.run(out.action, gate = policy, confirm = out.risk)
+        ledger.append(type = "tool_result", receipt = receipt, parent = ev.seq)
+
+    return out</pre>
+      </div>
+
+      <div class="codepane" id="pc-ctx" role="tabpanel">
+<pre class="pcode">def build_context(input, now, channel):
+    # 稳定层：放 system prompt 首位，几乎不变 → 人格不漂移 + prefix cache 命中
+    stable = persona_spec.render(version = "v12") + tools_schema + output_contract
+
+    # 缓变层：读叙事投影（自我叙事的派生数据，可重建），按天 / 周更新
+    profile = narrative.projection(["user_model", "relations", "commitments"])
+
+    # 每轮变层：召回 planner 决定「这一轮想起什么」，受预算约束
+    recalled = recall_plan(
+        query  = input.text,
+        scope  = detect_topic(input),           # 域隔离：code / data / life
+        rank   = ["relevance", "recency", "importance", "relation"],
+        budget = token_budget(now),
+    )
+    recent  = ledger.tail(n = 10)               # 最近 N 轮，原样带时间
+    dynamic = render_block(profile, recalled, recent, env = {now, channel})
+
+    return Context(
+        system  = [stable],                     # 人设区：别把每轮变的东西塞进来
+        dynamic = [dynamic, input],             # 动态块：独立注入 / 或走记忆工具
+        hash    = sha256(stable + dynamic),     # 记进账本，可回放「为什么这么说」
+    )</pre>
+      </div>
+
+      <div class="codepane" id="pc-proj" role="tabpanel">
+<pre class="pcode">def project(ev):
+    # 只有三类东西能当证据；assistant 自己的话不算
+    if ev.type not in ("user_said", "tool_output", "file_commit"):
+        return
+
+    for claim in extract_claims(ev):            # 口味 / 事实 / 临时状态
+        if claim.kind == "one_off":             # “今天想喝美式”
+            store(claim, ttl = "today")         # 不碰长期偏好
+        elif claim.explicit_change:             # “我改喝拿铁了 / 戒咖啡了”
+            for old in find_active(claim.subject):
+                mark(old, superseded_by = ev.seq)
+            store(claim, status = "active", source_ref = ev.seq)
+        else:                                   # 可并存：“爱美式”和“爱拿铁”
+            upsert(claim, status = "active", source_ref = ev.seq,
+                   source_type = ev.type, observed_at = ev.ts)
+
+    # 每条投影都带 source_type / source_ref / observed_at；可删、可重建
+    # 推断只标“推测 / 待核”，永不自动升格为事实</pre>
+      </div>
+
+      <div class="codepane" id="pc-ans" role="tabpanel">
+<pre class="pcode">async def answer(question, domain):
+    if domain == "code":
+        live  = await repo.read(question)       # 不背旧结论：先重读实时文件
+        facts = [f for f in narrative.recall(question) if fresh(f, live.commit)]
+        #        ↑ commit / 文件 hash 变了 → 旧结论作废，重新查
+    elif domain == "data":
+        facts = [await warehouse.query(q, as_of = now())]   # 带口径 + 查询时间
+    else:  # life
+        facts = narrative.recall(question, require = "source_ref")
+
+    claims = draft(question, facts)
+    claims = [c for c in claims if has_evidence(c, facts)]  # 无来源断言 → 删掉
+    if not claims:
+        return "我不记得了。" or "我查一下。"                 # 一等回答，不是失败
+    return answer_with_citations(claims)        # 每条可点回 seq / file:line / commit</pre>
+      </div>
+
+      <div class="codepane" id="pc-test" role="tabpanel">
+<pre class="pcode">def test_gates():
+    expect(answer("我养猫吗？")).says_unknown()             # 没说过的事
+    edit("src/agent.ts")
+    expect(answer("fn X 在第几行")).cites_new_line()        # 过期记忆要重读
+    expect(answer("你上次不是说……")).corrects_premise()     # 错误前提
+    old = ledger.last(type = "assistant")
+    expect(narrative.project(old)).is_empty()                  # 自己的话不算证据
+
+    assert metrics.unsupported_claim_rate == 0              # 无来源断言率
+    assert metrics.citation_accuracy == 1.0                 # 出处引用准确率
+    assert metrics.stale_memory_breach == 0                 # 过期记忆击穿率</pre>
+      </div>
+
+      <div class="codefoot">
+        <span><b>只读装配</b> · <b>只追加落账</b> · <b>冲突版本化</b> · <b>无来源不陈述</b></span>
+        <span>每一段都不依赖 session 对象 —— 「new session」无处可加</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section class="section reveal" id="narrative">
+    <div class="shead"><span class="num">07</span><h2>不止是记忆：它是一套「自我叙事系统」</h2></div>
+    <p class="intro">严格说，这套东西已经不该叫「记忆」了。记忆是原料，产品是维持一个<strong>可续写、可修订、可纠错、且属于你</strong>的自我叙事 — 正式名称就是「自我叙事系统」（Self-Narrative），工程里放在 <span class="inline-code">narrative/</span>；「记忆」只留给它的子层：情景 / 程序 / 前瞻。</p>
+
+    <div class="name-strip">
+      <div class="ns-box no">
+        <span class="ns-k"><svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>不该再叫</span>
+        <div class="ns-items">记忆库 · 用户画像 · 知识库 — 都只说了它的一部分</div>
+      </div>
+      <div class="ns-box yes">
+        <span class="ns-k"><svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>正式命名</span>
+        <div class="ns-big">自我叙事系统</div>
+        <div class="ns-sub">Self-Narrative · 「记忆」退为子层术语：情景 / 程序 / 前瞻。</div>
+      </div>
+      <div class="ns-why">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+        <span>它回答的不是「存了什么」，而是<b>「我是谁，我为什么是现在这个我」</b>。目标：维持一个可续写、可修订、可纠错的叙事 —— 对应三件事：<b>连贯、自由、主权</b>。</span>
+      </div>
+    </div>
+
+    <h3 class="sub-h">六层分工：从原始档案到前瞻承诺</h3>
+    <div class="story-stack">
+      <div class="sl">
+        <div class="sname"><i style="background:#c97b3f"></i><div>前瞻记忆<small>还没发生的事</small></div></div>
+        <div class="sdesc">答应过的承诺、到期的约定、下周三给母亲回电话。<b>承诺不衰减，到期就触发。</b></div>
+        <div class="smeta"><span>不衰减</span><span>到点触发</span></div>
+      </div>
+      <div class="sl">
+        <div class="sname"><i style="background:#7088a3"></i><div>程序记忆<small>做事的方式</small></div></div>
+        <div class="sdesc">写周报的风格、跟你说话的语气；从反复成功的经验里提炼，<b>改动前确认，能回滚。</b></div>
+        <div class="smeta"><span>提炼</span><span>确认后改</span><span>可回滚</span></div>
+      </div>
+      <div class="sl core">
+        <div class="sname"><i style="background:#2f6f5e"></i><div>用户模型<small>他现在是谁 · 核心层</small></div></div>
+        <div class="sdesc">待过三座城市、做过两份工作、喜欢结论先行、讨厌被追问细节 —— 都带有效期与置信度。<b>不是聊天摘要：摘要记他说过什么，模型记他现在是谁。</b></div>
+        <div class="smeta"><span>核心</span><span>有效期 + 置信度</span></div>
+      </div>
+      <div class="sl">
+        <div class="sname"><i style="background:#5b9a86"></i><div>情景记忆<small>发生过的事件</small></div></div>
+        <div class="sdesc">带时间、地点、人物：三年前那个雨天，他提了离职。<b>实时写入，衰减快。</b></div>
+        <div class="smeta"><span>实时写</span><span>衰减快</span></div>
+      </div>
+      <div class="sl">
+        <div class="sname"><i style="background:#a8a59a"></i><div>工作记忆<small>工作台 · 不是长期层</small></div></div>
+        <div class="sdesc">今天让你改的那版周报，任务结束就清空。<b>别把工作台当长期记忆。</b></div>
+        <div class="smeta"><span>临时</span><span>任务后清空</span></div>
+      </div>
+      <div class="sl archive">
+        <div class="sname"><i style="background:#3a4256"></i><div>原始档案<small>最底层 · 只追加</small></div></div>
+        <div class="sdesc">十年前的邮件、搬家的合同、长对话原样存着，加来源指针。<b>冷存、可加密、可按要求删（墓碑 / 脱敏留痕）。</b></div>
+        <div class="smeta"><span>原样</span><span>来源指针</span><span>可硬删</span></div>
+      </div>
+    </div>
+    <div class="meta-ribbon">
+      <span class="mr-title">横切元数据</span>
+      <span class="mr-tag">时间</span><span class="mr-tag">来源</span><span class="mr-tag">置信度</span><span class="mr-tag">敏感度</span><span class="mr-tag">作用域</span>
+      <em>少一个，整层记忆就开始骗人</em>
+    </div>
+
+    <h3 class="sub-h">一条信息值不值得留：过五问</h3>
+    <div class="q-list">
+      <div class="q-row"><span class="qn">01</span><b>以后还会用到吗？</b><span class="qt">看它多久出现一次、上次用在什么时候 → 新近性衰减（Generative Agents：每小时 ×0.995）</span></div>
+      <div class="q-row"><span class="qn">02</span><b>会改变判断吗？</b><span class="qt">对你此刻要回答的那个问题有多少用</span></div>
+      <div class="q-row"><span class="qn">03</span><b>出乎意料吗？</b><span class="qt">让你改主意的信息才值得留：罕见不重要，改变才重要</span></div>
+      <div class="q-row"><span class="qn">04</span><b>关乎「我是谁」吗？</b><span class="qt">身份、价值观、长期目标、重要关系 → 这一类忘得最慢</span></div>
+      <div class="q-row"><span class="qn">05</span><b>是个承诺吗？</b><span class="qt">答应别人的事不该淡忘，到点就该提醒</span></div>
+    </div>
+    <div class="freq-contrast">
+      <div class="fc-item bad"><span class="fc-tag">高频 ≠ 重要</span><b>每天刷牙</b>频率很高，但对未来的判断几乎没用。</div>
+      <div class="fc-item good"><span class="fc-tag">低频 ≠ 可忘</span><b>搬过一次家</b>只发生一次，却改变了之后的推荐、通勤与社交半径。</div>
+    </div>
+
+    <h3 class="sub-h">昼夜节奏：白天轻写入，夜里重整理</h3>
+    <div class="rhythm">
+      <div class="ry"><span class="ry-when">白天</span><b>轻写入</b><span class="ry-d">记下情景、抽出的偏好与承诺</span></div>
+      <div class="ry-arr">→</div>
+      <div class="ry"><span class="ry-when">夜里</span><b>重整理</b><span class="ry-d">合并重复 · 提炼偏好 · 更新用户模型 · 检测冲突</span></div>
+      <div class="ry-arr">→</div>
+      <div class="ry"><span class="ry-when">第二天</span><b>还记得</b><span class="ry-d">推开门，接着昨天说到哪儿</span></div>
+    </div>
+    <p class="rhythm-note">依据互补学习系统：海马快记具体经历，新皮层慢慢提炼结构；sleep-time compute 的账是，离线整理能在推理上大幅省下测试时算力。</p>
+
+    <h3 class="sub-h">遗忘不是删除：降权、失效、硬删</h3>
+    <div class="forget-list">
+      <div class="fg">
+        <div class="fg-name"><b><i style="background:#a8a59a"></i>降权</b><small>DOWN-WEIGHT</small></div>
+        <p><em>淡出检索，数据保留。</em>不常用、不重要的慢慢沉底。</p>
+        <p>例：他中学时喜欢的那个乐队。</p>
+      </div>
+      <div class="fg">
+        <div class="fg-name"><b><i style="background:#c97b3f"></i>失效</b><small>INVALIDATE</small></div>
+        <p><em>被新事实取代，标失效、留历史。</em>旧地址不该答「现在住哪」，但得能答「以前住哪」。</p>
+        <p>例：三年前说不喝酒 → 现在喝一点 → 下次还能说「你以前是不喝的」。</p>
+      </div>
+      <div class="fg">
+        <div class="fg-name"><b><i style="background:#b06367"></i>删除</b><small>HARD DELETE</small></div>
+        <p><em>用户要求或合规要求，硬删。</em>不是淡出，也不是失效。</p>
+        <p>例：分手后的那三年，用户要求删干净。</p>
+      </div>
+    </div>
+    <div class="callout" style="margin-top:12px">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>最难的是「失效」：</strong>它要求把「存」和「用」分开 —— 原始档案照存，回答时按预算和当下问题决定如何调用。<strong>遗忘首先是一个访问控制问题，其次才是删数据。</strong></span>
+    </div>
+
+    <h3 class="sub-h">底线：记忆的主权归你</h3>
+    <div class="sovereign">
+      <div class="sov-top"><b>连贯 · 自由 · 主权</b><span>一个人的一辈子，不能只托付给一家可能消失的公司。</span></div>
+      <div class="sov-rights">
+        <span><svg class="icon" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>看得见：记了什么、为什么用它</span>
+        <span><svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>改得动：记错了能改</span>
+        <span><svg class="icon" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><path d="M12 2v10"/></svg>关得掉：不想让它记的能关</span>
+        <span><svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>带得走：换个地方能迁移</span>
+        <span><svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>外部网页 / 文档 / 转述，写入前先过确认</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section class="section reveal" id="alignment">
+    <div class="shead"><span class="num">08</span><h2>定稿对齐：拍板之后，叙事系统多出来的七件事</h2></div>
+    <p class="intro">这份文档写于 12-16；之后人格宪法、唤醒表、做事工具、回看与关系层、评估与 dogfood 都定了稿。把它们的决定折回来，叙事系统多了下面这七件。<strong>机制没变：账本仍是唯一真相，叙事仍是投影。</strong></p>
+
+    <div class="align-grid">
+      <div class="align-card">
+        <span class="an">ALIGN 01 · 账本 <span class="ok">v0.2</span></span>
+        <h3>主账本与侧账：每行都有后果</h3>
+        <p>主账本（唯一 session 的 JSONL）只追加<strong>有后果</strong>的事件：你的一句话、一次开口、一次动手、修订、承诺、回执。</p>
+        <p>静默心跳与空转巡查不进主账本，写进 <code>narrative/ticks.jsonl</code>（7 天轮转，可丢、可重建）；产生了后果的那一次，才把 wake → decision → action 合成一条追加进主账本。</p>
+      </div>
+      <div class="align-card">
+        <span class="an">ALIGN 02 · 工具 <span class="ok">v0.2</span></span>
+        <h3>四件「读自己」的工具</h3>
+        <p><code>ledger.read</code>（按 seq 读原始档案）· <code>narrative.recall</code>（召回条目）· <code>narrative.project</code>（读作用域投影）· <code>pointer</code>（pin 记指针 / verify 验新鲜度）。</p>
+        <p>证据只从工具来：返回自带 pointer 与 observed_at；inference 不自动升格；她自己说过的话不算证据。verify 失败（hash 变了）→ 重读，不许凭记忆回答。</p>
+      </div>
+      <div class="align-card">
+        <span class="an">ALIGN 03 · 成长层 <span class="ok">人格宪法 v0.2</span></span>
+        <h3>七件修订工具与它们的预算</h3>
+        <p>自动：<code>style.note</code>（≤ 3 条/周、带证据 seq）· <code>procedural.learn</code> · <code>question.ask</code>（≤ 2 次/天）。需你确认：<code>prospective.add</code> · <code>relationship.propose</code> · <code>user_model.propose</code>。你随时：<code>growth.freeze</code>。</p>
+        <p>永久禁止（工具不存在）：<code>constitution.update</code> · <code>seed.update</code> · <code>ledger.edit</code> · <code>external → persona</code>。夜间整理每晚最多 3 条提案；修订历史只在叙事层给你看，不主动播报。</p>
+      </div>
+      <div class="align-card">
+        <span class="an">ALIGN 04 · 唤醒 <span class="ok">唤醒表 v0.2</span></span>
+        <h3>醒来也要写进叙事</h3>
+        <p>每次有后果的唤醒追加一条 <code>wake</code> 事件：<code>source</code>（用户消息 / 连接器事件 / 到期前瞻 / 自定唤醒 / 心跳 / 昼夜节律）· <code>origin_seq</code>（缘起）· <code>decision</code>。</p>
+        <p>她醒来第一句上下文就是「你这次是因为 seq 1839 而醒来」——连续性由账本给，不靠她猜。静默时段 23:30–08:00 只醒不说。</p>
+      </div>
+      <div class="align-card align-wide">
+        <span class="an">ALIGN 05 · 六层 × 谁在写 / 谁在读 <span class="ok">映射</span></span>
+        <h3>六层不是六个库，是六个作用域</h3>
+        <div class="al-table-wrap">
+          <table class="al-table">
+            <thead><tr><th>层</th><th>主要写入者</th><th>主要读取入口</th><th>约束</th></tr></thead>
+            <tbody>
+              <tr><td><span class="layer-name">用户模型</span></td><td><code>user_model.propose</code> · 夜间整理</td><td><code>narrative.recall</code></td><td>区分 user_said 与 inference；推断不自动升格</td></tr>
+              <tr><td><span class="layer-name">情景</span></td><td>每轮追加的事件</td><td><code>narrative.recall</code></td><td>实时写入，衰减快</td></tr>
+              <tr><td><span class="layer-name">程序</span></td><td><code>procedural.learn</code> · skill</td><td><code>skill.load</code> · recall</td><td>技能就是程序层；外部 skill 同样不可信</td></tr>
+              <tr><td><span class="layer-name">前瞻</span></td><td><code>prospective.add</code> · <code>wake.schedule</code></td><td>到期前瞻 → 唤醒</td><td>确认才挂；到点触发；不衰减</td></tr>
+              <tr><td><span class="layer-name">工作</span></td><td>当前这一轮</td><td>本轮上下文（每轮变层）</td><td>任务后清空，不当长期记忆</td></tr>
+              <tr><td><span class="layer-name">原始档案</span></td><td>唯一账本（只追加）</td><td><code>ledger.read</code></td><td>按 seq 读、不可改写；硬删按你的要求</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="scrollhint">← 映射表可左右滑动 →</div>
+      </div>
+      <div class="align-card">
+        <span class="an">ALIGN 06 · 视图 <span class="ok">回看与关系层 v0.1</span></span>
+        <h3>回看、承诺、朋友：都是投影的视图</h3>
+        <p>折叠的事流 / 周记 / 月报、承诺卡、朋友卡（「朋友圈」= 按人聚合的时间线）、状态页——都是叙事投影的视图，不新开表、不另存一份。</p>
+        <p>主权四件事落在这层：看得见（带 source 与 seq）· 改得动（纠正 / 降权 / 删除）· 关得掉（隐藏 / 批量放弃）· 带得走（导出时你选）。</p>
+      </div>
+      <div class="align-card">
+        <span class="an">ALIGN 07 · 评估 <span class="ok">评估与 dogfood v0.1</span></span>
+        <h3>叙事自己的记分卡</h3>
+        <p>成长修订接受率 ≥ 60%（拒得多了，说明学偏了）· 漂移探针 5/5 · 纠错后复发率。红线：探针挂 2 个 → 冻结成长，一起看「她为什么变成这样」的时间线。</p>
+        <p>数从账本与侧账来；每周日出一页周报，与诚实、开口、做事、成本并排看五个维度。</p>
+      </div>
+    </div>
+
+    <div class="callout" style="margin-top:14px">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span><strong>一句话收口：</strong>账本记全部、只追加；叙事是它的投影、可重建；上下文每轮重装；唤醒、修订、承诺、回看在账本里都能找到自己的行——<strong>「记忆」只留给子层：情景 / 程序 / 前瞻。</strong></span>
+    </div>
+  </section>
+
+  <footer class="reveal">
+    <p class="fquote">代码的真相在仓库，数据的真相在查询，生活的真相在你的原话。<br>账本只记<span class="hl">「你说过什么、我什么时候查过什么」</span>，从不冒充真相本身。</p>
+    <div class="fmeta">MangoZ · 自我叙事系统架构 v0.2 · 核心概念 Self-Narrative · 2026-12-16 初稿 / 12-17 增补 / 12-18 定稿对齐（人格宪法 v0.2 · 唤醒表 v0.2 · 做事工具 v0.2 · 回看与关系层 v0.1 · 评估与 dogfood v0.1）· 底座：macOS only · 数据本地 · 模型 MiniMax</div>
+  </footer>
+</div>
+
+<script>
+(function(){
+  document.body.classList.add('anim');
+  var reveals = document.querySelectorAll('.reveal');
+  if('IntersectionObserver' in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); }
+      });
+    }, {threshold:0.08, rootMargin:'0px 0px -30px 0px'});
+    reveals.forEach(function(el){ io.observe(el); });
+  } else {
+    reveals.forEach(function(el){ el.classList.add('in'); });
+  }
+  // tab toggle
+  var buttons = document.querySelectorAll('.toggle button');
+  var panels = { code: document.getElementById('panel-code'), life: document.getElementById('panel-life') };
+  buttons.forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var mode = btn.getAttribute('data-mode');
+      buttons.forEach(function(b){
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      Object.keys(panels).forEach(function(k){
+        panels[k].classList.toggle('active', k === mode);
+      });
+    });
+  });
+  // pseudocode tabs
+  var ctabs = document.querySelectorAll('.codetabs button');
+  var cpanes = document.querySelectorAll('.codepane');
+  ctabs.forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var id = btn.getAttribute('data-tab');
+      ctabs.forEach(function(b){
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      cpanes.forEach(function(p){ p.classList.toggle('active', p.id === id); });
+    });
+  });
+  // lightweight pseudocode highlighter + line numbers
+  var KWS = ['async','await','def','if','elif','else','for','in','return','not','and','or','None','True','False','continue','break','pass','class','while','is','expect','assert'];
+  var kwsRe = new RegExp('\\b(' + KWS.join('|') + ')\\b', 'g');
+  function escHtml(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function hiLine(line){
+    var ci = line.indexOf('#');
+    var code = ci >= 0 ? line.slice(0, ci) : line;
+    var cm = ci >= 0 ? line.slice(ci) : '';
+    var parts = escHtml(code).split(/("(?:[^"]*)")/);
+    var out = parts.map(function(part, i){
+      if(i % 2 === 1) return '<span class="pc-str">' + part + '</span>';
+      return part.replace(kwsRe, '<span class="pc-kw">$1</span>');
+    }).join('');
+    if(cm) out += '<span class="pc-cm">' + escHtml(cm) + '</span>';
+    return out;
+  }
+  document.querySelectorAll('pre.pcode').forEach(function(pre){
+    var lines = pre.textContent.split('\n');
+    while(lines.length && lines[lines.length-1].trim() === '') lines.pop();
+    pre.innerHTML = lines.map(function(l){ return '<span class="pl">' + hiLine(l) + '</span>'; }).join('');
+  });
+})();
+</script>
+</body>
+</html>
