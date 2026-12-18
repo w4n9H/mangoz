@@ -9,12 +9,22 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000009 /* MangoZApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* MangoZApp.swift */; };
 		A1000000000000000000000A /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* AppDelegate.swift */; };
+		A10000000000000000000018 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* Theme.swift */; };
+		A10000000000000000000019 /* FloatingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* FloatingPanel.swift */; };
+		A1000000000000000000001A /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* AppModel.swift */; };
+		A1000000000000000000001B /* SView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* SView.swift */; };
+		A1000000000000000000001C /* MangoZCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000001E /* MangoZCore */; };
+		A1000000000000000000001D /* MangoZKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000001F /* MangoZKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A10000000000000000000006 /* MangoZApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangoZApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* MangoZApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MangoZApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000014 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A10000000000000000000015 /* FloatingPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingPanel.swift; sourceTree = "<group>"; };
+		A10000000000000000000016 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		A10000000000000000000017 /* SView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -22,6 +32,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1000000000000000000001C /* MangoZCore in Frameworks */,
+				A1000000000000000000001D /* MangoZKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -49,6 +61,10 @@
 			children = (
 				A10000000000000000000006 /* MangoZApp.swift */,
 				A10000000000000000000007 /* AppDelegate.swift */,
+				A10000000000000000000014 /* Theme.swift */,
+				A10000000000000000000015 /* FloatingPanel.swift */,
+				A10000000000000000000016 /* AppModel.swift */,
+				A10000000000000000000017 /* SView.swift */,
 			);
 			path = MangoZApp;
 			sourceTree = "<group>";
@@ -70,6 +86,8 @@
 			);
 			name = MangoZApp;
 			packageProductDependencies = (
+				A1000000000000000000001E /* MangoZCore */,
+				A1000000000000000000001F /* MangoZKit */,
 			);
 			productName = MangoZApp;
 			productReference = A10000000000000000000008 /* MangoZApp.app */;
@@ -100,6 +118,9 @@
 			);
 			mainGroup = A10000000000000000000003;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A10000000000000000000020 /* XCLocalSwiftPackageReference "." */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000004 /* Products */;
 			projectDirPath = "";
@@ -127,6 +148,10 @@
 			files = (
 				A1000000000000000000000A /* AppDelegate.swift in Sources */,
 				A10000000000000000000009 /* MangoZApp.swift in Sources */,
+				A10000000000000000000018 /* Theme.swift in Sources */,
+				A10000000000000000000019 /* FloatingPanel.swift in Sources */,
+				A1000000000000000000001A /* AppModel.swift in Sources */,
+				A1000000000000000000001B /* SView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -253,6 +278,24 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A10000000000000000000020 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A1000000000000000000001E /* MangoZCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MangoZCore;
+		};
+		A1000000000000000000001F /* MangoZKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MangoZKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A10000000000000000000001 /* Project object */;
 }

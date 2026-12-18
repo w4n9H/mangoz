@@ -94,4 +94,30 @@ public enum ModelClientError: Error, Equatable, CustomStringConvertible {
             return "响应格式不对：\(message)"
         }
     }
+
+    /// S 状态行用的短因（「没连上模型：<短因>」只拼一次前缀）。
+    public var shortReason: String {
+        switch self {
+        case .missingKey:
+            return "还没配 key"
+        case .unauthorized:
+            return "key 没通过校验（401）"
+        case .rateLimited:
+            return "被限流了（429）"
+        case .server(let status, let message):
+            return message.isEmpty ? "模型服务出错（HTTP \(status)）" : "HTTP \(status) \(message)"
+        case .http(let status, let message):
+            return message.isEmpty ? "请求被拒（HTTP \(status)）" : "HTTP \(status) \(message)"
+        case .api(let code, let message):
+            return "\(code) \(message)"
+        case .timeout:
+            return "超时了"
+        case .transport:
+            return "网络不通"
+        case .emptyReply:
+            return "回了空内容"
+        case .invalidResponse:
+            return "响应格式不对"
+        }
+    }
 }
