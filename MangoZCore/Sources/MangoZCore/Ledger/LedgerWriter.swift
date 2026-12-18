@@ -62,6 +62,15 @@ public actor LedgerWriter {
         try append(type: .system, source: .system, payload: SystemPayload(op: op, detail: detail).json)
     }
 
+    /// P2b：配置变更事件 `system(op:"config", key:…, value:…)`（旧行不动，追加一行）。
+    @discardableResult
+    public func appendSystemConfig(key: String, value: JSONValue) throws -> LedgerEvent {
+        try append(
+            type: .system, source: .system,
+            payload: SystemPayload(op: "config", detail: "", key: key, value: value).json
+        )
+    }
+
     @discardableResult
     public func appendUserMessage(
         text: String,

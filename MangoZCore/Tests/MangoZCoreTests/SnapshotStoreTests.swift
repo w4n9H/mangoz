@@ -91,4 +91,53 @@ final class SnapshotStoreTests: XCTestCase {
         let store = SnapshotStore(directory: root.appending(path: "does-not-exist"))
         XCTAssertEqual(try store.prune(now: Date()), [])
     }
+
+    // MARK: - P2b.3 thinking / request_params
+
+    func testDocumentCarriesThinkingAndRequestParamsKeys() throws {
+        let store = SnapshotStore(directory: root)
+        let hash = String(repeating: "cd", count: 32)
+        let doc = SnapshotDocument(
+            hash: hash, systemVersion: "persona@v0.2+seed@v0.2", model: "DeepSeek-Flash",
+            messages: [ChatMessage(role: "user", content: "早")],
+            blocks: [],
+            thinking: "low",
+            requestParams: .object(["reasoning_effort": .string("low"), "reasoning_split": .bool(true)])
+        )
+        _ = try store.write(doc)
+        XCTAssertEqual(try store.read(hash: hash), doc)
+
+        let raw = try Gzip.decompress(Data(contentsOf: store.fileURL(forHash: hash)))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        XCTAssertEqual(json["model"] as? String, "DeepSeek-Flash")
+        XCTAssertEqual(json["thinking"] as? String, "low")
+        let params = try XCTUnwrap(json["request_params"] as? [String: Any])
+        XCTAssertEqual(params["reasoning_effort"] as? String, "low")
+        XCTAssertEqual(params["reasoning_split"] as? Bool, true)
+        XCTAssertEqual(json["systemVersion"] as? String, "persona@v0.2+seed@v0.2", "旧键名不变")
+    }
+
+    func testOldDocumentWithoutNewFieldsDecodesAsNil() throws {
+        let store = SnapshotStore(directory: root)
+        let hash = String(repeating: "ef", count: 32)
+        let legacy = """
+        {"hash":"\(hash)","systemVersion":"persona@v0.2+seed@v0.2","model":"MiniMax-M4",
+         "messages":[{"role":"user","content":"早"}],"blocks":[{"name":"system","tokens":1}]}
+        """
+        let url = store.fileURL(forHash: hash)
+        try Gzip.compress(Data(legacy.utf8)).write(to: url)
+        let doc = try XCTUnwrap(try store.read(hash: hash))
+        XCTAssertEqual(doc.model, "MiniMax-M4")
+        XCTAssertEqual(doc.messages, [ChatMessage(role: "user", content: "早")])
+        XCTAssertNil(doc.thinking)
+        XCTAssertNil(doc.requestParams)
+
+        // 现有构造方式（不带新参数）不得写出新键
+        let plain = document(hash: String(repeating: "12", count: 32))
+        let plainURL = try store.write(plain)
+        let raw = try Gzip.decompress(Data(contentsOf: plainURL))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        XCTAssertNil(json["thinking"])
+        XCTAssertNil(json["request_params"])
+    }
 }

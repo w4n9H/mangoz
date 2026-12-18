@@ -21,19 +21,32 @@ public struct SnapshotDocument: Codable, Equatable, Sendable {
     public let model: String
     public let messages: [ChatMessage]
     public let blocks: [ContextSnapshotPayload.Block]
+    /// P2b：思考档 token（旧文档缺字段解码为 nil；nil 不写键）
+    public let thinking: String?
+    /// P2b：实际请求顶层附加参数（如 `reasoning_split` / `reasoning_effort`，不含 key）
+    public let requestParams: JSONValue?
+
+    enum CodingKeys: String, CodingKey {
+        case hash, systemVersion, model, messages, blocks, thinking
+        case requestParams = "request_params"
+    }
 
     public init(
         hash: String,
         systemVersion: String,
         model: String,
         messages: [ChatMessage],
-        blocks: [ContextSnapshotPayload.Block]
+        blocks: [ContextSnapshotPayload.Block],
+        thinking: String? = nil,
+        requestParams: JSONValue? = nil
     ) {
         self.hash = hash
         self.systemVersion = systemVersion
         self.model = model
         self.messages = messages
         self.blocks = blocks
+        self.thinking = thinking
+        self.requestParams = requestParams
     }
 }
 

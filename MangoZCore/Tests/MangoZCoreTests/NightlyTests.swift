@@ -409,7 +409,9 @@ final class NightlyTests: XCTestCase {
         let prompt = auditRequest.messages.last?.content ?? ""
         XCTAssertTrue(prompt.contains("seq 3"))
         XCTAssertTrue(prompt.contains("[2]"))
-        XCTAssertEqual(auditRequest.model, ModelCatalog.flash)
+        XCTAssertEqual(auditRequest.model, "DeepSeek-Flash", "默认 nightly 路由（P2b）")
+        XCTAssertEqual(auditRequest.thinking, .low)
+        XCTAssertEqual(auditRequest.sampling, MiniMaxClient.defaultSampling)
         XCTAssertFalse(auditRequest.stream)
     }
 
@@ -463,6 +465,45 @@ final class NightlyTests: XCTestCase {
         let failed = LedgerEvent(seq: 9, ts: "2026-12-18T23:40:00.000+08:00", type: .nightly, source: .nightly,
                                  payload: NightlyPayload(day: "2026-12-18", status: "failed", error: "x").json)
         XCTAssertNil(NightlySchedule.dueDay(now: date(18, 23, 50), events: [systemOnly, biz, failed], timeZone: tz))
+    }
+
+    // MARK: - P2b.3 夜间路由
+
+    /// 三次调用（情景 / 提案 / 抽检）都按配置的 nightly 路由与思考档；改 chat 不影响 nightly。
+    func testNightlyCallsFollowConfiguredRoute() async throws {
+        let h = try harness(handler: standardHandler())
+        _ = try await seedConversation(h)
+
+        var routes = ModelRoutes.defaults
+        routes[.chat] = ModelRoute(model: "MiniMax-M3.1-Flash", thinking: .max)
+        routes[.nightly] = ModelRoute(model: "MiniMax-M4", thinking: .high)
+        let event = try await h.writer.appendSystemConfig(key: "models", value: routes.json)
+        try h.projector.apply(event)
+
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        XCTAssertEqual(h.mock.callCount, 3)
+        for request in h.mock.requests {
+            XCTAssertEqual(request.model, "MiniMax-M4")
+            XCTAssertEqual(request.thinking, .high)
+            XCTAssertEqual(request.sampling, MiniMaxClient.defaultSampling)
+            XCTAssertFalse(request.stream)
+        }
+        XCTAssertEqual(ModelRoutes.load(projector: h.projector), routes)
+    }
+
+    func testNightlyDefaultsUseDeepSeekFlashLowWithoutConfig() async throws {
+        let h = try harness(handler: standardHandler())
+        _ = try await seedConversation(h)
+
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        XCTAssertEqual(h.mock.callCount, 3)
+        for request in h.mock.requests {
+            XCTAssertEqual(request.model, "DeepSeek-Flash")
+            XCTAssertEqual(request.thinking, .low)
+            XCTAssertEqual(request.sampling, MiniMaxClient.defaultSampling)
+        }
     }
 }
 

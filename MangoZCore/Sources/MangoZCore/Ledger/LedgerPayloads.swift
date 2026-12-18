@@ -6,19 +6,33 @@ import Foundation
 public struct SystemPayload: Equatable, Sendable {
     public var op: String
     public var detail: String
+    /// P2b：配置事件的 key（如 `models`）；旧 system 行 / 旧 op 为 nil（不写这两个键，旧行字节不变）
+    public var key: String?
+    public var value: JSONValue?
 
-    public init(op: String, detail: String = "") {
+    public init(op: String, detail: String = "", key: String? = nil, value: JSONValue? = nil) {
         self.op = op
         self.detail = detail
+        self.key = key
+        self.value = value
     }
 
     public init(json: JSONValue) {
         op = json.string("op")
         detail = json.string("detail")
+        key = json["key"]?.stringValue
+        value = json["value"]
     }
 
     public var json: JSONValue {
-        .object(["op": .string(op), "detail": .string(detail)])
+        var object: [String: JSONValue] = ["op": .string(op), "detail": .string(detail)]
+        if let key {
+            object["key"] = .string(key)
+        }
+        if let value {
+            object["value"] = value
+        }
+        return .object(object)
     }
 }
 

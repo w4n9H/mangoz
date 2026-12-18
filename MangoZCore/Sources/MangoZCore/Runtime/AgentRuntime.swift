@@ -83,6 +83,12 @@ public actor AgentRuntime {
         onUserAppended: (@MainActor @Sendable () async -> Void)?
     ) async throws -> TurnResult {
         let turn = await writer.newTurnID()
+        // P2b：按投影里最新的 models 配置走（缺省回落 defaults）；参数与请求体同源，不合法在落账前就失败
+        let route = ModelRoutes.load(projector: projector).chat
+        let sampling = MiniMaxClient.defaultSampling
+        let wireParams = try ThinkingEncoding.wireParams(
+            requestID: route.model, thinking: route.thinking, sampling: sampling
+        )
 
         // 0. 有图：写 blobs/<sha256> 并派生发送字节（失败不落账）
         var blobRef: BlobRef?
@@ -133,9 +139,11 @@ public actor AgentRuntime {
         let document = SnapshotDocument(
             hash: context.hash,
             systemVersion: context.systemVersion,
-            model: ModelCatalog.chat,
+            model: route.model,
             messages: context.messages,
-            blocks: context.blocks
+            blocks: context.blocks,
+            thinking: route.thinking.rawValue,
+            requestParams: wireParams
         )
         _ = try snapshots.write(document)
 
@@ -143,7 +151,10 @@ public actor AgentRuntime {
         let requestMessages = Self.materializeRequestMessages(
             context.messages, outgoing: outgoing, blobs: blobs
         )
-        let request = ModelRequest(model: ModelCatalog.chat, messages: requestMessages, stream: false)
+        let request = ModelRequest(
+            model: route.model, messages: requestMessages, stream: false,
+            thinking: route.thinking, sampling: sampling
+        )
         let response = try await model.complete(request)
         let reply = response.text
         guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

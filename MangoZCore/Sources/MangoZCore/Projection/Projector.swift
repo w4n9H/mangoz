@@ -221,6 +221,13 @@ public final class Projector: @unchecked Sendable {
             try applyProspect(event)
         case .forget:
             try applyForget(event)
+        case .system:
+            // P2b：配置事件折到 `meta.models`（只认同 key 且校验通过的 models 配置；其余 system 行忽略）
+            let payload = SystemPayload(json: event.payload)
+            if payload.op == "config", payload.key == "models", let value = payload.value,
+               let routes = ModelRoutes(json: value), routes.isValid {
+                try setMetaLocked("models", routes.canonicalText)
+            }
         default:
             break
         }

@@ -39,6 +39,8 @@ public actor NightlyOrganizer {
     private let snapshots: SnapshotStore
     private let cacheDirectory: URL
     private var isRunning = false
+    /// P2b：一次夜间运行开始时从投影读定的 nightly 路由，三次调用共用
+    private var activeRoute: ModelRoute = ModelRoutes.defaults.nightly
 
     public init(
         root: URL,
@@ -83,6 +85,7 @@ public actor NightlyOrganizer {
         if isRunning { return RunOutcome(day: day, status: .alreadyDone) }
         isRunning = true
         defer { isRunning = false }
+        activeRoute = ModelRoutes.load(projector: projector).nightly
 
         let events: [LedgerEvent]
         do {
@@ -291,12 +294,14 @@ public actor NightlyOrganizer {
 
     private func request(_ userPrompt: String) -> ModelRequest {
         ModelRequest(
-            model: ModelCatalog.flash,
+            model: activeRoute.model,
             messages: [
                 ChatMessage(role: "system", content: Self.systemPrompt),
                 ChatMessage(role: "user", content: userPrompt),
             ],
-            stream: false
+            stream: false,
+            thinking: activeRoute.thinking,
+            sampling: MiniMaxClient.defaultSampling
         )
     }
 

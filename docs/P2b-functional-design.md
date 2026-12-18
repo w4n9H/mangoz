@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P2b（模型与思考强度：按场景切模型）
 
-> 状态：进行中 · 2026-12-18 · P2b.1 ✅ / P2b.2 ✅ / P2b.3–P2b.4 待做
+> 状态：进行中 · 2026-12-18 · P2b.1 ✅ / P2b.2 ✅ / P2b.3 ✅ / P2b.4 待做
 > 前置：`docs/P0-functional-design.md` v1.1（D8 路由 / D9 纪律）、`docs/P1-functional-design.md`（设置窗、Keychain、`MiniMaxClient`、`ModelClient` 协议）、`docs/P2-functional-design.md`（§8.2 装配 / §8.5 夜间整理 / §8.6 启动）；复用出处 `[MX]` 见 P0 §7（`~/Code/mangox/mangox/Models/ProviderPresets.swift`）。
 > 定位：**P2 的请求补丁**（与 P2a 的输入补丁并列）——不改账本结构、不改装配顺序、不改 `ModelClient` 协议形状；只让「每类调用用哪个模型、想多深」成为可配项并在快照里可还原。
 > 前提（2026-12-18 boss 确认）：**三个模型都在 MiniMax 官方同一端点、同一把 key 下可选**——`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`。`DeepSeek-Flash-1214` 是 MiniMax 官方部署的模型，**不是另一套 DeepSeek API、不新增 provider、不新增 key**。
@@ -138,7 +138,7 @@ mangoz/
 |---|---|---|
 | P2b.1 | 探针与目录：真 key 实测三只模型的准确请求 id、支持思考档、思考参数字段名与取值、`reasoning_content` 行为（§4.1）；写入 `ModelCatalog.swift` / `ThinkingEncoding.swift` + `ModelCatalogTests`（6 例）/ `ThinkingEncodingTests`（8 例） | ✅ 2026-12-18 |
 | P2b.2 | Core 请求层：`ModelRequest.thinking / sampling`、`ModelResponse.reasoning`、请求体编码（`ThinkingEncoding.wireParams` 与快照同源）、错误映射（`.unknownModel` / `.unsupportedThinking`）；`MiniMaxClientTests` 扩 8 例（请求体含思考字段 / `reasoning_split` / reasoning 不进正文 / 404·401 只打一次） | ✅ 2026-12-18 |
-| P2b.3 | 配置与投影：`ModelRoutes`（默认 / 校验 / load）+ `SystemPayload.config` + `Projector` 折 `meta.models` + Golden / 重建；`AgentRuntime` 用 `routes.chat`、快照新字段、旧快照兼容；`NightlyOrganizer` 用 `routes.nightly` | ⏳ 未开工 |
+| P2b.3 | 配置与投影：`ModelRoutes.swift` + `SystemPayload.key/value` + `LedgerWriter.appendSystemConfig` + `Projector` 折 `meta.models`（只认校验通过的 models 配置）；`SnapshotDocument` 加 `thinking` / `request_params`（旧文档兼容）；`AgentRuntime` 用 `routes.chat` + 快照新字段；`NightlyOrganizer` 用 `routes.nightly`（三次共用一次读定）；`ModelRoutesTests` 15 例 + `SnapshotStoreTests` 扩 2 例 + `NightlyTests` 扩 2 例（存量为默认 nightly 改 `DeepSeek-Flash/low`） | ✅ 2026-12-18 |
 | P2b.4 | 设置窗与 AppModel：三场景行（模型 + 思考）+ MiniMax key；`setRoute` 追加配置事件；实机手测 + README 更新 | ⏳ 未开工 |
 
 ## 9. 门禁与手测
