@@ -10,6 +10,22 @@ public struct ProjectedMessage: Equatable, Sendable {
     public let text: String
     public let ts: String
     public let ctxHash: String?
+    /// P2a：用户消息的图片引用（`messages.blob` 列；旧行 / assistant 为 nil）。
+    public var blob: BlobRef? = nil
+
+    public init(
+        seq: Int64, turn: String?, role: String, kind: String, text: String,
+        ts: String, ctxHash: String?, blob: BlobRef? = nil
+    ) {
+        self.seq = seq
+        self.turn = turn
+        self.role = role
+        self.kind = kind
+        self.text = text
+        self.ts = ts
+        self.ctxHash = ctxHash
+        self.blob = blob
+    }
 }
 
 /// SQLite 投影：**可以随时丢掉重建的派生数据**（真相在 JSONL 账本）。
@@ -111,7 +127,7 @@ public final class Projector: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return try box.rows(
-            "SELECT seq, turn, role, kind, text, ts, ctx_hash FROM messages ORDER BY seq;"
+            "SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages ORDER BY seq;"
         ).compactMap { row in
             guard let seq = row[0].intValue, let role = row[2].stringValue else { return nil }
             return ProjectedMessage(
@@ -121,9 +137,17 @@ public final class Projector: @unchecked Sendable {
                 kind: row[3].stringValue ?? "chat",
                 text: row[4].stringValue ?? "",
                 ts: row[5].stringValue ?? "",
-                ctxHash: row[6].stringValue
+                ctxHash: row[6].stringValue,
+                blob: Self.parseBlob(row[7].stringValue)
             )
         }
+    }
+
+    private static func parseBlob(_ text: String?) -> BlobRef? {
+        guard let text, let data = text.data(using: .utf8),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return nil }
+        return BlobRef(json: json)
     }
 
     // MARK: - 内部
@@ -159,7 +183,7 @@ public final class Projector: @unchecked Sendable {
             let payload = UserMessagePayload(json: event.payload)
             try upsertMessage(
                 seq: event.seq, turn: event.turn, role: "user", kind: "chat",
-                text: payload.text, ts: event.ts, ctxHash: nil
+                text: payload.text, ts: event.ts, ctxHash: nil, blob: payload.blob
             )
             try replaceFTS(
                 kind: "message", refID: String(event.seq), seq: event.seq, ts: event.ts,
@@ -441,11 +465,17 @@ public final class Projector: @unchecked Sendable {
 
     private func upsertMessage(
         seq: Int64, turn: String?, role: String, kind: String,
-        text: String, ts: String, ctxHash: String?
+        text: String, ts: String, ctxHash: String?, blob: BlobRef? = nil
     ) throws {
+        let blobText: SQLValue
+        if let blob {
+            blobText = .text(try LedgerCodec.encodePayloadText(blob.json))
+        } else {
+            blobText = .null
+        }
         try box.run("""
-            INSERT OR REPLACE INTO messages(seq, turn, role, kind, text, ts, ctx_hash)
-            VALUES(?, ?, ?, ?, ?, ?, ?);
+            INSERT OR REPLACE INTO messages(seq, turn, role, kind, text, ts, ctx_hash, blob)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?);
             """, [
             .int(seq),
             turn.map { .text($0) } ?? .null,
@@ -454,6 +484,7 @@ public final class Projector: @unchecked Sendable {
             .text(text),
             .text(ts),
             ctxHash.map { .text($0) } ?? .null,
+            blobText,
         ])
     }
 

@@ -63,12 +63,17 @@ public actor LedgerWriter {
     }
 
     @discardableResult
-    public func appendUserMessage(text: String, channel: String, turn: String) throws -> LedgerEvent {
+    public func appendUserMessage(
+        text: String,
+        channel: String,
+        turn: String,
+        blob: BlobRef? = nil
+    ) throws -> LedgerEvent {
         try append(
             type: .userMessage,
             source: .user,
             turn: turn,
-            payload: UserMessagePayload(text: text, channel: channel).json
+            payload: UserMessagePayload(text: text, channel: channel, blob: blob).json
         )
     }
 

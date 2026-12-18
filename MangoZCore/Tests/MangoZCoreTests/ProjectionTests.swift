@@ -86,11 +86,14 @@ final class ProjectionTests: XCTestCase {
         for index in ["idx_events_type_ts", "idx_events_turn", "idx_messages_turn", "idx_prospects_due"] {
             XCTAssertTrue(names.contains(index), "缺索引 \(index)")
         }
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 1)
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 2)
         XCTAssertEqual(try projector.box.scalar("PRAGMA journal_mode;").stringValue?.lowercased(), "wal")
         XCTAssertEqual(try projector.box.scalar("PRAGMA foreign_keys;").intValue, 1)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "1")
+        XCTAssertEqual(try projector.metaValue("schema_version"), "2")
         XCTAssertEqual(try projector.lastSeq(), 0)
+        let messageColumns = try projector.box.rows("PRAGMA table_info(messages);")
+            .compactMap { $0[1].stringValue }
+        XCTAssertTrue(messageColumns.contains("blob"), "v2 的 messages 要有 blob 列")
 
         let dump = try projector.tableDump()
         for table in ["episodes", "facts", "people", "procedures", "prospects", "growth_proposals", "recall_fts"] {
@@ -100,11 +103,34 @@ final class ProjectionTests: XCTestCase {
 
     func testSchemaTooNewIsRejected() throws {
         let projector = try Projector(databaseURL: dbURL)
-        try projector.box.execute("PRAGMA user_version = 2;")
+        try projector.box.execute("PRAGMA user_version = 3;")
         projector.close()
         XCTAssertThrowsError(try Projector(databaseURL: dbURL)) { error in
-            XCTAssertEqual(error as? ProjectionError, .schemaTooNew(found: 2, supported: 1))
+            XCTAssertEqual(error as? ProjectionError, .schemaTooNew(found: 3, supported: 2))
         }
+    }
+
+    func testSchemaV1DatabaseMigratesToV2PreservingRows() throws {
+        try FileManager.default.createDirectory(
+            at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let raw = try SQLiteBox(path: dbURL.path)
+        try raw.execute(Schema.v1DDL)
+        try raw.execute("PRAGMA user_version = 1;")
+        try raw.run("INSERT INTO meta(key, value) VALUES('schema_version', '1');")
+        try raw.run("INSERT INTO messages(seq, turn, role, kind, text, ts) VALUES(1, 't_1', 'user', 'chat', '早', ?);",
+                    [.text(ts(1))])
+        raw.close()
+
+        let projector = try Projector(databaseURL: dbURL)
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 2)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "2")
+        XCTAssertEqual(try projector.messages(), [
+            ProjectedMessage(seq: 1, turn: "t_1", role: "user", kind: "chat",
+                             text: "早", ts: ts(1), ctxHash: nil, blob: nil),
+        ])
+        XCTAssertNil(try projector.box.scalar("SELECT blob FROM messages WHERE seq = 1;").stringValue)
+        XCTAssertNoThrow(try projector.box.scalar("SELECT blob FROM messages LIMIT 0;"))
     }
 
     // MARK: - 折叠

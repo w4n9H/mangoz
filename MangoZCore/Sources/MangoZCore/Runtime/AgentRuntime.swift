@@ -26,6 +26,7 @@ public actor AgentRuntime {
     private let assembler: ContextAssembler
     private let narrative: Narrative
     private let recall: (any RecallIndex)?
+    private let blobs: BlobStore
 
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -49,19 +50,24 @@ public actor AgentRuntime {
         self.narrative = Narrative(projector: projector)
         self.recall = recall
         self.snapshots = snapshotStore ?? SnapshotStore(directory: AppPaths.snapshotsDirectory(root: root))
+        self.blobs = BlobStore(root: root)
     }
 
     // MARK: - 回合
 
     /// `onUserAppended` 在 `user_message` 落账并折进投影之后、发请求之前回调（UI 用它先显示用户那句）。
+    /// `image` 非空时先把原图写进 `blobs/<sha256>`，再带 `blob` 引用落账（P2a §5）。
     public func send(
         _ text: String,
         channel: String = "s",
+        image: PendingImage? = nil,
         onUserAppended: (@MainActor @Sendable () async -> Void)? = nil
     ) async throws -> TurnResult {
         await acquire()
         do {
-            let result = try await runTurn(text: text, channel: channel, onUserAppended: onUserAppended)
+            let result = try await runTurn(
+                text: text, channel: channel, image: image, onUserAppended: onUserAppended
+            )
             release()
             return result
         } catch {
@@ -73,12 +79,29 @@ public actor AgentRuntime {
     private func runTurn(
         text: String,
         channel: String,
+        image: PendingImage?,
         onUserAppended: (@MainActor @Sendable () async -> Void)?
     ) async throws -> TurnResult {
         let turn = await writer.newTurnID()
 
+        // 0. 有图：写 blobs/<sha256> 并派生发送字节（失败不落账）
+        var blobRef: BlobRef?
+        var outgoing: (data: Data, mime: String)?
+        if let image {
+            let ref = try blobs.put(data: image.data, mime: image.mime)
+            guard let original = blobs.read(ref),
+                  let derived = ImageNormalizer.outgoingPayload(data: original, mime: ref.mime)
+            else {
+                throw BlobStoreError.writeFailed("图片编码失败")
+            }
+            blobRef = ref
+            outgoing = derived
+        }
+
         // 1. 输入落账 + 投影
-        let userEvent = try await writer.appendUserMessage(text: text, channel: channel, turn: turn)
+        let userEvent = try await writer.appendUserMessage(
+            text: text, channel: channel, turn: turn, blob: blobRef
+        )
         try projector.apply(userEvent)
         if let onUserAppended {
             await onUserAppended()
@@ -96,10 +119,10 @@ public actor AgentRuntime {
         let prior = try projector.messages().filter { $0.seq != userEvent.seq }
         let context = assembler.build(
             input: text, channel: channel, history: prior,
-            profile: profile, recalled: recalled, now: clock.now()
+            profile: profile, recalled: recalled, image: blobRef, now: clock.now()
         )
 
-        // 3. 发请求前写 context_snapshot，全文进 snapshots/<hash16>.json.gz
+        // 3. 发请求前写 context_snapshot，全文进 snapshots/<hash16>.json.gz（只存 blob 引用，不存 base64）
         let snapshotEvent = try await writer.appendContextSnapshot(
             hash: context.hash,
             systemVersion: context.systemVersion,
@@ -116,8 +139,11 @@ public actor AgentRuntime {
         )
         _ = try snapshots.write(document)
 
-        // 4. 模型调用（失败不写半条）
-        let request = ModelRequest(model: ModelCatalog.chat, messages: context.messages, stream: false)
+        // 4. 模型调用（失败不写半条）：请求消息把 blob 引用换成内存派生字节
+        let requestMessages = Self.materializeRequestMessages(
+            context.messages, outgoing: outgoing, blobs: blobs
+        )
+        let request = ModelRequest(model: ModelCatalog.chat, messages: requestMessages, stream: false)
         let response = try await model.complete(request)
         let reply = response.text
         guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -144,6 +170,37 @@ public actor AgentRuntime {
             usage: response.usage,
             ctxHash: context.hash
         )
+    }
+
+    // MARK: - 图片字节装配（P2a §5）
+
+    /// 把消息里的 blob 引用换成内存派生字节；当前轮用预派生结果，历史缺 blob 降级为文本 +「图已不在」。
+    static func materializeRequestMessages(
+        _ messages: [ChatMessage],
+        outgoing: (data: Data, mime: String)?,
+        blobs: BlobStore
+    ) -> [ChatMessage] {
+        var result: [ChatMessage] = []
+        result.reserveCapacity(messages.count)
+        for (index, message) in messages.enumerated() {
+            guard let image = message.image else {
+                result.append(message)
+                continue
+            }
+            if index == messages.count - 1, let outgoing {
+                result.append(message.withImageData(outgoing.data, mime: outgoing.mime))
+                continue
+            }
+            let ref = BlobRef(sha256: image.ref.sha256, bytes: image.ref.bytes, mime: image.ref.mime)
+            if let original = blobs.read(ref),
+               let derived = ImageNormalizer.outgoingPayload(data: original, mime: ref.mime) {
+                result.append(message.withImageData(derived.data, mime: derived.mime))
+            } else {
+                let marker = "\n（图已不在：\(image.ref.sha256.prefix(8))）"
+                result.append(ChatMessage(role: message.role, content: message.content + marker))
+            }
+        }
+        return result
     }
 
     // MARK: - grounding（P2 §8.4）

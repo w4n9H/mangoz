@@ -43,23 +43,38 @@ public struct ContextAssembler: Sendable {
         history: [ProjectedMessage],
         profile: String,
         recalled: [RecallHit] = [],
+        image: BlobRef? = nil,
         now: Date,
         timeZone: TimeZone = .current
     ) -> TurnContext {
         let recent = Self.recentHistory(history, maxTurns: maxTurns)
-        let historyMessages = recent.map { ChatMessage(role: $0.role, content: $0.text) }
+        let historyMessages = recent.map { message in
+            ChatMessage(
+                role: message.role,
+                content: message.text,
+                image: message.blob.map { ChatImage(ref: ChatImageRef(blob: $0)) }
+            )
+        }
         let moment = Timestamp.minuteString(from: now, timeZone: timeZone)
         let recallBlock = Self.recallBlock(recalled)
         var dynamic = "【此刻】\(moment) · 渠道 \(channel.uppercased())"
         if !recallBlock.isEmpty {
             dynamic += "\n\n" + recallBlock
         }
-        dynamic += "\n\n【用户说】\(input)"
+        let spoken = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && image != nil
+            ? "（只发了一张图）"
+            : input
+        dynamic += "\n\n【用户说】\(spoken)"
 
         let system = persona.stableText + "\n\n" + profile
+        let userMessage = ChatMessage(
+            role: "user",
+            content: dynamic,
+            image: image.map { ChatImage(ref: ChatImageRef(blob: $0)) }
+        )
         let messages = [ChatMessage(role: "system", content: system)]
             + historyMessages
-            + [ChatMessage(role: "user", content: dynamic)]
+            + [userMessage]
 
         let historyText = historyMessages.map(\.content).joined(separator: "\n")
         let blocks = [

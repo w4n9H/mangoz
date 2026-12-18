@@ -1,8 +1,8 @@
 import Foundation
 
-/// SQLite 投影的 v1 结构：九张表 + 一张 FTS5（技术方案① §04，原样落）。
+/// SQLite 投影的 v2 结构：九张表 + 一张 FTS5（v2 = P2a 给 `messages` 加 `blob` 列；P2 的九表/FTS 不变）。
 public enum Schema {
-    public static let currentVersion: Int32 = 1
+    public static let currentVersion: Int32 = 2
 
     /// 普通表（可 DELETE / 可整库重放）
     static let baseTables = [
@@ -75,10 +75,20 @@ public enum Schema {
         if version > currentVersion {
             throw ProjectionError.schemaTooNew(found: version, supported: currentVersion)
         }
-        if version < 1 {
+        if version < currentVersion {
             try box.transaction {
-                try box.execute(v1DDL)
-                try box.execute("PRAGMA user_version = \(currentVersion);")
+                var v = version
+                if v < 1 {
+                    try box.execute(v1DDL)
+                    v = 1
+                    try box.execute("PRAGMA user_version = 1;")
+                }
+                if v < 2 {
+                    try box.execute("ALTER TABLE messages ADD COLUMN blob TEXT;")
+                    try box.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '2');")
+                    v = 2
+                    try box.execute("PRAGMA user_version = 2;")
+                }
             }
         }
     }

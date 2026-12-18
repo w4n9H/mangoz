@@ -25,19 +25,27 @@ public struct SystemPayload: Equatable, Sendable {
 public struct UserMessagePayload: Equatable, Sendable {
     public var text: String
     public var channel: String
+    /// P2a：可选图片引用；无则编码时不写 `blob` 键（旧行字节一致）。
+    public var blob: BlobRef?
 
-    public init(text: String, channel: String = "s") {
+    public init(text: String, channel: String = "s", blob: BlobRef? = nil) {
         self.text = text
         self.channel = channel
+        self.blob = blob
     }
 
     public init(json: JSONValue) {
         text = json.string("text")
         channel = json.string("channel", default: "s")
+        blob = json["blob"].flatMap { BlobRef(json: $0) }
     }
 
     public var json: JSONValue {
-        .object(["text": .string(text), "channel": .string(channel)])
+        var object: [String: JSONValue] = ["text": .string(text), "channel": .string(channel)]
+        if let blob {
+            object["blob"] = blob.json
+        }
+        return .object(object)
     }
 }
 
