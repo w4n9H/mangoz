@@ -1,6 +1,6 @@
 # MangoZ 研发总纲（P0：方向、决策与阶段顺序）
 
-> 状态：草案 v1.2 · 2026-12-18（v1：语音与图片入 v1，见 D10 / P2a；v1.2：图片生成作第 33 个工具 `generate_image` 进 P3（Q7 改口），tools 口径照 P3 草案 §4）
+> 状态：草案 v1.3 · 2026-12-19（v1：语音与图片入 v1，见 D10 / P2a；v1.2：图片生成作第 33 个工具 `generate_image` 进 P3（Q7 改口），tools 口径照 P3 草案 §4；**v1.3（2026-12-19）：`web.search` / `web.fetch` 改走 DeepSeek 独立 Search & Fetch API（第二把可选 key，设置窗录入；未配则请求 `tools` 不含这两个工具；对话 / 生图 / 语音仍 MiniMax 主线不动），见 Q8 / D4 / D8 / §7**）
 > 输入：`docs/raw/` 10 份设计稿（2026-12-17 ~ 12-18）+ MangoX 已实现件（§7 末尾）
 > 本文档只回答三件事：**定死哪些技术决策、各阶段按什么顺序推、每阶段的通过条件**。实现细节留给各 Pn 文档；正文 `[S §04]` 这类标记 = 该条结论的出处（别名见 §7）。
 
@@ -55,7 +55,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 
 - **结论**：`mangoz`（App target，SwiftUI @main、NSStatusItem）+ `MangoZCore`（**不 import SwiftUI / AppKit**）+ `MangoZKit`（从 X / Y 搬来的底座）。依赖方向 App → Core → Kit。UI 只有两态：**S** 菜单栏小窗 322 pt（一行状态 + 至多一件等你确认的 + 输入框）、**M** 贴边面板 420 pt（聊 + 回看，缩回是右缘一枚窄标签）。没有左栏 / 统计 / 展开态；叙事是 M 里第二层（右上 layers）。全屏应用里只留菜单栏图标 + 热键 ⌥Space，不做边缘悬停。`[S §01][U]`
 - **理由**：32 工具、装配、投影重建、离线回归集都要能在没有界面时跑单测；界面只是账本与投影的只读视图。
-- **后果**：状态变化只走 `LedgerWriter.append`，UI 只订阅投影快照、发命令、不写库；时间与 ID 一律 `Clock` / `IDGen` 注入；第三方依赖 0（系统 libsqlite3 + Foundation）；单实例 `flock .lock`；Keychain（service `app.mangoz.minimax`）是唯一放 key 的地方，账本 / 日志 / 备份里不出现 key。
+- **后果**：状态变化只走 `LedgerWriter.append`，UI 只订阅投影快照、发命令、不写库；时间与 ID 一律 `Clock` / `IDGen` 注入；第三方依赖 0（系统 libsqlite3 + Foundation）；单实例 `flock .lock`；Keychain（service `app.mangoz.minimax` 放对话 / 生图 / 语音 key；`app.mangoz.deepseek` 放可选的联网工具 key，P3 起）是唯一放 key 的地方，账本 / 日志 / 备份里不出现 key。
 - **否决**：把模型 / 工具塞进 App target；WebView 壳；多窗口展开态。
 
 ### D3 · 上下文三层、每轮重装；稳定前缀逐字节不变
@@ -75,6 +75,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 - **后果**：`ToolRegistry.assert()` 启动校验 32 个、不重名、schema 合法、effect 非空；`constitution.update` / `seed.update` / `ledger.edit` / `external→persona` 四个名字**压根不存在**（不是禁止，是没有）；越界路径进 PathGate、出网进 UrlGuard。
 - **⚠ 未对齐**：`[R §00/§02]` 写「tools 字段放满 32 个」，`[T §00]` 写「按需 12 个用到才取、不占常驻额度」→ 见 §6 Q1（P3 草案按 `[T]` 写：tools 只放常驻；12 按需只列名，见 `docs/P3-functional-design.md` §4）。
 - **P3 追补（2026-12-18）**：新增第 33 个工具 `generate_image`（MiniMax 生图，`external`，每张确认卡）；P3 注册表只注册「现在真能执行」的工具，其余按阶段点亮（`wake.schedule` P4、`skill.load` + 修订 7 P6、连接器 3 P7、CU 2 不上线；`approve` 是闸门出卡机制、不是模型可调工具）。
+- **P3 追补（2026-12-19）**：`web.search` / `web.fetch` 走 **DeepSeek 官方独立 Search & Fetch API**（`https://api.deepseek.com/v1/tools/search`、`/v1/tools/fetch`；照搬 MangoY `ToolsClient` 的 `SearchClient` / `FetchClient` / 重试 / 截断）；DeepSeek key 可选、只在设置窗录入（Keychain `app.mangoz.deepseek / apiKey`）；**未配 key 时请求 `tools` 不含这两个工具**（P3 可调 16 项；配了 18 项），稳定层「工具约定」同源省略；不用 MiniMax Anthropic 端点的服务端 `web_search`。对话 / 生图 / 语音仍 MiniMax 主线、同一把 key 不动。详见 `docs/P3-functional-design.md` §4 / §10 / §13.5。
 
 ### D5 · 人格四层 + 自我叙事六层；成长只走 7 个修订工具
 
@@ -105,6 +106,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 - **理由**：贵活与便宜活分开——心跳一天 31 次，省下一个量级，随时可把某条线改回 M4。
 - **后果**：流错 / 429 / 5xx 退避 1s→2s→4s 最多 2 次；参数错不重试，把校验错误回给模型改一次；视频 v1 不接；语音与图片走 D10。baseURL 沿用 MangoX `https://api.minimaxi.com/v1`（Q3）。
 - **P2b 追加（2026-12-18）**：路由改成按场景可在设置窗切（`chat` / `nightly` / `heartbeat`），每场景选模型 + 思考强度；模型目录 = MiniMax 官方同一端点、同一把 key 下的三只（`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`，后者是 MiniMax 官方部署，不是独立 DeepSeek API、不加 key）；默认值沿用本条的贵 / 便宜切分（对话 M4、心跳 M3.1-Flash、夜间 DeepSeek-Flash-1214）；不自动降级。详见 `docs/P2b-functional-design.md`。
+- **P3 追补（2026-12-19）**：对话 / 生图 / 语音的模型接口与 key **不切 DeepSeek**（主线仍 MiniMax）；仅联网两工具 `web.search` / `web.fetch` 走 DeepSeek 独立 Search & Fetch API（第二把可选 key `app.mangoz.deepseek / apiKey`，见 Q8 / D4）。
 
 ### D9 · 工程纪律（沿用 MangoY P0 D8；raw 未写，本文补）
 
@@ -132,7 +134,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | **P2** | 叙事与装配：六层投影 + 召回 + 夜间整理 | 她「记得你爱拿铁（seq 1536）」、每条带 seq；删投影一键重建；persona spec（宪法 + seed）落成只读文件 | 召回单测（两字词 bigram 命中）；GroundingTests（无源断言 0、inference 不升格、自己的话不算证据）；夜间整理幂等（同 day 不重跑）；重建逐表相等 |
 | **P2a** | **P2 的输入补丁（D10）**：语音输入 + 图片理解 | M 里对麦克风说一句 → 字落进草稿；贴一张报错截图她读得懂 | 识别成功即删录音 / 失败保留 / 只填草稿不发送（纯函数测）；图片落 blob sha256、账本只存引用、删 blob 显示「缺 blob」不崩；无设备 / 拒权限 / 空文本各有文案 |
 | **P2b** | **P2 的输出补丁（D8 追加）**：按场景切模型 + 思考强度（设置窗；MiniMax 官方三只 `M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`） | 设置窗每个场景（对话 / 夜间整理 / 心跳）各选一只模型、一档思考；换对话模型不影响她记得的东西 | 配置事件折 `meta.models` 且重建一致；三只同端点同一把 MiniMax key；不支持的思考档不出现；快照记 model / thinking / params，`reasoning_content` 不落账；不自动降级 |
-| **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图） | 让她查文件、跑只读命令；写先出卡、批准才做、留回执；说「画一张…」出确认卡（带单价）、批准后出图 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复）；生图（两档请求体 / 两套错误体 / 不重试 / 落 blob 不留 base64） |
+| **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图）+ `web.search` / `web.fetch` 走 DeepSeek 独立 API（可选 key，未配不发这两个 tools） | 让她查文件、跑只读命令；写先出卡、批准才做、留回执；说「画一张…」出确认卡（带单价）、批准后出图；配了 DeepSeek key 能搜网页、读网页正文 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复）；生图（两档请求体 / 两套错误体 / 不重试 / 落 blob 不留 base64）；WebToolsTests（DeepSeek 请求形状 / 未配 key 时 tools 16 项不含 web / 配了 18 项） |
 | **P4** | 唤醒与节律：WakeScheduler + 三道门 | 23:20 她自己醒来看 CI；白天有事才说；侧账一天 31 行 | 七条路全覆盖 + 负例（无主自唤醒被拒、第 6 次转确认卡）；模拟时钟走 24h：ticks 31 行、主账开口 ≤ 3、静默时段 0 开口 |
 | **P5** | 回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权 | 「今天」往下滚就是过去、点开回到 seq；承诺挂墙上；导出包带得走 | 折叠不改账（展开 = seq 原文）；scrub 单测（追加 forget + 重写卷换壳 + 清 FTS / snapshots，seq 空号保留）；导出 → 导回 roundtrip 一致；8 个状态页文案走查 |
 | **P6** | 成长与人格：onboarding + 7 修订工具 + 预算冻结 + 漂移探针 | 首启 6 题建关系（Day 1）；她通过提案长出新习惯、你点头才生效 | 冻结后自动修订 / 夜间提案全停（假模型可验）；无 evidence 提案写不进；注册表 assert 无第 8 个修订入口；5 条探针各自能红 |
@@ -183,6 +185,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | Q5 | 工程门禁沿用 MangoY P0 D8（`swift test` + `xcodebuild` + 手测，新断言先造红）？ | 直接沿用，加 `GoldenTests` | 全程 |
 | Q6 | raw 各文档末尾「还没定的」：全部先按推荐值落 v1 再调？ | 是（分卷按 64 MB、快照默认开、导出默认不带 blobs、SQLite 薄封装、周记走周一单条、月报热力先不做、朋友圈按人聚合、朋友卡确认后建档、按时间段折叠、抽检探针 + 你点有用 / 多嘴）——改哪个升 v0.3 | 各阶段 |
 | Q7 | 图片**生成**（MangoX `MiniMaxImage` 现成，双接口 `/v1/images/generations` 与 `/v1/image_generation`）要不要进 v1？ | **已拍板（2026-12-18 改口）**：进 P3，作第 33 个工具 `generate_image`——`external`、每张确认卡带预览与单价、档位归设置窗（默认最快 `fast` ¥0.025/张；最好 `best` H3 ¥0.143/张）、不自动重试、图落 `blobs/`（base64 不进上下文）；见 `docs/P3-functional-design.md` §8 | P3 |
+| Q8 | 联网能力：MiniMax 只有 Anthropic 端点的服务端 `web_search`、没有网页抓取；要不要换源？ | **已拍板（2026-12-19）**：只把 `web.search` / `web.fetch` 走 **DeepSeek 官方独立 Search & Fetch API**（`/v1/tools/search`、`/v1/tools/fetch`）；第二把可选 key 在设置窗录入（Keychain `app.mangoz.deepseek / apiKey`）；**未配 key 则请求 `tools` 不带这两个工具**（16 项；配了 18 项）；对话 / 生图 / 语音仍 MiniMax 主线不动；见 `docs/P3-functional-design.md` §4 / §10 / §13.5 | P3 |
 
 ---
 
@@ -210,3 +213,11 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | 生图（Q7 改口：P3 第 33 个工具 `generate_image`）：`/v1/images/generations` + `/v1/image_generation` 双接口、两套错误体、档位与单价 | `mangox/Agent/MiniMaxImage.swift` · `mangox/Models/ImageQuality.swift` |
 | 图片随消息（`images:[{type,data(base64),mimeType}]`） | `mangox/Agent/PiRpcTransport.swift:3495` |
 | baseURL：minimax preset = `https://api.minimaxi.com/v1` | `mangox/Models/ProviderPresets.swift:88` |
+
+**MangoY 复用出处（本机仓库 `~/Code/mangoy`）**：
+
+| 内容 | 位置 |
+|---|---|
+| 闸门 / URL 守卫 / 本地工具 | `MangoYCore/Sources/MangoYCore/Agent/{PathGate,UrlGuard,LocalTools}.swift` |
+| DeepSeek Search / Fetch 客户端（重试 `RetryPolicy` · 截断 `ToolLimits` / `TextBudget` · `SearchClient` / `FetchClient` · 错误文案） | `MangoYCore/Sources/MangoYCore/Agent/{ToolsClient,DeepSeekClient}.swift` |
+| DeepSeek 独立 API：`POST https://api.deepseek.com/v1/tools/search` / `/v1/tools/fetch`（Bearer `app.mangoz.deepseek / apiKey`，MangoZ 独立条目；不共用 mangoy 的 `cn.mangoy.secrets`） | 官方文档 `api-docs.deepseek.com/guides/search`（2026-12-19 探针，P3 §13.5） |

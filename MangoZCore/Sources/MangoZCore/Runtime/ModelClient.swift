@@ -35,16 +35,55 @@ public struct ChatImage: Equatable, Sendable {
     public var wireMIME: String { mime ?? ref.mime }
 }
 
+/// 模型发起的一次工具调用（P3.2）：`arguments` 是 JSON 字符串（分片拼接后的原样），id 用于回传 `role:"tool"`。
+public struct ModelToolCall: Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let arguments: String
+
+    public init(id: String, name: String, arguments: String) {
+        self.id = id
+        self.name = name
+        self.arguments = arguments
+    }
+
+    /// OpenAI 兼容的 `tools` 历史回传形状：`{id, type:"function", function:{name, arguments}}`。
+    public var wire: JSONValue {
+        .object([
+            "id": .string(id),
+            "type": .string("function"),
+            "function": .object([
+                "name": .string(name),
+                "arguments": .string(arguments),
+            ]),
+        ])
+    }
+}
+
 /// 一条对话消息（发给模型的形状：无图时 OpenAI 兼容 `{role, content}`；带图时请求编成多模态 parts，P2a）。
+/// P3.2 的 `toolCallID` / `toolCalls` / `reasoning` 只在请求回传与内存里用，**不进快照 / 账本**（Codable 只写旧键）。
 public struct ChatMessage: Equatable, Sendable {
     public let role: String
     public let content: String
     public let image: ChatImage?
+    public let toolCallID: String?
+    public let toolCalls: [ModelToolCall]?
+    public let reasoning: String?
 
-    public init(role: String, content: String, image: ChatImage? = nil) {
+    public init(
+        role: String,
+        content: String,
+        image: ChatImage? = nil,
+        toolCallID: String? = nil,
+        toolCalls: [ModelToolCall]? = nil,
+        reasoning: String? = nil
+    ) {
         self.role = role
         self.content = content
         self.image = image
+        self.toolCallID = toolCallID
+        self.toolCalls = toolCalls
+        self.reasoning = reasoning
     }
 
     public var imageRef: ChatImageRef? { image?.ref }
@@ -53,7 +92,8 @@ public struct ChatMessage: Equatable, Sendable {
         guard let image else { return self }
         return ChatMessage(
             role: role, content: content,
-            image: ChatImage(ref: image.ref, data: data, mime: mime)
+            image: ChatImage(ref: image.ref, data: data, mime: mime),
+            toolCallID: toolCallID, toolCalls: toolCalls, reasoning: reasoning
         )
     }
 }
@@ -72,6 +112,9 @@ extension ChatMessage: Codable {
         } else {
             image = nil
         }
+        toolCallID = nil
+        toolCalls = nil
+        reasoning = nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -92,19 +135,23 @@ public struct ModelRequest: Equatable, Sendable {
     public let thinking: ThinkingLevel?
     /// provider 固有采样参数（MiniMax 的 `{"reasoning_split":true}` 走这里）
     public let sampling: JSONValue?
+    /// P3.2：本轮可调工具的 OpenAI function 声明（空 = 不发 `tools` 字段）
+    public let tools: [JSONValue]
 
     public init(
         model: String = ModelCatalog.chat,
         messages: [ChatMessage],
         stream: Bool = false,
         thinking: ThinkingLevel? = nil,
-        sampling: JSONValue? = nil
+        sampling: JSONValue? = nil,
+        tools: [JSONValue] = []
     ) {
         self.model = model
         self.messages = messages
         self.stream = stream
         self.thinking = thinking
         self.sampling = sampling
+        self.tools = tools
     }
 }
 
@@ -116,6 +163,8 @@ public struct ModelResponse: Equatable, Sendable {
     public let requestID: String?
     /// `message.reasoning_content`：只在内存里（P3 同回合回传用），不进账本 / 快照
     public let reasoning: String?
+    /// P3.2：模型这一轮要调的工具（空 = 普通文字回复）
+    public let toolCalls: [ModelToolCall]
 
     public init(
         text: String,
@@ -123,7 +172,8 @@ public struct ModelResponse: Equatable, Sendable {
         usage: TokenUsage = TokenUsage(),
         model: String? = nil,
         requestID: String? = nil,
-        reasoning: String? = nil
+        reasoning: String? = nil,
+        toolCalls: [ModelToolCall] = []
     ) {
         self.text = text
         self.finishReason = finishReason
@@ -131,6 +181,7 @@ public struct ModelResponse: Equatable, Sendable {
         self.model = model
         self.requestID = requestID
         self.reasoning = reasoning
+        self.toolCalls = toolCalls
     }
 }
 

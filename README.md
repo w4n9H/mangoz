@@ -2,7 +2,7 @@
 
 个人助理的原生 macOS 外壳（SwiftUI + AppKit）。三代关系：MangoX（AI 工作台）→ MangoY（画布 / 知识库）→ **MangoZ（常驻个人助理）**。
 
-当前阶段：**P2 + P2a + P2b 完成；P3.1 完成（工具契约骨架 + 真 key 探针）；P3.2–P3.7 待开工**——叙事层（六层投影 + 召回 + 夜间整理）、输入补丁 P2a（语音转写进草稿 + 图片 blob 多模态理解）、请求补丁 P2b（按场景切模型 + 思考强度）；P3 = 工具注册表 + 手写 loop + 四档 effect 闸门 + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图），P3.1 已落 33 项目录（P3 启用 18）与 `ToolRegistry.assert()` 启动校验。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`、`docs/P3-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
+当前阶段：**P2 + P2a + P2b 完成；P3.1 + P3.2 完成（工具契约骨架 + 真 key 探针；SSE 流式请求层）；P3.3–P3.7 待开工**——叙事层（六层投影 + 召回 + 夜间整理）、输入补丁 P2a（语音转写进草稿 + 图片 blob 多模态理解）、请求补丁 P2b（按场景切模型 + 思考强度）；P3 = 工具注册表 + 手写 loop + 四档 effect 闸门 + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图），P3.1 已落 33 项目录（P3.1 静态启用 18 项；P3.3 起 web 2 项按 DeepSeek key 条件启用：16 / 18）与 `ToolRegistry.assert()` 启动校验。**2026-12-19 拍板（设计 v1.2，未实现）：`web.search` / `web.fetch` 改走 DeepSeek 独立 Search & Fetch API，DeepSeek key 可选（设置窗录入，Keychain `app.mangoz.deepseek / apiKey`）；未配则请求 `tools` 不带这两个工具（16 项），对话 / 生图 / 语音仍 MiniMax 主线不动**。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`、`docs/P3-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
 
 ## 构建与门禁
 
@@ -22,7 +22,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **热键**：`⌥Space` 唤出 / 收起（M 开 → 收 M；S 开 → 收 S；都没开 → 弹 S）。
 - **设置窗**：菜单栏图标右键「设置…」（⌘,），或点 S 的「还没配 key（打开设置…）」；录入 MiniMax API key 存 Keychain，状态行「已配 / 未配 / 校验失败」。
 - **运行时**：启动顺序 锁 → 修坏尾（`logs/ledger-corrupt-*`）→ 取号 → `system(start)` → 追平 SQLite 投影 → UI；退出写 `system(stop)`；第二个实例启动只激活旧实例、不写账。
-- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串，不进账本 / 日志 / 快照。
+- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串（`app.mangoz.minimax / apiKey`；P3 起可选联网工具 key `app.mangoz.deepseek / apiKey`），不进账本 / 日志 / 快照。
 - **失败口径**：无 key 不落账；网络 / 401 / 429 / 5xx / 超时 / 空回复不写 `assistant_message`，状态行显示短因、草稿保留。
 
 ## 已实现（P2 增量）
@@ -56,14 +56,14 @@ open .build-app/Build/Products/Debug/mangoz.app
 
 ## 已知限制（P2 明确不做）
 
-- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 / 生图工具 → P3（P3.1 契约骨架已落，P3.2–P3.7 待开工）；按场景切模型 / 思考强度 P2b 已完成。
+- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 / 生图工具 → P3（P3.1 契约骨架、P3.2 流式请求层已落，P3.3–P3.7 待开工）；`web.search` / `web.fetch` 按 2026-12-19 拍板改走 DeepSeek 独立 API + 设置窗可选 DeepSeek key（未配不发这两个 tools），尚未实现；按场景切模型 / 思考强度 P2b 已完成。
 - 夜间整理真 Flash 的实际输出 JSON 稳定性未实机验证（mock 覆盖解析路径，手测第 8 项可选）。
 - P2 系列不要求 UI 相关测试；本轮只跑单测 + 构建门禁。
 
 ## 已知限制（P1 明确不做）
 
 - 多模态只做语音输入与图片理解（P2a，已完成）：**没有 TTS / 语音时刻 / 音色 / 视频 / 实时通话**；生图是 P3 的 `generate_image`（设计草案 §8，尚未实现）。
-- 模型调用为非流式；叙事层 UI 之外的工具 / 审批属 P3+。
+- 模型调用：P3.2 已落 SSE 流式请求层（`MiniMaxClient.stream(_:onDelta:)` + `SSEParser` + 流式重试），当前 UI 回合仍走原有非流式 `complete`，流式 loop 待 P3.4 装配；叙事层 UI 之外的工具 / 审批属 P3+。
 - 钉住状态只在本次展开有效，关面板即复位；不记窗口位置。
 - 悬停 450 ms 滑出、菜单栏角标、明暗主题跟随均未做（P7）。
 - 手测钩子（仅在 DEBUG 且显式设环境变量时生效）：`MANGOZ_SHOW_S=1` / `MANGOZ_SHOW_M=1` / `MANGOZ_SHOW_SETTINGS=1`、`MANGOZ_HOME=<dir>`、`MANGOZ_SKIP_KEYCHAIN=1`（跳过钥匙串读取，便于截图）、`MANGOZ_PERSONA_DIR=<dir>`（读临时 persona 目录）、`MANGOZ_RUN_NIGHTLY=1`（启动后强制跑一次夜间整理）。
