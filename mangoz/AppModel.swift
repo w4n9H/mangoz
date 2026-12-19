@@ -26,16 +26,37 @@ final class AppModel: ObservableObject {
     @Published private(set) var keyRejected = false
     /// 三场景路由（P2b）：从投影 meta.models 读回，设置窗改动即写配置事件折库
     @Published private(set) var routes: ModelRoutes = .defaults
+    /// P3.7：审批 / 问询卡（投影 `approvals` 全量，按 requested_seq 升序）
+    @Published private(set) var approvals: [ProjectedApproval] = []
+    /// P3.7：账本事件（M 时间流工具折叠行只用 `tool_call` / `tool_result`）
+    @Published private(set) var feedEvents: [LedgerEvent] = []
+    /// P3.7：设置窗「生图」档位（`meta.image`，缺省 fast）
+    @Published private(set) var imageQuality: ImageQuality = .fast
+    /// P3.7：设置窗「工作区」根列表（`meta.workspace`，缺省三目录存在者）
+    @Published private(set) var workspaceRoots: [URL] = []
+    /// P3.7：DeepSeek key 是否已配（只看钥匙串有无，不校验）
+    @Published private(set) var deepSeekKeyConfigured = false
+    /// P3.7：S「去看」→ 打开 M 并滚到这张卡
+    @Published private(set) var focusCardID: String?
+    @Published private(set) var focusCardTick = 0
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
+    private var approvalCenter: ApprovalCenter?
     private var rootURL: URL?
     private var nightly: NightlyOrganizer?
     private var booted = false
+    private var approvalRefreshTask: Task<Void, Never>?
+    private var sendAppended = false
     /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
     private(set) var persona: PersonaSpec?
 
     var isWriting: Bool { status == .writing }
+
+    /// S 小窗「等你确认」行用的摘要（无未决卡为 nil）
+    var pendingSummary: PendingSummary? {
+        ToolFeed.pendingSummary(from: approvals)
+    }
 
     /// 启动门没过 / 锁被占时没有 session：退出不走异步 shutdown（P2 §8.6）
     var hasOpenSession: Bool { session != nil }
@@ -106,13 +127,27 @@ final class AppModel: ObservableObject {
             self.session = session
             SpeechAssetPolicy.cleanupOnBoot(directory: AppPaths.speechCacheDirectory(root: root))
             let client = MiniMaxClient(apiKeyProvider: { MiniMaxKeychain.readAPIKey() })
+            #if DEBUG
+            // 手测过期用：MANGOZ_APPROVAL_TTL=秒（不改正式包）
+            let envTTL = ProcessInfo.processInfo.environment["MANGOZ_APPROVAL_TTL"]
+                .flatMap { TimeInterval($0) }
+            let ttl = envTTL.map { $0 > 0 ? $0 : ApprovalCenter.defaultTTL } ?? ApprovalCenter.defaultTTL
+            #else
+            let ttl = ApprovalCenter.defaultTTL
+            #endif
+            let center = ApprovalCenter(
+                writer: session.writer, reader: session.reader, projector: session.projector,
+                ttl: ttl
+            )
+            approvalCenter = center
             runtime = AgentRuntime(
                 root: root,
                 writer: session.writer,
                 projector: session.projector,
                 model: client,
                 persona: persona,
-                recall: SQLiteRecallIndex(projector: session.projector)
+                recall: SQLiteRecallIndex(projector: session.projector),
+                approvalCenter: center
             )
             nightly = NightlyOrganizer(
                 root: root,
@@ -121,9 +156,13 @@ final class AppModel: ObservableObject {
                 projector: session.projector,
                 model: client
             )
+            // P3.7：启动补过期（合盖 / 退出期间到期的卡）+ 周期扫描 60 s
+            _ = try? await center.reconcileExpired()
+            await center.startExpiryTimer()
             refreshFromProjection()
             refreshKeyPresence()
             status = keyMissing() ? .missingKey : .idle
+            startApprovalRefreshTimer()
             scheduleNightlyAfterBoot()
             return .ready
         } catch let error as InstanceLockError {
@@ -179,8 +218,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 正常退出：追加 system(stop)、关库、放锁。
+    /// 正常退出：停定时器、追加 system(stop)、关库、放锁。
     func shutdown() async {
+        approvalRefreshTask?.cancel()
+        approvalRefreshTask = nil
+        if let approvalCenter {
+            await approvalCenter.stopExpiryTimer()
+        }
+        approvalCenter = nil
         guard let session else { return }
         self.session = nil
         runtime = nil
@@ -188,6 +233,22 @@ final class AppModel: ObservableObject {
             _ = try await session.shutdown()
         } catch {
             NSLog("MangoZ shutdown failed: \(error)")
+        }
+    }
+
+    /// 有未决卡时每 10 s 重读一次投影（ApprovalCenter 的 60 s 定时器补写 expired 后让界面跟上）。
+    private func startApprovalRefreshTimer() {
+        approvalRefreshTask?.cancel()
+        approvalRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if Task.isCancelled { break }
+                guard let self else { break }
+                if self.approvals.contains(where: { $0.status == ApprovalStatus.requested.rawValue }) {
+                    _ = try? await self.approvalCenter?.reconcileExpired()
+                    self.refreshFromProjection()
+                }
+            }
         }
     }
 
@@ -206,9 +267,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 发一句（可带一张待发图）：成功返回 true（调用方清草稿与图），失败返回 false（草稿与图保留）。
+    /// 发一句（可带一张待发图 / 可带回问询卡的 `ask_id`）：成功返回 true（调用方清草稿与图），失败返回 false。
     @discardableResult
-    func send(_ text: String, channel: String, image: PendingImage? = nil) async -> Bool {
+    func send(
+        _ text: String, channel: String, image: PendingImage? = nil,
+        answeringAsk: String? = nil
+    ) async -> Bool {
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasText || image != nil else { return false }
         guard let runtime else {
@@ -222,17 +286,33 @@ final class AppModel: ObservableObject {
             return false
         }
         status = .writing
+        sendAppended = false
         do {
-            _ = try await runtime.send(text, channel: channel, image: image) { [weak self] in
+            let result = try await runtime.send(
+                text, channel: channel, image: image, answeringAsk: answeringAsk
+            ) { [weak self] in
                 // user_message 已落账并折进投影：M 立刻显示用户那句，再等回复
+                self?.sendAppended = true
                 self?.refreshFromProjection()
             }
+            // 出卡即停（pendingApprovalID != nil）或正常回复：状态回 idle，让投影刷新出卡 / 回复
+            _ = result
             keyRejected = false
             hasStoredKey = true
             status = .idle
             refreshFromProjection()
             scheduleNightlyIfDue()
             return true
+        } catch let error as AgentRuntimeError {
+            if error == .cancelled {
+                // 用户点了停止：账本只留到已落的事件，状态回 idle，不显示 failed
+                status = .idle
+                refreshFromProjection()
+                return sendAppended
+            }
+            status = .failed(error.description)
+            refreshFromProjection()
+            return false
         } catch let error as ModelClientError {
             if error == .missingKey { hasStoredKey = false }
             if case .unauthorized = error { keyRejected = true }
@@ -244,6 +324,75 @@ final class AppModel: ObservableObject {
             refreshFromProjection()
             return false
         }
+    }
+
+    /// 停止当前回合（P3.7 停止钮）：取消运行中的 Task，状态立刻回 idle。
+    func stop() {
+        guard let runtime else { return }
+        Task { await runtime.cancelCurrentTurn() }
+        if status == .writing {
+            status = .idle
+            refreshFromProjection()
+        }
+    }
+
+    // MARK: - 异步卡动作（P3.7）
+
+    /// 批准：写 `approval(approved)` → 投影刷新（卡变结论）→ `runApproved` 新回合执行 + 回话。
+    func approve(_ approvalID: String) {
+        guard let center = approvalCenter else { return }
+        Task { @MainActor in
+            do {
+                _ = try await center.approve(approvalID)
+                refreshFromProjection()
+                guard let runtime else {
+                    status = .idle
+                    return
+                }
+                status = .writing
+                _ = try await runtime.runApproved(approvalID: approvalID)
+                keyRejected = false
+                hasStoredKey = true
+                status = .idle
+                refreshFromProjection()
+                scheduleNightlyIfDue()
+            } catch let error as AgentRuntimeError {
+                status = error == .cancelled ? .idle : .failed(error.description)
+                refreshFromProjection()
+            } catch let error as ApprovalCenterError {
+                NSLog("MangoZ approve failed: \(error.description)")
+                refreshFromProjection()
+            } catch let error as ModelClientError {
+                if error == .missingKey { hasStoredKey = false }
+                if case .unauthorized = error { keyRejected = true }
+                status = error == .missingKey ? .missingKey : .failed(error.shortReason)
+                refreshFromProjection()
+            } catch {
+                status = .failed(Self.shortReason(error))
+                refreshFromProjection()
+            }
+        }
+    }
+
+    /// 拒绝：只写 `approval(rejected)`，不执行、不请求模型。
+    func reject(_ approvalID: String) {
+        guard let center = approvalCenter else { return }
+        Task { @MainActor in
+            do {
+                _ = try await center.reject(approvalID)
+            } catch let error as ApprovalCenterError {
+                NSLog("MangoZ reject failed: \(error.description)")
+            } catch {
+                NSLog("MangoZ reject failed: \(error)")
+            }
+            refreshFromProjection()
+        }
+    }
+
+    /// 回答问询卡：发一条带 `ask_id` 的 `user_message`（同一套 send 回合）。
+    @discardableResult
+    func answerAsk(_ askID: String, text: String) async -> Bool {
+        await send(text, channel: "m", answeringAsk: askID)
     }
 
     /// 保存 key 进钥匙串（空串拒绝）。成功返回 true，并把「还没配 key / 校验失败」状态复位。
@@ -268,10 +417,110 @@ final class AppModel: ObservableObject {
     }
 
     func refreshKeyPresence() {
+        refreshDeepSeekPresence()
         #if DEBUG
         if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return }
         #endif
         hasStoredKey = MiniMaxKeychain.readAPIKey() != nil
+    }
+
+    /// DeepSeek key 只看钥匙串有无（不校验；只用于 web.search / web.fetch；不写账本 / 快照）。
+    func refreshDeepSeekPresence() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return }
+        #endif
+        deepSeekKeyConfigured = DeepSeekKeychain.readAPIKey() != nil
+    }
+
+    /// 保存 DeepSeek key（空串拒绝）：只进钥匙串，不写账本；下一回合生效。
+    @discardableResult
+    func saveDeepSeekKey(_ raw: String) -> Bool {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return false }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" {
+            deepSeekKeyConfigured = true
+            return true
+        }
+        #endif
+        do {
+            try DeepSeekKeychain.saveAPIKey(key)
+            deepSeekKeyConfigured = true
+            return true
+        } catch {
+            NSLog("MangoZ save DeepSeek key failed: \(error)")
+            return false
+        }
+    }
+
+    /// 清除 DeepSeek key：删钥匙串条目；下一回合 `tools` 回 16 项（不写账本）。
+    func clearDeepSeekKey() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" {
+            deepSeekKeyConfigured = false
+            return
+        }
+        #endif
+        do {
+            try DeepSeekKeychain.clearAPIKey()
+            deepSeekKeyConfigured = false
+        } catch {
+            NSLog("MangoZ clear DeepSeek key failed: \(error)")
+        }
+    }
+
+    /// 设置窗改「生图」档位：乐观更新 → 追加 `system(config, key:"image")` → 折库；失败回滚。
+    func setImageQuality(_ quality: ImageQuality) async -> String? {
+        guard quality != imageQuality else { return nil }
+        guard let session else { return "还没准备好，稍后再试" }
+        let previous = imageQuality
+        imageQuality = quality
+        do {
+            let event = try await session.writer.appendSystemConfig(
+                key: "image", value: ImageQualityConfig(quality: quality).json
+            )
+            try session.projector.apply(event)
+            imageQuality = ImageQualityConfig.load(projector: session.projector).quality
+            return nil
+        } catch {
+            if imageQuality == quality { imageQuality = previous }
+            NSLog("MangoZ save image quality failed: \(error)")
+            return "没存上：\(Self.shortReason(error))"
+        }
+    }
+
+    /// 设置窗改「工作区」根列表：乐观更新 → 追加 `system(config, key:"workspace")` → 折库；失败回滚。
+    /// 允许 0 个根（读全 denied、写全确认）。
+    func setWorkspaceRoots(_ roots: [URL]) async -> String? {
+        let next = WorkspaceConfig(roots: roots)
+        let current = WorkspaceConfig(roots: workspaceRoots)
+        guard next.roots != current.roots else { return nil }
+        guard let session else { return "还没准备好，稍后再试" }
+        let previous = workspaceRoots
+        workspaceRoots = next.roots
+        do {
+            let event = try await session.writer.appendSystemConfig(
+                key: "workspace", value: next.json
+            )
+            try session.projector.apply(event)
+            workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
+            return nil
+        } catch {
+            if workspaceRoots == next.roots { workspaceRoots = previous }
+            NSLog("MangoZ save workspace failed: \(error)")
+            return "没存上：\(Self.shortReason(error))"
+        }
+    }
+
+    /// S「去看」：请 M 滚到这张卡（M 监听 `focusCardTick` / 读 `focusCardID`）。
+    func requestCardScroll(to id: String) {
+        focusCardID = id
+        focusCardTick &+= 1
+    }
+
+    /// 普通打开 M（不是「去看」）：清掉上次的卡片定位，避免 onAppear 又滚回旧卡。
+    func clearCardFocus() {
+        focusCardID = nil
     }
 
     private func applyKeySaved() {
@@ -311,6 +560,10 @@ final class AppModel: ObservableObject {
     func refreshFromProjection() {
         guard let session else { return }
         routes = ModelRoutes.load(projector: session.projector)
+        approvals = (try? session.projector.approvals()) ?? []
+        feedEvents = (try? session.reader.readAll()) ?? []
+        imageQuality = ImageQualityConfig.load(projector: session.projector).quality
+        workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
         let rows = (try? session.projector.messages()) ?? []
         messages = rows
         if let last = rows.last(where: { $0.role == "assistant" }) {

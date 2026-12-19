@@ -1,4 +1,5 @@
 import SwiftUI
+import MangoZCore
 
 /// S 菜单栏小窗（322 pt，对齐 `docs/raw/mangoz-ui-prototype-v0.2.html` `.s-pop`）。
 /// 顶部状态行 · 她最近一句 · 输入行 · 底部（静音占位 / 展开 M →）。P1 无「等你确认」条目。
@@ -6,6 +7,8 @@ struct SView: View {
     @EnvironmentObject private var model: AppModel
     let onExpandM: () -> Void
     let onOpenSettings: () -> Void
+    /// P3.7：点「等你确认」行的「去看」→ 打开 M 并滚到最早到期的卡
+    let onReviewPending: () -> Void
     @State private var draft = ""
     @State private var sendHovered = false
     @FocusState private var inputFocused: Bool
@@ -19,6 +22,9 @@ struct SView: View {
             header
             if let reply = model.lastReply {
                 replyLine(reply)
+            }
+            if let pending = model.pendingSummary {
+                pendingLine(pending)
             }
             inputRow
             footer
@@ -86,6 +92,50 @@ struct SView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// P3.7：未决卡摘要行（在回复行下、输入行上）——不放批准 / 拒绝按钮，只指路去 M。
+    private func pendingLine(_ pending: PendingSummary) -> some View {
+        HStack(spacing: 6) {
+            Text("等你确认")
+                .font(ZTheme.mono(9, .semibold))
+                .foregroundStyle(Color(hex: 0x8B521F))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(hex: 0xC97B3F, opacity: 0.16))
+                )
+            Text("· \(pending.title)")
+                .font(ZTheme.sans(11, .medium))
+                .foregroundStyle(Color(hex: 0x8B521F))
+                .lineLimit(1)
+            if pending.count > 1 {
+                Text("还有 \(pending.count - 1) 件")
+                    .font(ZTheme.sans(10))
+                    .foregroundStyle(ZTheme.amber)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Spacer(minLength: 4)
+            Button(action: onReviewPending) {
+                Text("去看")
+                    .font(ZTheme.sans(10.5, .semibold))
+                    .underline()
+                    .foregroundStyle(ZTheme.amber)
+            }
+            .buttonStyle(.plain)
+            .help("在 M 面板看这张卡")
+            .accessibilityLabel("去看待确认的卡")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(hex: 0xC97B3F, opacity: 0.10))
+        )
+        .padding(.top, model.lastReply == nil ? 7 : 0)
+        .padding(.bottom, 8)
+    }
+
     private var inputRow: some View {
         HStack(spacing: 6) {
             TextField(
@@ -124,7 +174,7 @@ struct SView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(inputFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1)
         )
-        .padding(.top, model.lastReply == nil ? 9 : 0)
+        .padding(.top, model.lastReply == nil && model.pendingSummary == nil ? 9 : 0)
     }
 
     private var footer: some View {

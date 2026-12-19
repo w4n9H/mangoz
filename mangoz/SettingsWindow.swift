@@ -23,9 +23,13 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private func makeWindow() {
         let root = AnyView(SettingsView().environmentObject(model))
         let host = NSHostingView(rootView: root)
-        let size = NSSize(width: 460, height: 364)
+        // P3.7：内容高随区块 / 工作区行数（约 600–760）；不截断
+        host.layoutSubtreeIfNeeded()
+        let fitted = host.fittingSize
+        let width = max(460, fitted.width)
+        let height = min(max(fitted.height, 600), 760)
         let win = NSWindow(
-            contentRect: NSRect(origin: .zero, size: size),
+            contentRect: NSRect(origin: .zero, size: NSSize(width: width, height: height)),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false

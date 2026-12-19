@@ -2,7 +2,7 @@
 
 个人助理的原生 macOS 外壳（SwiftUI + AppKit）。三代关系：MangoX（AI 工作台）→ MangoY（画布 / 知识库）→ **MangoZ（常驻个人助理）**。
 
-当前阶段：**P2 + P2a + P2b 完成；P3.1 + P3.2 + P3.3 + P3.4 + P3.5 + P3.6 完成（工具契约骨架 + 真 key 探针；SSE 流式请求层；闸门 + 本地 / shell / 后台任务 / DeepSeek Web / 读自己工具 + 投影 v3；手写 200 步工具 loop + 取消 + 上下文装配 + `UsageMeter`；异步卡 Core：`ApprovalCenter` + `runApproved` + `ask` 问询卡 / 回答进上下文；生图执行体 `ImageGenTool`：两档两接口 / 不重试 / 解码验图 / `BlobStore.put` / 回执 + blob）；P3.7 待开工**——叙事层（六层投影 + 召回 + 夜间整理）、输入补丁 P2a（语音转写进草稿 + 图片 blob 多模态理解）、请求补丁 P2b（按场景切模型 + 思考强度）；P3 = 工具注册表 + 手写 loop + 四档 effect 闸门 + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图），P3.1 已落 33 项目录（P3.1 静态启用 18 项；P3.3 起 web 2 项按 DeepSeek key 条件启用：16 / 18）与 `ToolRegistry.assert()` 启动校验。**2026-12-19 拍板：`web.search` / `web.fetch` 改走 DeepSeek 独立 Search & Fetch API，DeepSeek key 可选（Keychain `app.mangoz.deepseek / apiKey`，设置窗录入留 P3.7）；未配则请求 `tools` 不带这两个工具（16 项），对话 / 生图 / 语音仍 MiniMax 主线不动（P3.3 已落 `DeepSeekKeychain` / `WebTools` 与条件启用）**。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`、`docs/P3-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
+当前阶段：**P2 + P2a + P2b 完成；P3.1 + P3.2 + P3.3 + P3.4 + P3.5 + P3.6 + P3.7 完成（工具契约骨架 + 真 key 探针；SSE 流式请求层；闸门 + 本地 / shell / 后台任务 / DeepSeek Web / 读自己工具 + 投影 v3；手写 200 步工具 loop + 取消 + 上下文装配 + `UsageMeter`；异步卡 Core：`ApprovalCenter` + `runApproved` + `ask` 问询卡 / 回答进上下文；生图执行体 `ImageGenTool`：两档两接口 / 不重试 / 解码验图 / `BlobStore.put` / 回执 + blob；UI 与收尾：`ToolFeed` + `AppModel` 接新 loop / 审批与问询卡操作 / 停止钮 / 设置窗 DeepSeek key + 生图 + 工作区、S「等你确认」行、M 工具折叠行 + 卡 + 生图缩略图 + 停止钮）**——叙事层（六层投影 + 召回 + 夜间整理）、输入补丁 P2a（语音转写进草稿 + 图片 blob 多模态理解）、请求补丁 P2b（按场景切模型 + 思考强度）；P3 = 工具注册表 + 手写 loop + 四档 effect 闸门 + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图），P3.1 已落 33 项目录（P3.1 静态启用 18 项；P3.3 起 web 2 项按 DeepSeek key 条件启用：16 / 18）与 `ToolRegistry.assert()` 启动校验。**2026-12-19 拍板：`web.search` / `web.fetch` 改走 DeepSeek 独立 Search & Fetch API，DeepSeek key 可选（Keychain `app.mangoz.deepseek / apiKey`，设置窗已录入）；未配则请求 `tools` 不带这两个工具（16 项），对话 / 生图 / 语音仍 MiniMax 主线不动（P3.3 已落 `DeepSeekKeychain` / `WebTools` 与条件启用，P3.7 已接设置窗）**。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`、`docs/P3-functional-design.md`，P0 见 `docs/P0-functional-design.md`。
 
 ## 构建与门禁
 
@@ -20,7 +20,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **S 小窗**：菜单栏图标左键弹出；状态行（在的 / 在写… / 没连上模型：<短因> / 还没配 key / 离线）+ 最近一句 + 输入发送；点外面 / ESC 收起。
 - **M 面板**：宽 360 pt、高 500–660 pt 贴右缘；历史消息（按日分隔、用户右绿泡 / AI 左白泡 + 时间）、输入条、钉住、› / ESC / 点外面 / 30 s 闲置缩回；右缘窄标签与 S 的「展开 M →」可打开。
 - **热键**：`⌥Space` 唤出 / 收起（M 开 → 收 M；S 开 → 收 S；都没开 → 弹 S）。
-- **设置窗**：菜单栏图标右键「设置…」（⌘,），或点 S 的「还没配 key（打开设置…）」；录入 MiniMax API key 存 Keychain，状态行「已配 / 未配 / 校验失败」。
+- **设置窗**：菜单栏图标右键「设置…」（⌘,），或点 S 的「还没配 key（打开设置…）」；录入 MiniMax API key 存 Keychain，状态行「已配 / 未配 / 校验失败」；P3.7 起下方还有「DeepSeek API key（可选 · 联网搜索 / 读网页）」（保存 / 清除 / 已配未配状态，只进钥匙串）、「生图」档位（最快 `image-01` / 最好 H3，写 `meta.image`）、「工作区」根列表（× 移除 / NSOpenPanel 加入，写 `meta.workspace`，可 0 个）与「模型与思考」三场景下拉。
 - **运行时**：启动顺序 锁 → 修坏尾（`logs/ledger-corrupt-*`）→ 取号 → `system(start)` → 追平 SQLite 投影 → UI；退出写 `system(stop)`；第二个实例启动只激活旧实例、不写账。
 - **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串（`app.mangoz.minimax / apiKey`；P3 起可选联网工具 key `app.mangoz.deepseek / apiKey`），不进账本 / 日志 / 快照。
 - **失败口径**：无 key 不落账；网络 / 401 / 429 / 5xx / 超时 / 空回复不写 `assistant_message`，状态行显示短因、草稿保留。
@@ -56,14 +56,14 @@ open .build-app/Build/Products/Debug/mangoz.app
 
 ## 已知限制（P2 明确不做）
 
-- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 / 生图工具 → P3（P3.1 契约骨架、P3.2 流式请求层、P3.3 闸门 + 本地 / shell / job / Web / 读自己工具 + DeepSeek key / 投影 v3、P3.4 手写 200 步 loop + 取消 + 装配 + `UsageMeter`、P3.5 异步卡 Core：`ApprovalCenter` + `runApproved` + `ask` 问询卡已落、P3.6 生图执行体 `ImageGenTool` 已落；P3.7 待开工）；`web.search` / `web.fetch` 走 DeepSeek 独立 API，按 DeepSeek key 条件启用（未配不发这两个 tools；设置窗 UI 留 P3.7）；按场景切模型 / 思考强度 P2b 已完成。
+- 叙事层 UI（layers 按钮、朋友抽屉、承诺卡、状态页）与 `scrub` 硬删 → P5；工具 / 审批 / 生图工具 → P3（P3.1 契约骨架、P3.2 流式请求层、P3.3 闸门 + 本地 / shell / job / Web / 读自己工具 + DeepSeek key / 投影 v3、P3.4 手写 200 步 loop + 取消 + 装配 + `UsageMeter`、P3.5 异步卡 Core：`ApprovalCenter` + `runApproved` + `ask` 问询卡、P3.6 生图执行体 `ImageGenTool`、P3.7 UI 接线：S / M 卡与折叠行 / 停止钮 / 设置窗三块，已全部完成）；`web.search` / `web.fetch` 走 DeepSeek 独立 API，按 DeepSeek key 条件启用（未配不发这两个 tools，设置窗 P3.7 已接）；按场景切模型 / 思考强度 P2b 已完成。
 - 夜间整理真 Flash 的实际输出 JSON 稳定性未实机验证（mock 覆盖解析路径，手测第 8 项可选）。
 - P2 系列不要求 UI 相关测试；本轮只跑单测 + 构建门禁。
 
 ## 已知限制（P1 明确不做）
 
-- 多模态只做语音输入与图片理解（P2a，已完成）：**没有 TTS / 语音时刻 / 音色 / 视频 / 实时通话**；生图是 P3 的 `generate_image`（设计 §8，执行体 P3.6 已落；UI 留 P3.7）。
-- 模型调用：P3.2 已落 SSE 流式请求层（`MiniMaxClient.stream(_:onDelta:)` + `SSEParser` + 流式重试），P3.3 已落工具闸门 / 本地 / Web / 读自己工具与投影 v3，P3.4 已落手写工具 loop（默认 200 步上限 / 10 min 墙钟 / 绕圈 3 次 / 只读 ≤4 并发写串行 / 单条 4k 截断 / `<untrusted>` / 出卡即停 / `cancelCurrentTurn` 取消）+ `ContextAssembler` 七块（工具约定 + 最近工具结果 + 挂着的卡）+ `SnapshotDocument.tools_digest` + `UsageMeter`（ask 2 次/天）；P3.5 已落异步卡 Core（`ApprovalCenter`：30 min 过期 / 启动补过期 / 24h 拒绝记忆 / `receipt_id`；`runApproved` 批准后新回合执行一次 + 回执 + 模型带回执回复；`ask` 问询卡 2 次/天 + 同题去重 + 回答 `user_message.ask_id` 进下一轮上下文 `【你回答的问题】`）；P3.6 已落生图执行体（`ImageGenTool` 两档两接口 / 不重试 / 解码验图 / `BlobStore.put` / 回执 + blob；`generate_image` 确认卡预览按 `meta.image` 现算；`UsageMeter` 记张数与人民币金额）；当前 UI 回合仍走原有非流式 `complete`（未接入新 loop），UI 审批 / 问询卡 / 生图缩略图与停止钮接线待 P3.7。
+- 多模态只做语音输入与图片理解（P2a，已完成）：**没有 TTS / 语音时刻 / 音色 / 视频 / 实时通话**；生图是 P3 的 `generate_image`（设计 §8，执行体 P3.6 / UI P3.7 已落）。
+- 模型调用：P3.2 已落 SSE 流式请求层（`MiniMaxClient.stream(_:onDelta:)` + `SSEParser` + 流式重试），P3.3 已落工具闸门 / 本地 / Web / 读自己工具与投影 v3，P3.4 已落手写工具 loop（默认 200 步上限 / 10 min 墙钟 / 绕圈 3 次 / 只读 ≤4 并发写串行 / 单条 4k 截断 / `<untrusted>` / 出卡即停 / `cancelCurrentTurn` 取消）+ `ContextAssembler` 七块（工具约定 + 最近工具结果 + 挂着的卡）+ `SnapshotDocument.tools_digest` + `UsageMeter`（ask 2 次/天）；P3.5 已落异步卡 Core（`ApprovalCenter`：30 min 过期 / 启动补过期 / 24h 拒绝记忆 / `receipt_id`；`runApproved` 批准后新回合执行一次 + 回执 + 模型带回执回复；`ask` 问询卡 2 次/天 + 同题去重 + 回答 `user_message.ask_id` 进下一轮上下文 `【你回答的问题】`）；P3.6 已落生图执行体（`ImageGenTool` 两档两接口 / 不重试 / 解码验图 / `BlobStore.put` / 回执 + blob；`generate_image` 确认卡预览按 `meta.image` 现算；`UsageMeter` 记张数与人民币金额）；P3.7 已落 UI 接线与收尾（`ToolFeed` 折叠行 / 卡只读投影、S「等你确认 · 去看」、M 工具折叠行 + 审批 / 问询卡 + 生图缩略图 + 停止钮、设置窗 DeepSeek key / 生图 / 工作区三块；`AppModel` 回合改走新 loop（`send` / `runApproved` / `stop` 取消），审批 / 拒绝 / 问询回答与 `ApprovalCenter` 接线）。
 - 钉住状态只在本次展开有效，关面板即复位；不记窗口位置。
 - 悬停 450 ms 滑出、菜单栏角标、明暗主题跟随均未做（P7）。
 - 手测钩子（仅在 DEBUG 且显式设环境变量时生效）：`MANGOZ_SHOW_S=1` / `MANGOZ_SHOW_M=1` / `MANGOZ_SHOW_SETTINGS=1`、`MANGOZ_HOME=<dir>`、`MANGOZ_SKIP_KEYCHAIN=1`（跳过钥匙串读取，便于截图）、`MANGOZ_PERSONA_DIR=<dir>`（读临时 persona 目录）、`MANGOZ_RUN_NIGHTLY=1`（启动后强制跑一次夜间整理）。

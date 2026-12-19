@@ -20,6 +20,12 @@ struct MView: View {
     @State private var intakeMessage: String?
     @State private var dropTargeted = false
     @State private var draftFromVoice = false
+    /// P3.7：展开的工具折叠行（`tool_result.seq`）
+    @State private var expandedTools: Set<Int64> = []
+    /// P3.7：点过「放着不管」本地折叠的卡（不改账本，卡仍未决）
+    @State private var collapsedCards: Set<String> = []
+    /// P3.7：点问询卡「自己写…」后，下一条发的消息带这张卡的 `ask_id`
+    @State private var answeringAskID: String?
 
     private static let maxBubbleWidth: CGFloat = ZLayout.mBubbleMaxWidth
 
@@ -79,6 +85,13 @@ struct MView: View {
         .onChange(of: model.focusTick) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
                 composerBridge.focus()
+            }
+        }
+        .onChange(of: model.approvals) { _, _ in
+            // 已决的卡不再挂在「回答这张卡」状态上
+            if let askID = answeringAskID,
+               !model.approvals.contains(where: { $0.id == askID && $0.status == ApprovalStatus.requested.rawValue }) {
+                answeringAskID = nil
             }
         }
     }
@@ -158,7 +171,7 @@ struct MView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    let rows = streamRows()
+                    let rows = feedEntries()
                     if rows.isEmpty {
                         DayLine(day: TimeText.dayLine(fromISO: nil))
                         Text("今天还没有聊过")
@@ -172,6 +185,11 @@ struct MView: View {
                                 DayLine(day: day)
                             case .message(let message):
                                 messageRow(message)
+                            case .tool(let tool):
+                                toolRow(tool)
+                            case .card(let card):
+                                cardRow(card)
+                                    .id("card-\(card.id)")
                             }
                         }
                     }
@@ -187,10 +205,23 @@ struct MView: View {
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onAppear { scrollToBottom(proxy, animated: false) }
+            .onAppear {
+                if let id = model.focusCardID {
+                    scrollToCard(proxy, id: id, animated: false)
+                } else {
+                    scrollToBottom(proxy, animated: false)
+                }
+            }
             .onChange(of: model.messages.count) { _, _ in scrollToBottom(proxy, animated: true) }
+            .onChange(of: model.feedEvents.count) { _, _ in scrollToBottom(proxy, animated: true) }
+            .onChange(of: model.approvals) { _, _ in scrollToBottom(proxy, animated: true) }
             .onChange(of: model.isWriting) { _, _ in scrollToBottom(proxy, animated: true) }
             .onChange(of: model.focusTick) { _, _ in scrollToBottom(proxy, animated: false) }
+            .onChange(of: model.focusCardTick) { _, _ in
+                if let id = model.focusCardID {
+                    scrollToCard(proxy, id: id, animated: true)
+                }
+            }
         }
     }
 
@@ -206,18 +237,43 @@ struct MView: View {
         }
     }
 
-    private func streamRows() -> [StreamRow] {
-        var rows: [StreamRow] = []
-        var lastDay: String?
-        for message in model.messages {
-            let day = TimeText.dayLine(fromISO: message.ts)
-            if day != lastDay {
-                rows.append(StreamRow(id: "day-\(rows.count)", kind: .day(day)))
-                lastDay = day
+    /// S「去看」→ 滚到最早到期的卡（等布局完成后）。
+    private func scrollToCard(_ proxy: ScrollViewProxy, id: String, animated: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            if animated {
+                withAnimation(.easeOut(duration: 0.24)) {
+                    proxy.scrollTo("card-\(id)", anchor: .center)
+                }
+            } else {
+                proxy.scrollTo("card-\(id)", anchor: .center)
             }
-            rows.append(StreamRow(id: "msg-\(message.seq)", kind: .message(message)))
         }
-        return rows
+    }
+
+    /// 时间流：消息 + 工具折叠行 + 卡（P3.7 `ToolFeed.items` 合并；挂起那步只由卡表达）。
+    private func feedEntries() -> [FeedEntry] {
+        let items = ToolFeed.items(
+            events: model.feedEvents, messages: model.messages, approvals: model.approvals
+        )
+        var entries: [FeedEntry] = []
+        var lastDay: String?
+        for item in items {
+            switch item {
+            case .message(let message):
+                let day = TimeText.dayLine(fromISO: message.ts)
+                if day != lastDay {
+                    entries.append(FeedEntry(id: "day-\(entries.count)", kind: .day(day)))
+                    lastDay = day
+                }
+                entries.append(FeedEntry(id: "msg-\(message.seq)", kind: .message(message)))
+            case .tool(let row):
+                if row.isPending { continue }
+                entries.append(FeedEntry(id: "tool-\(row.seq)", kind: .tool(row)))
+            case .card(let card):
+                entries.append(FeedEntry(id: "card-\(card.id)", kind: .card(card)))
+            }
+        }
+        return entries
     }
 
     @ViewBuilder
@@ -320,12 +376,390 @@ struct MView: View {
             .help("账本第 \(message.seq) 行")
     }
 
+    // MARK: - 工具折叠行 / 审批与问询卡（P3.7）
+
+    private static let cardTagColor = Color(hex: 0x8B521F)
+    private static let cardAmberSoft = Color(hex: 0xC97B3F, opacity: 0.14)
+
+    private func toolRow(_ row: ToolFeedRow) -> some View {
+        let expanded = expandedTools.contains(row.seq)
+        let detail = row.detailText
+        return VStack(alignment: .leading, spacing: 4) {
+            if row.failed {
+                Text(row.message ?? row.title)
+                    .font(ZTheme.sans(10.5, .medium))
+                    .foregroundStyle(ZTheme.amber)
+                    .lineLimit(expanded ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Button {
+                    guard !detail.isEmpty else { return }
+                    toggleTool(row.seq)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if !detail.isEmpty {
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 7, weight: .semibold))
+                                .foregroundStyle(ZTheme.muted.opacity(0.8))
+                                .frame(width: 8, alignment: .center)
+                        }
+                        Text(row.title)
+                            .font(ZTheme.sans(10.5))
+                            .foregroundStyle(
+                                row.status == .cancelled ? ZTheme.muted.opacity(0.75) : ZTheme.muted
+                            )
+                            .lineLimit(expanded ? nil : 2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(detail.isEmpty)
+                .help(detail.isEmpty ? row.title : "点开看参数与结果")
+                .accessibilityLabel(row.title)
+            }
+            if row.failed, !detail.isEmpty {
+                Button {
+                    toggleTool(row.seq)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 6.5, weight: .semibold))
+                        Text(expanded ? "收起" : "看详情")
+                            .font(ZTheme.mono(8.5))
+                    }
+                    .foregroundStyle(ZTheme.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "收起详情" : "看详情")
+            }
+            if expanded, !detail.isEmpty {
+                Text(detail)
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.ink2)
+                    .lineSpacing(2.5)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(hex: 0x14171E, opacity: 0.035))
+                    )
+                    .padding(.leading, 13)
+            }
+            if let blob = row.blob {
+                MessageBlobView(ref: blob, root: model.dataRoot, reloadToken: model.feedEvents.count)
+                    .padding(.leading, 13)
+                    .padding(.top, 1)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func toggleTool(_ seq: Int64) {
+        if expandedTools.contains(seq) {
+            expandedTools.remove(seq)
+        } else {
+            expandedTools.insert(seq)
+        }
+    }
+
+    @ViewBuilder
+    private func cardRow(_ card: ToolFeedCard) -> some View {
+        if card.isAsk {
+            if card.isPending {
+                pendingAskCard(card)
+            } else {
+                decidedAskCard(card)
+            }
+        } else {
+            if card.isPending {
+                pendingApprovalCard(card)
+            } else {
+                decidedApprovalCard(card)
+            }
+        }
+    }
+
+    private func cardShell<Content: View>(
+        border: Color, fill: AnyShapeStyle, @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(fill))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(border, lineWidth: 1)
+            )
+    }
+
+    private func cardTag(_ text: String) -> some View {
+        Text(text)
+            .font(ZTheme.mono(9, .semibold))
+            .tracking(0.4)
+            .foregroundStyle(Self.cardTagColor)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Self.cardAmberSoft)
+            )
+    }
+
+    private func pendingApprovalCard(_ card: ToolFeedCard) -> some View {
+        let preview = card.approval.preview
+        let collapsed = collapsedCards.contains(card.id)
+        return cardShell(border: ZTheme.amber.opacity(0.42), fill: AnyShapeStyle(Color.white)) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    cardTag(card.requestedAt.isEmpty ? "等你确认" : "等你确认 · \(card.requestedAt)")
+                    Spacer(minLength: 0)
+                }
+                Text(preview.title)
+                    .font(ZTheme.sans(12.8, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                    .padding(.top, 6)
+                    .fixedSize(horizontal: false, vertical: true)
+                if collapsed {
+                    HStack(spacing: 6) {
+                        Text("放着没管 · 30 分钟，过了默认拒")
+                            .font(ZTheme.mono(9.5))
+                            .foregroundStyle(ZTheme.muted)
+                        Spacer(minLength: 0)
+                        Button {
+                            collapsedCards.remove(card.id)
+                        } label: {
+                            Text("展开")
+                                .font(ZTheme.sans(10, .semibold))
+                                .foregroundStyle(ZTheme.green)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("展开卡片")
+                    }
+                    .padding(.top, 8)
+                } else {
+                    if !preview.lines.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(ZTheme.mono(10.5))
+                                    .foregroundStyle(ZTheme.ink2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.top, 7)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !preview.note.isEmpty {
+                            Text(preview.note)
+                                .font(ZTheme.sans(10))
+                                .foregroundStyle(ZTheme.muted)
+                        }
+                        Text("30 分钟，过了默认拒")
+                            .font(ZTheme.mono(9))
+                            .foregroundStyle(ZTheme.muted.opacity(0.9))
+                    }
+                    .padding(.top, 8)
+                    HStack(spacing: 6) {
+                        cardButton("批准", style: .primary) {
+                            model.approve(card.id)
+                        }
+                        .help("批准后她立刻去做，并回来告诉你")
+                        cardButton("拒绝", style: .normal) {
+                            model.reject(card.id)
+                        }
+                        .help("这张卡不执行")
+                        cardButton("放着不管（不管就过期）", style: .ghost) {
+                            collapsedCards.insert(card.id)
+                        }
+                        .help("不点它，30 分钟后自动过期（默认拒）")
+                    }
+                    .padding(.top, 9)
+                }
+            }
+        }
+    }
+
+    private func decidedApprovalCard(_ card: ToolFeedCard) -> some View {
+        let approved = card.approval.status == ApprovalStatus.approved.rawValue
+        let stamp = (card.decidedAt ?? "").isEmpty ? "" : " \(card.decidedAt ?? "")"
+        let conclusion: String
+        switch card.approval.status {
+        case ApprovalStatus.approved.rawValue: conclusion = "已批准\(stamp)"
+        case ApprovalStatus.rejected.rawValue: conclusion = "已拒绝\(stamp)"
+        case ApprovalStatus.expired.rawValue: conclusion = "过期未批\(stamp)"
+        case ApprovalStatus.answered.rawValue: conclusion = "已回答\(stamp)"
+        default: conclusion = "已处理\(stamp)"
+        }
+        return cardShell(
+            border: approved ? ZTheme.green.opacity(0.42) : ZTheme.line,
+            fill: AnyShapeStyle(
+                approved ? Color(hex: 0x2F6F5E, opacity: 0.055) : Color.white.opacity(0.65)
+            )
+        ) {
+            conclusionRow(
+                mark: approved ? "✓" : "–",
+                ok: approved,
+                text: "\(conclusion) · \(card.approval.preview.title)",
+                meta: card.requestedAt.isEmpty ? "" : "出卡 \(card.requestedAt)"
+            )
+        }
+    }
+
+    private func pendingAskCard(_ card: ToolFeedCard) -> some View {
+        let preview = card.approval.preview
+        return cardShell(border: ZTheme.amber.opacity(0.42), fill: AnyShapeStyle(Color.white)) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    cardTag(card.requestedAt.isEmpty ? "她想问你" : "她想问你 · \(card.requestedAt)")
+                    Spacer(minLength: 0)
+                }
+                Text(preview.title)
+                    .font(ZTheme.sans(12.8, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                    .padding(.top, 6)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !preview.lines.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
+                            cardButton(line, style: .normal, fullWidth: true) {
+                                answerAsk(card.id, text: line)
+                            }
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                HStack(spacing: 6) {
+                    cardButton(
+                        answeringAskID == card.id ? "在下面写…（已切到输入框）" : "自己写…",
+                        style: .ghost
+                    ) {
+                        answeringAskID = card.id
+                        inputFocused = true
+                        composerBridge.focus()
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 8)
+                if !preview.note.isEmpty {
+                    Text(preview.note)
+                        .font(ZTheme.mono(9))
+                        .foregroundStyle(ZTheme.muted)
+                        .padding(.top, 6)
+                }
+            }
+        }
+    }
+
+    private func decidedAskCard(_ card: ToolFeedCard) -> some View {
+        let answered = card.approval.status == ApprovalStatus.answered.rawValue
+        let stamp = (card.decidedAt ?? "").isEmpty ? "" : " \(card.decidedAt ?? "")"
+        let conclusion = answered ? "已回答\(stamp)" : "过期未答\(stamp)"
+        return cardShell(
+            border: answered ? ZTheme.green.opacity(0.42) : ZTheme.line,
+            fill: AnyShapeStyle(
+                answered ? Color(hex: 0x2F6F5E, opacity: 0.055) : Color.white.opacity(0.65)
+            )
+        ) {
+            conclusionRow(
+                mark: answered ? "✓" : "–",
+                ok: answered,
+                text: "\(conclusion) · \(card.approval.preview.title)",
+                meta: card.requestedAt.isEmpty ? "" : "出卡 \(card.requestedAt)"
+            )
+        }
+    }
+
+    private func conclusionRow(mark: String, ok: Bool, text: String, meta: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(mark)
+                .font(ZTheme.mono(11, .semibold))
+                .foregroundStyle(ok ? ZTheme.green : ZTheme.muted)
+                .frame(width: 20, height: 20)
+                .background(
+                    Circle().fill(ok ? ZTheme.greenSoft : Color(hex: 0x14171E, opacity: 0.06))
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text)
+                    .font(ZTheme.sans(12.3, .semibold))
+                    .foregroundStyle(ok ? ZTheme.ink : ZTheme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(ZTheme.mono(9))
+                        .foregroundStyle(ZTheme.muted)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private enum CardButtonKind {
+        case primary, normal, ghost
+    }
+
+    private func cardButton(
+        _ title: String, style: CardButtonKind, fullWidth: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(ZTheme.sans(11.5, .medium))
+                .foregroundStyle(cardButtonForeground(style))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(
+                    maxWidth: fullWidth ? .infinity : nil,
+                    alignment: fullWidth ? .leading : .center
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(cardButtonFill(style))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(cardButtonBorder(style), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private func cardButtonForeground(_ kind: CardButtonKind) -> Color {
+        switch kind {
+        case .primary: return ZTheme.onGreen
+        case .normal: return ZTheme.ink2
+        case .ghost: return ZTheme.muted
+        }
+    }
+
+    private func cardButtonFill(_ kind: CardButtonKind) -> Color {
+        switch kind {
+        case .primary: return ZTheme.green
+        case .normal: return ZTheme.paper
+        case .ghost: return .clear
+        }
+    }
+
+    private func cardButtonBorder(_ kind: CardButtonKind) -> Color {
+        switch kind {
+        case .primary: return ZTheme.green
+        case .normal: return ZTheme.line
+        case .ghost: return .clear
+        }
+    }
+
     // MARK: - 输入条（P1 仅 input + 发送；麦克风 / 图片 P2a）
 
     private var composer: some View {
         VStack(spacing: 0) {
             noticeBar
             pendingChipRow
+            answeringBar
             speechBar
             HStack(spacing: 4) {
                 imageButton
@@ -356,6 +790,10 @@ struct MView: View {
                 .frame(height: 28)
                 .padding(.horizontal, 2)
                 .accessibilityLabel("跟她说点什么")
+
+                if model.isWriting {
+                    stopButton
+                }
 
                 Button(action: submit) {
                     HStack(spacing: 4) {
@@ -396,7 +834,7 @@ struct MView: View {
                         .font(ZTheme.sans(10, .medium))
                         .foregroundStyle(ZTheme.muted)
                 }
-                .help("P3 接审批")
+                .help("写 / 删 / 生图都会先出卡问你（批准后才做）")
                 Spacer(minLength: 0)
                 Text("ESC 缩回")
                     .font(ZTheme.mono(9))
@@ -686,26 +1124,88 @@ struct MView: View {
         pendingImage = pending
     }
 
+    /// P3.7 停止钮（`isWriting` 时在发送钮左侧「■」）：取消当前回合，状态回 idle。
+    private var stopButton: some View {
+        Button(action: { model.stop() }) {
+            ZIcon(kind: .stop, size: 12)
+                .foregroundStyle(ZTheme.amber)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color(hex: 0xC97B3F, opacity: 0.14))
+                )
+        }
+        .buttonStyle(.plain)
+        .help("停止")
+        .accessibilityLabel("停止")
+    }
+
+    /// P3.7：点问询卡「自己写…」后，输入条上方的回答提示条。
+    @ViewBuilder
+    private var answeringBar: some View {
+        if let askID = answeringAskID,
+           let card = model.approvals.first(where: {
+               $0.id == askID && $0.status == ApprovalStatus.requested.rawValue
+           }) {
+            HStack(spacing: 6) {
+                Text("回答她的问题 · \(card.preview.title)")
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.amber)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button {
+                    answeringAskID = nil
+                } label: {
+                    Text("×")
+                        .font(ZTheme.sans(12, .medium))
+                        .foregroundStyle(ZTheme.muted)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消回答")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(hex: 0xC97B3F, opacity: 0.08))
+            )
+            .padding(.bottom, 6)
+        }
+    }
+
     private func submit() {
         guard canSubmit else { return }
         let text = draft
         let channel = draftFromVoice ? "voice" : "m"
         let image = pendingImage
+        let askID = answeringAskID
         Task {
-            let ok = await model.send(text, channel: channel, image: image)
+            let ok = await model.send(text, channel: channel, image: image, answeringAsk: askID)
             if ok {
                 draft = ""
                 pendingImage = nil
                 intakeMessage = nil
                 draftFromVoice = false
+                if let askID, answeringAskID == askID { answeringAskID = nil }
             }
         }
     }
 
-    private struct StreamRow: Identifiable {
+    /// 问询卡选项：发一条带 `ask_id` 的 `user_message`。
+    private func answerAsk(_ askID: String, text: String) {
+        Task {
+            let ok = await model.answerAsk(askID, text: text)
+            if ok, answeringAskID == askID { answeringAskID = nil }
+        }
+    }
+
+    private struct FeedEntry: Identifiable {
         enum Kind {
             case day(String)
             case message(ProjectedMessage)
+            case tool(ToolFeedRow)
+            case card(ToolFeedCard)
         }
         let id: String
         let kind: Kind

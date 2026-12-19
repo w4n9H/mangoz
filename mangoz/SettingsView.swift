@@ -1,18 +1,30 @@
 import SwiftUI
+import AppKit
 import MangoZCore
 
-/// 设置窗（P1 §9 + P2b §7）：MiniMax API key（Keychain）+ 三场景「模型与思考」下拉。
-/// 模型改动即时保存（追加账本 system(config) 事件并折库）；key 沿用「填 + 保存」。
+/// 设置窗（P1 §9 + P2b §7 + P3.7 §10）：
+/// MiniMax API key（Keychain）→ DeepSeek API key（可选，联网搜索 / 读网页）→ 模型与思考 →
+/// 生图档位 → 工作区根列表。改动即写 `system(config)` 事件并折库（DeepSeek key 只进钥匙串，不写账本）。
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var draft = ""
     @State private var saveHovered = false
     @State private var saveError: String?
     @State private var routeErrors: [ModelRoutes.Scene: String] = [:]
+    @State private var deepSeekDraft = ""
+    @State private var deepSeekSaveHovered = false
+    @State private var deepSeekError: String?
+    @State private var imageError: String?
+    @State private var workspaceError: String?
     @FocusState private var fieldFocused: Bool
+    @FocusState private var deepSeekFocused: Bool
 
     private var trimmed: String {
         draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var deepSeekTrimmed: String {
+        deepSeekDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var stateColor: Color {
@@ -26,17 +38,19 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             keyBlock
-            Rectangle()
-                .fill(ZTheme.lineSoft)
-                .frame(height: 1)
-                .padding(.top, 16)
-                .padding(.bottom, 16)
+            sectionDivider
+            deepSeekBlock
+            sectionDivider
             modelsBlock
+            sectionDivider
+            imageBlock
+            sectionDivider
+            workspaceBlock
         }
         .padding(.horizontal, 22)
         .padding(.top, 18)
         .padding(.bottom, 16)
-        .frame(width: 460, height: 364, alignment: .topLeading)
+        .frame(width: 460, alignment: .topLeading)
         .background(ZTheme.paper)
         .onAppear {
             model.refreshKeyPresence()
@@ -52,6 +66,25 @@ struct SettingsView: View {
         .onChange(of: draft) { _, _ in
             if saveError != nil { saveError = nil }
         }
+        .onChange(of: deepSeekDraft) { _, _ in
+            if deepSeekError != nil { deepSeekError = nil }
+        }
+    }
+
+    private var sectionDivider: some View {
+        Rectangle()
+            .fill(ZTheme.lineSoft)
+            .frame(height: 1)
+            .padding(.top, 14)
+            .padding(.bottom, 14)
+    }
+
+    private func errorLine(_ text: String) -> some View {
+        Text(text)
+            .font(ZTheme.mono(9.5))
+            .foregroundStyle(ZTheme.rose)
+            .lineLimit(1)
+            .padding(.top, 6)
     }
 
     // MARK: - 区块 1 · MiniMax API key（P1.7 沿用）
@@ -127,7 +160,103 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - 区块 2 · 模型与思考（即时保存）
+    // MARK: - 区块 2 · DeepSeek API key（可选 · 联网搜索 / 读网页）
+
+    private var deepSeekBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("DeepSeek API key（可选 · 联网搜索 / 读网页）")
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text("只用于联网搜索和读网页；对话 / 生图 / 语音仍走 MiniMax；只存本机钥匙串，不进账本。")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            SecureField(
+                "",
+                text: $deepSeekDraft,
+                prompt: Text("粘贴 DeepSeek API key").foregroundColor(ZTheme.placeholder)
+            )
+            .textFieldStyle(.plain)
+            .font(ZTheme.mono(11.5))
+            .foregroundStyle(ZTheme.ink)
+            .focused($deepSeekFocused)
+            .onSubmit(saveDeepSeek)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        deepSeekFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
+                    )
+            )
+            .padding(.top, 10)
+            .accessibilityLabel("DeepSeek API key")
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
+                    .frame(width: 6, height: 6)
+                Text(
+                    model.deepSeekKeyConfigured
+                        ? "已配 · 联网工具可用"
+                        : "未配 · 不会把 web.search / web.fetch 给她"
+                )
+                .font(ZTheme.mono(9.5, .medium))
+                .foregroundStyle(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
+                .lineLimit(1)
+                if let deepSeekError {
+                    Text(deepSeekError)
+                        .font(ZTheme.mono(9.5))
+                        .foregroundStyle(ZTheme.rose)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if model.deepSeekKeyConfigured {
+                    Button(action: clearDeepSeek) {
+                        Text("清除")
+                            .font(ZTheme.sans(11.5, .medium))
+                            .foregroundStyle(ZTheme.muted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.clear)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(ZTheme.line, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("删掉钥匙串里的 DeepSeek key；下一回合不再给联网工具")
+                    .accessibilityLabel("清除 DeepSeek key")
+                }
+                Button(action: saveDeepSeek) {
+                    Text("保存")
+                        .font(ZTheme.sans(11.5, .semibold))
+                        .foregroundStyle(ZTheme.onGreen)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(deepSeekSaveHovered ? ZTheme.greenDeep : ZTheme.green)
+                        )
+                        .offset(y: deepSeekSaveHovered ? -1 : 0)
+                        .opacity(deepSeekTrimmed.isEmpty ? 0.45 : 1)
+                }
+                .buttonStyle(.plain)
+                .onHover { deepSeekSaveHovered = $0 && !deepSeekTrimmed.isEmpty }
+                .help("保存到钥匙串（不校验）")
+                .accessibilityLabel("保存 DeepSeek key")
+            }
+            .padding(.top, 10)
+        }
+    }
+
+    // MARK: - 区块 3 · 模型与思考（即时保存）
 
     private var modelsBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -244,6 +373,130 @@ struct SettingsView: View {
         .accessibilityLabel(title)
     }
 
+    // MARK: - 区块 4 · 生图
+
+    private var imageBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("生图")
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            HStack(spacing: 8) {
+                Text("档位")
+                    .font(ZTheme.sans(11.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .frame(width: 58, alignment: .leading)
+                dropdown(
+                    title: model.imageQuality.pickerTitle,
+                    width: 250,
+                    options: ImageQuality.allCases.map { ($0.rawValue, $0.pickerTitle) },
+                    selected: model.imageQuality.rawValue
+                ) { raw in
+                    guard let quality = ImageQuality(rawValue: raw) else { return }
+                    writeImageQuality(quality)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 9)
+            if let imageError {
+                errorLine(imageError)
+            }
+            Text("生图按张计费，每次都会先问你。")
+                .font(ZTheme.sans(10))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 8)
+        }
+    }
+
+    // MARK: - 区块 5 · 工作区
+
+    private var workspaceBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("工作区")
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text("她只能读这些目录；写这些目录要出区确认、删总要先问。留 0 个 = 读全拒、写全问。")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 5) {
+                if model.workspaceRoots.isEmpty {
+                    Text("还没有目录（读全拒、写全问）")
+                        .font(ZTheme.mono(10))
+                        .foregroundStyle(ZTheme.muted)
+                } else {
+                    ForEach(model.workspaceRoots, id: \.path) { root in
+                        workspaceRow(root)
+                    }
+                }
+            }
+            .padding(.top, 9)
+
+            HStack(spacing: 8) {
+                Button(action: addWorkspaceRoot) {
+                    Text("＋ 加入目录…")
+                        .font(ZTheme.sans(11, .semibold))
+                        .foregroundStyle(ZTheme.green)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(ZTheme.green.opacity(0.10))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("选一个目录加入工作区")
+                .accessibilityLabel("加入目录")
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 8)
+            if let workspaceError {
+                errorLine(workspaceError)
+            }
+        }
+    }
+
+    private func workspaceRow(_ root: URL) -> some View {
+        HStack(spacing: 6) {
+            Text(abbreviatedPath(root.path))
+                .font(ZTheme.mono(10.5))
+                .foregroundStyle(ZTheme.ink2)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(root.path)
+            Spacer(minLength: 6)
+            Button {
+                removeWorkspaceRoot(root)
+            } label: {
+                Text("×")
+                    .font(ZTheme.sans(11.5, .semibold))
+                    .foregroundStyle(ZTheme.muted)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(Color(hex: 0x14171E, opacity: 0.05)))
+            }
+            .buttonStyle(.plain)
+            .help("移出工作区")
+            .accessibilityLabel("移出 \(root.path)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func abbreviatedPath(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
     // MARK: - 动作
 
     /// 换模型：当前思考档不在新模型支持档里 → 回落该模型默认档，并随同一次配置事件写下去。
@@ -268,6 +521,57 @@ struct SettingsView: View {
             fieldFocused = true
         } else {
             saveError = "保存失败：钥匙串没写进去"
+        }
+    }
+
+    private func saveDeepSeek() {
+        guard !deepSeekTrimmed.isEmpty else { return }
+        if model.saveDeepSeekKey(deepSeekTrimmed) {
+            deepSeekDraft = ""
+            deepSeekError = nil
+            deepSeekFocused = true
+        } else {
+            deepSeekError = "保存失败：钥匙串没写进去"
+        }
+    }
+
+    private func clearDeepSeek() {
+        model.clearDeepSeekKey()
+        deepSeekDraft = ""
+        deepSeekError = nil
+        deepSeekFocused = true
+    }
+
+    private func writeImageQuality(_ quality: ImageQuality) {
+        Task { @MainActor in
+            imageError = await model.setImageQuality(quality)
+        }
+    }
+
+    private func addWorkspaceRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.canCreateDirectories = false
+        panel.prompt = "加入工作区"
+        panel.message = "选一个目录（她可以读这里；写这里也要先问你）"
+        guard panel.runModal() == .OK else { return }
+        let picked = panel.urls
+        guard !picked.isEmpty else { return }
+        writeWorkspace(model.workspaceRoots + picked)
+    }
+
+    private func removeWorkspaceRoot(_ root: URL) {
+        let target = root.standardizedFileURL.path
+        writeWorkspace(
+            model.workspaceRoots.filter { $0.standardizedFileURL.path != target }
+        )
+    }
+
+    private func writeWorkspace(_ roots: [URL]) {
+        Task { @MainActor in
+            workspaceError = await model.setWorkspaceRoots(roots)
         }
     }
 }

@@ -107,7 +107,15 @@ final class PanelController: NSObject, NSWindowDelegate {
         let root = AnyView(
             SView(
                 onExpandM: { [weak self] in self?.openM() },
-                onOpenSettings: { [weak self] in self?.openSettings() }
+                onOpenSettings: { [weak self] in self?.openSettings() },
+                onReviewPending: { [weak self] in
+                    guard let self else { return }
+                    if let id = self.model.pendingSummary?.earliestID {
+                        self.openM(focusCardID: id)
+                    } else {
+                        self.openM()
+                    }
+                }
             )
             .environmentObject(model)
         )
@@ -163,7 +171,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: - M 贴边面板（P1.6）
 
-    func openM() {
+    func openM(focusCardID: String? = nil) {
         let panel = ensureMPanel()
         hideS()
         let screen = screenForPanels
@@ -179,7 +187,13 @@ final class PanelController: NSObject, NSWindowDelegate {
             animateMFrame(panel, to: target, duration: 0.34, timing: .easeOut)
             panel.makeKey()
         }
-        model.requestInputFocus()
+        if let focusCardID {
+            // S「去看」：滚到最早到期的卡（不抢输入焦点，免得被滚回底部）
+            model.requestCardScroll(to: focusCardID)
+        } else {
+            model.clearCardFocus()
+            model.requestInputFocus()
+        }
         installActivityMonitor()
         resetIdle()
         // 激活是异步的：刚 makeKey 时若另一个 App 还占着前台，可能立刻 resignKey。
