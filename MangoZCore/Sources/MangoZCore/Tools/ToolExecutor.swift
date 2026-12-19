@@ -87,6 +87,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private let approvalTTL: TimeInterval
     private let jobs: JobRegistry
     private let gate: PathGate
+    private let approvals: ApprovalCenter
+    private let usageMeter: UsageMeter
 
     public init(
         writer: LedgerWriter,
@@ -99,7 +101,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
         deepSeekKeyProvider: @escaping @Sendable () -> String?,
         webRetry: RetryPolicy = .standard,
         approvalTTL: TimeInterval = 1800,
-        jobs: JobRegistry = JobRegistry()
+        jobs: JobRegistry = JobRegistry(),
+        approvals: ApprovalCenter? = nil,
+        usageMeter: UsageMeter? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -113,6 +117,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
         self.approvalTTL = approvalTTL
         self.jobs = jobs
         self.gate = PathGate(roots: workspaceRoots, home: home)
+        self.approvals = approvals ?? ApprovalCenter(
+            writer: writer, reader: reader, projector: projector,
+            clock: clock, ttl: approvalTTL
+        )
+        self.usageMeter = usageMeter ?? UsageMeter(clock: clock)
     }
 
     // MARK: - 只读批判定（P3.4 loop）
@@ -221,6 +230,106 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
     }
 
+    // MARK: - 批准后执行（P3.5 runApproved）
+
+    /// 批准后执行：跳过"出确认卡"这一步（卡已批准），**仍重新校参数 + 硬边界**；写新 `tool_call`
+    /// （`originSeq = approvalSeq`）与 `tool_result(approval: approvalID, receipt_id: rcpt_<id>)`。
+    /// 取消 → `tool_result(cancelled, approval: approvalID)`（不带回执）。
+    public func executeApproved(
+        approvalID: String,
+        callID: String,
+        tool: String,
+        arguments: JSONValue,
+        turn: String?,
+        approvalSeq: Int64?
+    ) async throws -> ToolExecution {
+        let started = clock.now()
+        let key = deepSeekKeyProvider()
+        let receipt = ApprovalCenter.receiptID(for: approvalID)
+
+        guard let spec = ToolRegistry.spec(named: tool) else {
+            let message = "没有这个工具：\(tool)"
+            let payload = ToolResultPayload(
+                callID: callID, tool: tool, status: .error,
+                content: "", summary: "", durationMS: 0,
+                errorKind: .toolInvalidArgs, message: message,
+                approval: approvalID, receiptID: receipt
+            )
+            let event = try await writer.appendToolResult(payload, turn: turn, originSeq: approvalSeq)
+            try projector.apply(event)
+            return ToolExecution(
+                status: .error, content: "", summary: "", message: message,
+                errorKind: .toolInvalidArgs, approvalID: approvalID,
+                callSeq: nil, resultSeq: event.seq, modelContent: message, durationMS: 0
+            )
+        }
+
+        if let invalid = JSONSchema.validate(arguments, against: spec.schema) {
+            let call = try await writer.appendToolCall(
+                callID: callID, tool: tool, args: arguments,
+                effect: spec.effect, gate: spec.gate, turn: turn, originSeq: approvalSeq
+            )
+            try projector.apply(call)
+            return try await record(
+                callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
+                outcome: ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs, message: invalid,
+                    approvalID: approvalID, receiptID: receipt
+                )
+            )
+        }
+
+        let plan = planEffect(tool: tool, spec: spec, args: arguments)
+        let call = try await writer.appendToolCall(
+            callID: callID, tool: tool, args: arguments,
+            effect: plan.effect, gate: plan.gate, turn: turn, originSeq: approvalSeq
+        )
+        try projector.apply(call)
+
+        let outcome: ToolOutcome
+        if Task.isCancelled {
+            var cancelled = Self.cancelledOutcome()
+            cancelled.approvalID = approvalID
+            outcome = cancelled
+        } else {
+            do {
+                let performed = try await perform(
+                    tool: tool, spec: spec, args: arguments, effect: plan.effect,
+                    plan: plan, callID: callID, callSeq: call.seq, key: key, approved: true
+                )
+                if Task.isCancelled,
+                   performed.status != .cancelled,
+                   performed.status != .pendingApproval,
+                   performed.status != .pendingAnswer {
+                    var cancelled = Self.cancelledOutcome()
+                    cancelled.approvalID = approvalID
+                    outcome = cancelled
+                } else {
+                    outcome = performed
+                }
+            } catch is CancellationError {
+                var cancelled = Self.cancelledOutcome()
+                cancelled.approvalID = approvalID
+                outcome = cancelled
+            } catch {
+                outcome = ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "工具执行出错：\(error.localizedDescription)",
+                    approvalID: approvalID
+                )
+            }
+        }
+        var final = outcome
+        final.approvalID = approvalID
+        final.receiptID = final.status == .cancelled ? nil : receipt
+        // 批准后的执行不该再出卡；若走到这里（如 P3.6 生图尚未接入不会出卡），也不重复写 approval(requested)
+        final.approval = nil
+        return try await record(
+            callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
+            outcome: final
+        )
+    }
+
     // MARK: - 落账
 
     private func record(
@@ -312,7 +421,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         plan: EffectPlan,
         callID: String,
         callSeq: Int64,
-        key: String?
+        key: String?,
+        approved: Bool = false
     ) async throws -> ToolOutcome {
         switch tool {
         case "glob":
@@ -322,18 +432,20 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case "read":
             return try performRead(args)
         case "write":
-            return try performWrite(args, callID: callID, callSeq: callSeq)
+            return try await performWrite(args, callID: callID, callSeq: callSeq, approved: approved)
         case "edit":
-            return try performEdit(args, callID: callID, callSeq: callSeq)
+            return try await performEdit(args, callID: callID, callSeq: callSeq, approved: approved)
         case "trash":
-            return performTrash(args, callID: callID, callSeq: callSeq)
+            return await performTrash(args, callID: callID, callSeq: callSeq, approved: approved)
         case "shell.run":
             return try await performShell(
-                args, spec: spec, effect: effect, plan: plan, callID: callID, callSeq: callSeq
+                args, spec: spec, effect: effect, plan: plan,
+                callID: callID, callSeq: callSeq, approved: approved
             )
         case "job.start":
-            return performJobStart(
-                args, effect: effect, plan: plan, callID: callID, callSeq: callSeq
+            return try await performJobStart(
+                args, effect: effect, plan: plan,
+                callID: callID, callSeq: callSeq, approved: approved
             )
         case "job.status":
             return await performJobStatus(args)
@@ -344,10 +456,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case "web.fetch":
             return try await performWebFetch(args, key: key)
         case "ask":
-            return ToolOutcome(
-                status: .error, errorKind: .toolFailed,
-                message: "问询卡还没接入（P3.5）；先用普通回复问"
-            )
+            return await performAsk(args, callID: callID, callSeq: callSeq)
         case "generate_image":
             return ToolOutcome(
                 status: .error, errorKind: .toolFailed,
@@ -578,12 +687,20 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     // MARK: - 文件·写
 
+    /// 出卡；先查 24 h 拒绝记忆（同 `tool + args` 被拒过 → denied，不重复问）。
     private func requestApproval(
         callID: String,
         callSeq: Int64,
         tool: String,
+        args: JSONValue,
         preview: ApprovalPreview
-    ) -> ToolOutcome {
+    ) async -> ToolOutcome {
+        if (try? await approvals.recentlyRejected(tool: tool, arguments: args)) == true {
+            return ToolOutcome(
+                status: .denied,
+                message: "这个动作 24 小时内被拒过，不重复问；换个做法或先问我"
+            )
+        }
         let id = idGen.entityID(prefix: "appr_")
         let expires = Timestamp.string(from: clock.now().addingTimeInterval(approvalTTL))
         let approval = ApprovalPayload(
@@ -597,50 +714,57 @@ public final class ToolExecutor: ToolRunning, Sendable {
     }
 
     private func performWrite(
-        _ args: JSONValue, callID: String, callSeq: Int64
-    ) throws -> ToolOutcome {
+        _ args: JSONValue, callID: String, callSeq: Int64, approved: Bool
+    ) async throws -> ToolOutcome {
         let pathArg = args.string("path")
         let content = args.string("content")
         let lexical = gate.expand(pathArg)
         switch gate.check(pathArg, mode: .write) {
         case .denied(let denial):
             return denied(denial)
-        case .needsApproval:
-            return requestApproval(
-                callID: callID, callSeq: callSeq, tool: "write",
-                preview: ApprovalPreview(
-                    title: "写文件 · 工作区外",
-                    lines: [
-                        "目标：\(lexical.path)",
-                        "内容：\(Self.snippet(content, limit: 120))（\(content.utf8.count) 字节）",
-                    ],
-                    effect: "write",
-                    note: "出工作区的写入，批准后按锁定路径落盘；30 分钟不点默认拒"
-                )
-            )
-        case .inRoot(let real):
-            do {
-                try FileManager.default.createDirectory(
-                    at: real.deletingLastPathComponent(), withIntermediateDirectories: true
-                )
-                try Data(content.utf8).write(to: real, options: .atomic)
-            } catch {
-                return ToolOutcome(
-                    status: .error, errorKind: .toolFailed,
-                    message: "写不进 \(lexical.path)：\(error.localizedDescription)"
+        case .needsApproval(let real):
+            guard approved else {
+                return await requestApproval(
+                    callID: callID, callSeq: callSeq, tool: "write", args: args,
+                    preview: ApprovalPreview(
+                        title: "写文件 · 工作区外",
+                        lines: [
+                            "目标：\(lexical.path)",
+                            "内容：\(Self.snippet(content, limit: 120))（\(content.utf8.count) 字节）",
+                        ],
+                        effect: "write",
+                        note: "出工作区的写入，批准后按锁定路径落盘；30 分钟不点默认拒"
+                    )
                 )
             }
-            return ToolOutcome(
-                status: .ok,
-                content: "已写入 \(lexical.path)（\(content.count) 字）",
-                summary: "已写入 \(content.count) 字"
-            )
+            return Self.writeFile(real: real, lexical: lexical, content: content)
+        case .inRoot(let real):
+            return Self.writeFile(real: real, lexical: lexical, content: content)
         }
     }
 
+    private static func writeFile(real: URL, lexical: URL, content: String) -> ToolOutcome {
+        do {
+            try FileManager.default.createDirectory(
+                at: real.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try Data(content.utf8).write(to: real, options: .atomic)
+        } catch {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "写不进 \(lexical.path)：\(error.localizedDescription)"
+            )
+        }
+        return ToolOutcome(
+            status: .ok,
+            content: "已写入 \(lexical.path)（\(content.count) 字）",
+            summary: "已写入 \(content.count) 字"
+        )
+    }
+
     private func performEdit(
-        _ args: JSONValue, callID: String, callSeq: Int64
-    ) throws -> ToolOutcome {
+        _ args: JSONValue, callID: String, callSeq: Int64, approved: Bool
+    ) async throws -> ToolOutcome {
         let pathArg = args.string("path")
         let old = args.string("old")
         let new = args.string("new")
@@ -648,84 +772,106 @@ public final class ToolExecutor: ToolRunning, Sendable {
         switch gate.check(pathArg, mode: .write) {
         case .denied(let denial):
             return denied(denial)
-        case .needsApproval:
-            return requestApproval(
-                callID: callID, callSeq: callSeq, tool: "edit",
-                preview: ApprovalPreview(
-                    title: "改文件 · 工作区外",
-                    lines: [
-                        "目标：\(lexical.path)",
-                        "旧：\(Self.snippet(old, limit: 80))",
-                        "新：\(Self.snippet(new, limit: 80))",
-                    ],
-                    effect: "write",
-                    note: "出工作区的改写，批准后按锁定路径落盘；30 分钟不点默认拒"
+        case .needsApproval(let real):
+            guard approved else {
+                return await requestApproval(
+                    callID: callID, callSeq: callSeq, tool: "edit", args: args,
+                    preview: ApprovalPreview(
+                        title: "改文件 · 工作区外",
+                        lines: [
+                            "目标：\(lexical.path)",
+                            "旧：\(Self.snippet(old, limit: 80))",
+                            "新：\(Self.snippet(new, limit: 80))",
+                        ],
+                        effect: "write",
+                        note: "出工作区的改写，批准后按锁定路径落盘；30 分钟不点默认拒"
+                    )
                 )
-            )
+            }
+            return Self.editFile(real: real, lexical: lexical, old: old, new: new)
         case .inRoot(let real):
-            let fm = FileManager.default
-            guard fm.fileExists(atPath: real.path) else {
-                return ToolOutcome(
-                    status: .error, errorKind: .toolFailed,
-                    message: "找不到要改的文件：\(lexical.path)"
-                )
-            }
-            guard let data = try? Data(contentsOf: real),
-                  let text = String(data: data, encoding: .utf8) else {
-                return ToolOutcome(
-                    status: .error, errorKind: .toolFailed,
-                    message: "不是 UTF-8 文本文件，改不了"
-                )
-            }
-            let count = Self.occurrences(of: old, in: text)
-            if count == 0 {
-                return ToolOutcome(
-                    status: .error, errorKind: .toolFailed,
-                    message: "没找到要替换的旧文本（old 必须与文件里一字不差）"
-                )
-            }
-            if count > 1 {
-                return ToolOutcome(
-                    status: .error, errorKind: .toolFailed,
-                    message: "旧文本在文件里出现 \(count) 次，必须唯一才改；多写几行上下文再来"
-                )
-            }
-            do {
-                try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: real, options: .atomic)
-            } catch {
-                return ToolOutcome(
-                    status: .error, errorKind: .toolFailed,
-                    message: "写不进 \(lexical.path)：\(error.localizedDescription)"
-                )
-            }
-            return ToolOutcome(
-                status: .ok,
-                content: "已改 \(lexical.path)：替换 1 处（\(old.count) → \(new.count) 字）",
-                summary: "已改 1 处"
-            )
+            return Self.editFile(real: real, lexical: lexical, old: old, new: new)
         }
     }
 
+    private static func editFile(real: URL, lexical: URL, old: String, new: String) -> ToolOutcome {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: real.path) else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "找不到要改的文件：\(lexical.path)"
+            )
+        }
+        guard let data = try? Data(contentsOf: real),
+              let text = String(data: data, encoding: .utf8) else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "不是 UTF-8 文本文件，改不了"
+            )
+        }
+        let count = Self.occurrences(of: old, in: text)
+        if count == 0 {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "没找到要替换的旧文本（old 必须与文件里一字不差）"
+            )
+        }
+        if count > 1 {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "旧文本在文件里出现 \(count) 次，必须唯一才改；多写几行上下文再来"
+            )
+        }
+        do {
+            try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: real, options: .atomic)
+        } catch {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "写不进 \(lexical.path)：\(error.localizedDescription)"
+            )
+        }
+        return ToolOutcome(
+            status: .ok,
+            content: "已改 \(lexical.path)：替换 1 处（\(old.count) → \(new.count) 字）",
+            summary: "已改 1 处"
+        )
+    }
+
     private func performTrash(
-        _ args: JSONValue, callID: String, callSeq: Int64
-    ) -> ToolOutcome {
+        _ args: JSONValue, callID: String, callSeq: Int64, approved: Bool
+    ) async -> ToolOutcome {
         let pathArg = args.string("path")
         let lexical = gate.expand(pathArg)
         switch gate.check(pathArg, mode: .write) {
         case .denied(let denial):
             return denied(denial)
-        case .needsApproval, .inRoot:
-            return requestApproval(
-                callID: callID, callSeq: callSeq, tool: "trash",
-                preview: ApprovalPreview(
-                    title: "移到回收站",
-                    lines: [
-                        "目标：\(lexical.path)",
-                        "移到 macOS 回收站（还能从回收站找回）",
-                    ],
-                    effect: "write",
-                    note: "删除类动作先确认，也先进回收站；30 分钟不点默认拒"
+        case .needsApproval(let real), .inRoot(let real):
+            guard approved else {
+                return await requestApproval(
+                    callID: callID, callSeq: callSeq, tool: "trash", args: args,
+                    preview: ApprovalPreview(
+                        title: "移到回收站",
+                        lines: [
+                            "目标：\(lexical.path)",
+                            "移到 macOS 回收站（还能从回收站找回）",
+                        ],
+                        effect: "write",
+                        note: "删除类动作先确认，也先进回收站；30 分钟不点默认拒"
+                    )
                 )
+            }
+            do {
+                try FileManager.default.trashItem(at: real, resultingItemURL: nil)
+            } catch {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "移不进回收站：\(lexical.path)（\(error.localizedDescription)）"
+                )
+            }
+            return ToolOutcome(
+                status: .ok,
+                content: "已移到回收站：\(lexical.path)",
+                summary: "已移到回收站"
             )
         }
     }
@@ -734,7 +880,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     private func performShell(
         _ args: JSONValue, spec: ToolSpec, effect: Effect, plan: EffectPlan,
-        callID: String, callSeq: Int64
+        callID: String, callSeq: Int64, approved: Bool
     ) async throws -> ToolOutcome {
         let command = args.string("command")
         let cwdArg = args.string("cwd", default: ".")
@@ -765,34 +911,49 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 message: "\(reason)：提权命令一律拒绝（sudo / doas 不执行）"
             )
         case .write:
-            return requestApproval(
-                callID: callID, callSeq: callSeq, tool: "shell.run",
-                preview: ApprovalPreview(
-                    title: "跑命令 · 确认",
-                    lines: [
-                        "目录：\(cwdURL.path)",
-                        "命令：\(command)",
-                        "可能改文件 / 装包 / 联网，批准后在新回合执行",
-                    ],
-                    effect: "write",
-                    note: "不认识的命令一律按写类先确认；30 分钟不点默认拒"
+            guard approved else {
+                return await requestApproval(
+                    callID: callID, callSeq: callSeq, tool: "shell.run", args: args,
+                    preview: ApprovalPreview(
+                        title: "跑命令 · 确认",
+                        lines: [
+                            "目录：\(cwdURL.path)",
+                            "命令：\(command)",
+                            "可能改文件 / 装包 / 联网，批准后在新回合执行",
+                        ],
+                        effect: "write",
+                        note: "不认识的命令一律按写类先确认；30 分钟不点默认拒"
+                    )
                 )
-            )
+            }
+            return await runShellCommand(command: command, cwd: cwdURL, spec: spec)
         case .irreversible:
-            return requestApproval(
-                callID: callID, callSeq: callSeq, tool: "shell.run",
-                preview: ApprovalPreview(
-                    title: "跑命令 · 不可逆",
-                    lines: [
-                        "目录：\(cwdURL.path)",
-                        "命令：\(command)",
-                        "可能删除文件或改写历史，不可撤回",
-                    ],
-                    effect: "irreversible",
-                    note: "不可逆动作：会再问一次；30 分钟不点默认拒"
+            guard approved else {
+                return await requestApproval(
+                    callID: callID, callSeq: callSeq, tool: "shell.run", args: args,
+                    preview: ApprovalPreview(
+                        title: "跑命令 · 不可逆",
+                        lines: [
+                            "目录：\(cwdURL.path)",
+                            "命令：\(command)",
+                            "可能删除文件或改写历史，不可撤回",
+                        ],
+                        effect: "irreversible",
+                        note: "不可逆动作：会再问一次；30 分钟不点默认拒"
+                    )
                 )
-            )
+            }
+            return await runShellCommand(command: command, cwd: cwdURL, spec: spec)
         case .read:
+            return await runShellCommand(command: command, cwd: cwdURL, spec: spec)
+        }
+    }
+
+    /// 跑一条 shell 并整理成 `ToolOutcome`（只读自动 / 批准后的写类共用；取消杀进程组）。
+    private func runShellCommand(
+        command: String, cwd cwdURL: URL, spec: ToolSpec
+    ) async -> ToolOutcome {
+        do {
             // P3.4：取消时杀掉整个进程组（取消标志 + `SIGKILL`）；被杀则按 CancellationError 走 `tool_result(cancelled)`
             let result = try await Self.runShellCancellable(
                 command: command, cwd: cwdURL, timeout: TimeInterval(spec.timeoutSeconds)
@@ -824,13 +985,20 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 content: content.isEmpty ? "（没有输出）" : content,
                 summary: summary, untrustedSource: source
             )
+        } catch is CancellationError {
+            return Self.cancelledOutcome()
+        } catch {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "命令执行出错：\(error.localizedDescription)"
+            )
         }
     }
 
     private func performJobStart(
         _ args: JSONValue, effect: Effect, plan: EffectPlan,
-        callID: String, callSeq: Int64
-    ) -> ToolOutcome {
+        callID: String, callSeq: Int64, approved: Bool
+    ) async throws -> ToolOutcome {
         let command = args.string("command")
         let cwdArg = args.string("cwd", default: ".")
         let cwdLexical = gate.expand(cwdArg)
@@ -854,19 +1022,35 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 )
             }
             let irreversible = effect == .irreversible
-            return requestApproval(
-                callID: callID, callSeq: callSeq, tool: "job.start",
-                preview: ApprovalPreview(
-                    title: irreversible ? "起后台任务 · 不可逆" : "起后台任务 · 确认",
-                    lines: [
-                        "目录：\(real.path)",
-                        "命令：\(command)",
-                        "后台运行；之后用 job.status 查",
-                    ],
-                    effect: irreversible ? "irreversible" : "write",
-                    note: "后台任务只在本次运行的内存里；30 分钟不点默认拒"
+            guard approved else {
+                return await requestApproval(
+                    callID: callID, callSeq: callSeq, tool: "job.start", args: args,
+                    preview: ApprovalPreview(
+                        title: irreversible ? "起后台任务 · 不可逆" : "起后台任务 · 确认",
+                        lines: [
+                            "目录：\(real.path)",
+                            "命令：\(command)",
+                            "后台运行；之后用 job.status 查",
+                        ],
+                        effect: irreversible ? "irreversible" : "write",
+                        note: "后台任务只在本次运行的内存里；30 分钟不点默认拒"
+                    )
                 )
-            )
+            }
+            do {
+                let jobID = try await jobs.start(command: command, cwd: real)
+                return ToolOutcome(
+                    status: .ok,
+                    content: "已起后台任务 \(jobID)（用 job.status 查）",
+                    summary: "起了后台任务",
+                    meta: .object(["job_id": .string(jobID)])
+                )
+            } catch {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "起后台任务失败：\(error.localizedDescription)"
+                )
+            }
         }
     }
 
@@ -889,6 +1073,42 @@ public final class ToolExecutor: ToolRunning, Sendable {
         return ToolOutcome(
             status: .error, errorKind: .toolFailed,
             message: "任务不在了（可能已结束或重启过）：\(id)"
+        )
+    }
+
+    // MARK: - 问询卡 ask（P3.5）
+
+    /// `ask`：预算（`UsageMeter` 2 次/天）+ 同日同题去重 → 落 `tool_result(pending_answer)` + `approval(requested)`；即停回合。
+    private func performAsk(_ args: JSONValue, callID: String, callSeq: Int64) async -> ToolOutcome {
+        let question = args.string("question")
+        if (try? await approvals.askAlreadyToday(question: question)) == true {
+            return ToolOutcome(
+                status: .error, errorKind: .budgetExceeded,
+                message: "这个问题今天已经问过了，不重问"
+            )
+        }
+        guard await usageMeter.tryConsume("ask") else {
+            return ToolOutcome(
+                status: .error, errorKind: .budgetExceeded,
+                message: "今天问询次数用完了（每天最多 \(UsageMeter.askDailyLimit) 次），先不问了"
+            )
+        }
+        let options = (args["options"]?.arrayValue ?? []).compactMap(\.stringValue)
+        let id = idGen.entityID(prefix: "ask_")
+        let expires = Timestamp.string(from: clock.now().addingTimeInterval(approvalTTL))
+        let preview = ApprovalPreview(
+            title: question,
+            lines: options,
+            effect: "ask",
+            note: "30 分钟不答就算过期，不重问"
+        )
+        let approval = ApprovalPayload(
+            id: id, callID: callID, callSeq: callSeq, tool: "ask",
+            preview: preview, status: .requested, expiresAt: expires
+        )
+        return ToolOutcome(
+            status: .pendingAnswer, content: "", summary: question,
+            message: "等你回答：\(question)", approvalID: id, approval: approval
         )
     }
 

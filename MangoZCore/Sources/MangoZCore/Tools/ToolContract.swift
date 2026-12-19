@@ -102,4 +102,33 @@ public protocol ToolRunning: Sendable {
 
     /// 只读批（最多 4 并发）判定：`read` 档且 `gate == .auto`；动态 effect 按真实参数判。
     func isReadOnly(tool: String, arguments: JSONValue) -> Bool
+
+    /// 批准后执行（P3.5 `runApproved`）：跳过确认卡（已批），仍重新校参数 / 过硬边界；
+    /// 落 `tool_result(approval: <id>, receipt_id: rcpt_<id>)`。`approvalSeq` 写进新 `tool_call.origin_seq`。
+    func executeApproved(
+        approvalID: String,
+        callID: String,
+        tool: String,
+        arguments: JSONValue,
+        turn: String?,
+        approvalSeq: Int64?
+    ) async throws -> ToolExecution
+}
+
+public extension ToolRunning {
+    /// 默认：不支持批准后执行（测试用的假执行器不实现也不会崩；生产实现是 `ToolExecutor`）。
+    func executeApproved(
+        approvalID: String,
+        callID: String,
+        tool: String,
+        arguments: JSONValue,
+        turn: String?,
+        approvalSeq: Int64?
+    ) async throws -> ToolExecution {
+        ToolExecution(
+            status: .error, content: "", summary: "",
+            message: "这个执行器不支持批准后执行", errorKind: .toolFailed,
+            approvalID: approvalID
+        )
+    }
 }

@@ -48,6 +48,18 @@ public struct OpenCardSummary: Equatable, Sendable {
     }
 }
 
+/// 本轮用户回答了一道问询卡（`user_message.ask_id` → 上一张 `ask` 卡的问题）：
+/// 每轮层加【你回答的问题】<question> → <answer>（P3.5）。
+public struct AnsweredAsk: Equatable, Sendable {
+    public let question: String
+    public let answer: String
+
+    public init(question: String, answer: String) {
+        self.question = question
+        self.answer = answer
+    }
+}
+
 /// 每轮真正发出去的上下文（`context_snapshot` 的全文版）与将要发请求的 message 数组。
 public struct TurnContext: Equatable, Sendable {
     public let system: String
@@ -110,7 +122,8 @@ public struct ContextAssembler: Sendable {
         timeZone: TimeZone = .current,
         tools: ToolsContext? = nil,
         recent: [RecentToolResult] = [],
-        cards: [OpenCardSummary] = []
+        cards: [OpenCardSummary] = [],
+        answeredAsk: AnsweredAsk? = nil
     ) -> TurnContext {
         let recentTurns = Self.recentHistory(history, maxTurns: maxTurns)
         let historyMessages = recentTurns.map { message in
@@ -134,6 +147,9 @@ public struct ContextAssembler: Sendable {
         }
         if !recallBlock.isEmpty {
             dynamic += "\n\n" + recallBlock
+        }
+        if let answeredAsk {
+            dynamic += "\n\n" + Self.answeredBlock(answeredAsk)
         }
         let spoken = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && image != nil
             ? "（只发了一张图）"
@@ -214,6 +230,12 @@ public struct ContextAssembler: Sendable {
 
     public static let recentHeader = "【最近的工具结果】"
     public static let cardsHeader = "【挂着的卡】"
+    public static let answeredHeader = "【你回答的问题】"
+
+    /// 回答块（P3.5）：`【你回答的问题】<question> → <answer>`。
+    public static func answeredBlock(_ answered: AnsweredAsk) -> String {
+        "\(answeredHeader)\(singleLine(answered.question)) → \(singleLine(answered.answer))"
+    }
 
     /// 0 条返回空串（不出现标题）。
     public static func recentBlock(_ results: [RecentToolResult]) -> String {

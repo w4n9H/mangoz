@@ -5,10 +5,19 @@ import MangoZKit
 public enum AgentRuntimeError: Error, Equatable, CustomStringConvertible {
     /// 用户点了停止（`cancelCurrentTurn`）：账本无 assistant_message / 无半条回复，不写 done。
     case cancelled
+    /// `runApproved` 的 approval id 不存在 / 找不到对应的 `tool_call`（P3.5）
+    case unknownApproval(String)
+    /// 卡不是 `approved` 状态（被拒 / 过期 / 还在等 / 问询卡）不能执行
+    case approvalNotApproved(String, ApprovalStatus)
 
     public var description: String {
         switch self {
-        case .cancelled: return "已停止"
+        case .cancelled:
+            return "已停止"
+        case .unknownApproval(let id):
+            return "找不到审批卡：\(id)"
+        case .approvalNotApproved(let id, let status):
+            return "审批卡 \(id) 状态是 \(status.rawValue)，不能执行"
         }
     }
 }
@@ -65,12 +74,14 @@ public actor AgentRuntime {
     private let blobs: BlobStore
     private let tools: any ToolRunning
     private let deepSeekKeyProvider: @Sendable () -> String?
+    private let approvals: ApprovalCenter
+    private let usageMeter: UsageMeter
     private let maxSteps: Int
     private let turnTimeout: TimeInterval
 
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var currentTurnTask: Task<TurnResult, Error>?
+    private var currentTurnTask: Task<TurnResult?, Error>?
     private var cancelRequested = false
 
     public init(
@@ -85,11 +96,17 @@ public actor AgentRuntime {
         snapshotStore: SnapshotStore? = nil,
         tools: (any ToolRunning)? = nil,
         deepSeekKeyProvider: @escaping @Sendable () -> String? = { DeepSeekKeychain.readAPIKey() },
+        approvalCenter: ApprovalCenter? = nil,
+        usageMeter: UsageMeter? = nil,
         maxSteps: Int = AgentRuntime.defaultMaxSteps,
         turnTimeout: TimeInterval = AgentRuntime.defaultTurnTimeout
     ) {
         let reader = LedgerReader(log: EventLog(directory: AppPaths.ledgerDirectory(root: root)))
         let home = URL(fileURLWithPath: NSHomeDirectory())
+        let center = approvalCenter ?? ApprovalCenter(
+            writer: writer, reader: reader, projector: projector, clock: clock
+        )
+        let meter = usageMeter ?? UsageMeter(clock: clock)
         self.writer = writer
         self.reader = reader
         self.projector = projector
@@ -107,9 +124,13 @@ public actor AgentRuntime {
             clock: clock,
             home: home,
             workspaceRoots: WorkspaceConfig.load(projector: projector, home: home).roots,
-            deepSeekKeyProvider: deepSeekKeyProvider
+            deepSeekKeyProvider: deepSeekKeyProvider,
+            approvals: center,
+            usageMeter: meter
         )
         self.deepSeekKeyProvider = deepSeekKeyProvider
+        self.approvals = center
+        self.usageMeter = meter
         self.maxSteps = max(1, maxSteps)
         self.turnTimeout = turnTimeout
     }
@@ -124,15 +145,53 @@ public actor AgentRuntime {
         _ text: String,
         channel: String = "s",
         image: PendingImage? = nil,
+        answeringAsk: String? = nil,
         onUserAppended: (@MainActor @Sendable () async -> Void)? = nil
     ) async throws -> TurnResult {
         await acquire()
         cancelRequested = false
-        let task = Task {
+        let task = Task { () -> TurnResult? in
             try await self.runTurn(
-                text: text, channel: channel, image: image, onUserAppended: onUserAppended
+                text: text, channel: channel, image: image,
+                answeringAsk: answeringAsk, onUserAppended: onUserAppended
             )
         }
+        currentTurnTask = task
+        do {
+            let value = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            currentTurnTask = nil
+            release()
+            guard let result = value else { throw AgentRuntimeError.cancelled }
+            return result
+        } catch {
+            currentTurnTask = nil
+            let requested = cancelRequested
+            release()
+            if error is CancellationError || requested {
+                throw AgentRuntimeError.cancelled
+            }
+            throw error
+        }
+    }
+
+    /// 停止当前回合（P3.4）：置取消标志 + 取消当前回合的 Task。
+    /// 立即打断模型 await（网络 / 重试退避 / mock sleep）；执行中的工具（shell）杀掉进程组并写 `tool_result(cancelled)`。
+    public func cancelCurrentTurn() {
+        cancelRequested = true
+        currentTurnTask?.cancel()
+    }
+
+    /// 批准后新回合（P3.5 `runApproved`）：按 `approvalID` 找已批准卡、重新校验参数 / 边界、执行并留回执，
+    /// 再请求模型说一句带回执的话（同一套 ≤ 200 步 loop）。已经执行过 / 已取消的 approval 不再执行，返回 nil。
+    /// 卡不存在 / 不是 `approved` 状态 → 抛 `AgentRuntimeError`。取消 → 抛 `.cancelled`。
+    public func runApproved(approvalID: String) async throws -> TurnResult? {
+        await acquire()
+        cancelRequested = false
+        let task = Task { try await self.performApproved(approvalID: approvalID) }
         currentTurnTask = task
         do {
             let result = try await withTaskCancellationHandler {
@@ -154,17 +213,11 @@ public actor AgentRuntime {
         }
     }
 
-    /// 停止当前回合（P3.4）：置取消标志 + 取消当前回合的 Task。
-    /// 立即打断模型 await（网络 / 重试退避 / mock sleep）；执行中的工具（shell）杀掉进程组并写 `tool_result(cancelled)`。
-    public func cancelCurrentTurn() {
-        cancelRequested = true
-        currentTurnTask?.cancel()
-    }
-
     private func runTurn(
         text: String,
         channel: String,
         image: PendingImage?,
+        answeringAsk: String?,
         onUserAppended: (@MainActor @Sendable () async -> Void)?
     ) async throws -> TurnResult {
         try Task.checkCancellation()
@@ -190,11 +243,17 @@ public actor AgentRuntime {
             outgoing = derived
         }
 
-        // 1. 输入落账 + 投影
+        // 1. 输入落账 + 投影（P3.5：回答问询卡时带 ask_id，随后把那张 ask 卡记 answered）
         let userEvent = try await writer.appendUserMessage(
-            text: text, channel: channel, turn: turn, blob: blobRef
+            text: text, channel: channel, turn: turn, blob: blobRef, askId: answeringAsk
         )
         try projector.apply(userEvent)
+        var answeredAsk: AnsweredAsk?
+        if let answeringAsk {
+            if let card = try await approvals.answer(answeringAsk) {
+                answeredAsk = AnsweredAsk(question: card.preview.title, answer: text)
+            }
+        }
         if let onUserAppended {
             await onUserAppended()
         }
@@ -225,7 +284,8 @@ public actor AgentRuntime {
         let context = assembler.build(
             input: text, channel: channel, history: prior,
             profile: profile, recalled: recalled, image: blobRef, now: now,
-            tools: toolsContext, recent: history.recent, cards: history.cards
+            tools: toolsContext, recent: history.recent, cards: history.cards,
+            answeredAsk: answeredAsk
         )
 
         // 4. 发请求前写 context_snapshot，全文进 snapshots/<hash16>.json.gz（快照仍是回合起点那份）
@@ -249,14 +309,43 @@ public actor AgentRuntime {
         _ = try snapshots.write(document)
 
         // 5. 手写 loop
-        var messages = Self.materializeRequestMessages(context.messages, outgoing: outgoing, blobs: blobs)
+        let outgoingMessages = Self.materializeRequestMessages(
+            context.messages, outgoing: outgoing, blobs: blobs
+        )
+        return try await runLoop(
+            messages: outgoingMessages, toolWires: toolWires, route: route, sampling: sampling,
+            turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+            ctxHash: context.hash, recalled: recalled,
+            toolSeqs: [], toolChars: 0, usage: TokenUsage(),
+            lastSignature: nil, repeatCount: 0, startedAt: clock.now()
+        )
+    }
+
+    /// 手写 loop 主体（`send` 与 `runApproved` 共用；调用前已完成装配 / 快照与首条消息准备）。
+    private func runLoop(
+        messages initialMessages: [ChatMessage],
+        toolWires: [JSONValue],
+        route: ModelRoute,
+        sampling: JSONValue,
+        turn: String,
+        userSeq: Int64,
+        snapshotSeq: Int64,
+        ctxHash: String,
+        recalled: [RecallHit],
+        toolSeqs initialToolSeqs: [Int64],
+        toolChars initialToolChars: Int,
+        usage initialUsage: TokenUsage,
+        lastSignature initialLastSignature: String?,
+        repeatCount initialRepeatCount: Int,
+        startedAt: Date
+    ) async throws -> TurnResult {
+        var messages = initialMessages
         var step = 0
-        var usage = TokenUsage()
-        var toolSeqs: [Int64] = []
-        var toolChars = 0
-        var lastSignature: String?
-        var repeatCount = 0
-        let startedAt = clock.now()
+        var usage = initialUsage
+        var toolSeqs = initialToolSeqs
+        var toolChars = initialToolChars
+        var lastSignature = initialLastSignature
+        var repeatCount = initialRepeatCount
         let timeoutMinutes = max(1, Int(turnTimeout / 60))
 
         while true {
@@ -264,15 +353,15 @@ public actor AgentRuntime {
             if step >= maxSteps {
                 return try await finishTurn(
                     reply: "这件事我绕了 \(maxSteps) 步还没做完，先停。",
-                    turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
-                    ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
                 )
             }
             if clock.now().timeIntervalSince(startedAt) >= turnTimeout {
                 return try await finishTurn(
                     reply: "这件事超过 \(timeoutMinutes) 分钟了，先停。",
-                    turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
-                    ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
                 )
             }
             step += 1
@@ -293,8 +382,8 @@ public actor AgentRuntime {
                 }
                 return try await finishTurn(
                     reply: reply,
-                    turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
-                    ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
                 )
             }
 
@@ -338,8 +427,8 @@ public actor AgentRuntime {
                         )
                         if pending {
                             return pendingCardResult(
-                                turn: turn, userSeq: userEvent.seq,
-                                snapshotSeq: snapshotEvent.seq, ctxHash: context.hash,
+                                turn: turn, userSeq: userSeq,
+                                snapshotSeq: snapshotSeq, ctxHash: ctxHash,
                                 usage: usage, approvalID: execution.approvalID
                             )
                         }
@@ -347,8 +436,8 @@ public actor AgentRuntime {
                     if let wrapUp {
                         return try await finishTurn(
                             reply: wrapUp,
-                            turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
-                            ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                            turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                            ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
                         )
                     }
                     try Task.checkCancellation()
@@ -358,8 +447,8 @@ public actor AgentRuntime {
                 if let wrapUp {
                     return try await finishTurn(
                         reply: wrapUp,
-                        turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
-                        ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                        turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                        ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
                     )
                 }
 
@@ -371,8 +460,8 @@ public actor AgentRuntime {
                 ) {
                     return try await finishTurn(
                         reply: wrap,
-                        turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
-                        ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                        turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                        ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
                     )
                 }
                 let execution = try await tools.execute(
@@ -386,14 +475,117 @@ public actor AgentRuntime {
                 )
                 if pending {
                     return pendingCardResult(
-                        turn: turn, userSeq: userEvent.seq,
-                        snapshotSeq: snapshotEvent.seq, ctxHash: context.hash,
+                        turn: turn, userSeq: userSeq,
+                        snapshotSeq: snapshotSeq, ctxHash: ctxHash,
                         usage: usage, approvalID: execution.approvalID
                     )
                 }
                 index += 1
             }
         }
+    }
+
+    // MARK: - 批准后回合（P3.5 runApproved）
+
+    private func performApproved(approvalID: String) async throws -> TurnResult? {
+        try Task.checkCancellation()
+        guard let approval = try await approvals.approval(id: approvalID) else {
+            throw AgentRuntimeError.unknownApproval(approvalID)
+        }
+        guard let status = ApprovalStatus(rawValue: approval.status), status == .approved else {
+            throw AgentRuntimeError.approvalNotApproved(
+                approvalID, ApprovalStatus(rawValue: approval.status) ?? .requested
+            )
+        }
+        let events = try reader.readAll()
+        let approvalSeq = events.last {
+            $0.type == .approval && ApprovalPayload(json: $0.payload).id == approvalID
+        }?.seq ?? approval.requestedSeq
+        guard let callEvent = events.first(where: { $0.seq == approval.callSeq && $0.type == .toolCall }) else {
+            throw AgentRuntimeError.unknownApproval(approvalID)
+        }
+        let call = ToolCallPayload(json: callEvent.payload)
+        if try await approvals.hasExecuted(approvalID: approvalID) {
+            return nil
+        }
+        try Task.checkCancellation()
+
+        let startedAt = clock.now()
+        let turn = await writer.newTurnID()
+        let route = ModelRoutes.load(projector: projector).chat
+        let sampling = MiniMaxClient.defaultSampling
+        let wireParams = try ThinkingEncoding.wireParams(
+            requestID: route.model, thinking: route.thinking, sampling: sampling
+        )
+        let webEnabled = deepSeekKeyProvider() != nil
+        let toolWires = ToolRegistry.requestSpecs(webEnabled: webEnabled).map(\.wire)
+        let toolsContext = ToolsContext(
+            conventions: ToolRegistry.conventions(webEnabled: webEnabled),
+            digest: ToolRegistry.digest(webEnabled: webEnabled)
+        )
+        let profile = try narrative.profile()
+        let now = clock.now()
+        let prior = try projector.messages()
+        let history = historyContext(excludingTurn: turn, now: now)
+        let context = assembler.build(
+            input: "（已批准：\(approval.preview.title)）",
+            channel: "s", history: prior, profile: profile,
+            recalled: [], image: nil, now: now,
+            tools: toolsContext, recent: history.recent, cards: history.cards
+        )
+        let snapshotEvent = try await writer.appendContextSnapshot(
+            hash: context.hash,
+            systemVersion: context.systemVersion,
+            blocks: context.blocks,
+            turn: turn,
+            originSeq: approvalSeq
+        )
+        try projector.apply(snapshotEvent)
+        _ = try snapshots.write(SnapshotDocument(
+            hash: context.hash,
+            systemVersion: context.systemVersion,
+            model: route.model,
+            messages: context.messages,
+            blocks: context.blocks,
+            thinking: route.thinking.rawValue,
+            requestParams: wireParams,
+            toolsDigest: toolsContext.digest
+        ))
+
+        let execution = try await tools.executeApproved(
+            approvalID: approvalID, callID: call.callID, tool: approval.tool,
+            arguments: call.args, turn: turn, approvalSeq: approvalSeq
+        )
+        try Task.checkCancellation()
+        if execution.status == .pendingApproval || execution.status == .pendingAnswer {
+            return pendingCardResult(
+                turn: turn, userSeq: approvalSeq, snapshotSeq: snapshotEvent.seq,
+                ctxHash: context.hash, usage: TokenUsage(), approvalID: execution.approvalID
+            )
+        }
+
+        // 把批准的那次调用与结果喂给模型，再走同一套 ≤200 步 loop 说一句带回执的话
+        var messages = context.messages
+        let argsText = (try? LedgerCodec.encodePayloadText(call.args)) ?? "{}"
+        messages.append(ChatMessage(
+            role: "assistant", content: "",
+            toolCalls: [ModelToolCall(id: call.callID, name: approval.tool, arguments: argsText)]
+        ))
+        var toolSeqs: [Int64] = []
+        if let seq = execution.resultSeq, !toolSeqs.contains(seq) {
+            toolSeqs.append(seq)
+        }
+        let fed = Self.budgetedToolContent(
+            execution.modelContent, remaining: Self.maxTurnToolChars
+        )
+        messages.append(ChatMessage(role: "tool", content: fed, toolCallID: call.callID))
+        return try await runLoop(
+            messages: messages, toolWires: toolWires, route: route, sampling: sampling,
+            turn: turn, userSeq: approvalSeq, snapshotSeq: snapshotEvent.seq,
+            ctxHash: context.hash, recalled: [],
+            toolSeqs: toolSeqs, toolChars: fed.count, usage: TokenUsage(),
+            lastSignature: nil, repeatCount: 0, startedAt: startedAt
+        )
     }
 
     // MARK: - 结果处理
