@@ -261,7 +261,8 @@ final class ModelRoutesTests: XCTestCase {
     private func makeRuntime(model: RouteMockClient, writer: LedgerWriter, projector: Projector) -> AgentRuntime {
         AgentRuntime(
             root: root, writer: writer, projector: projector, model: model,
-            clock: FixedClock(fixedDate), persona: persona
+            clock: FixedClock(fixedDate), persona: persona,
+            deepSeekKeyProvider: { nil }
         )
     }
 
@@ -288,7 +289,7 @@ final class ModelRoutesTests: XCTestCase {
         XCTAssertEqual(request.model, "DeepSeek-Flash")
         XCTAssertEqual(request.thinking, .low)
         XCTAssertEqual(request.sampling, MiniMaxClient.defaultSampling)
-        XCTAssertFalse(request.stream)
+        XCTAssertTrue(request.stream)
 
         let store = SnapshotStore(directory: AppPaths.snapshotsDirectory(root: root))
         let document = try XCTUnwrap(try store.read(hash: result.ctxHash))

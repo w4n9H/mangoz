@@ -131,6 +131,7 @@ final class SnapshotStoreTests: XCTestCase {
         XCTAssertEqual(doc.messages, [ChatMessage(role: "user", content: "早")])
         XCTAssertNil(doc.thinking)
         XCTAssertNil(doc.requestParams)
+        XCTAssertNil(doc.toolsDigest, "旧快照缺 tools_digest 照常读")
 
         // 现有构造方式（不带新参数）不得写出新键
         let plain = document(hash: String(repeating: "12", count: 32))
@@ -139,5 +140,30 @@ final class SnapshotStoreTests: XCTestCase {
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
         XCTAssertNil(json["thinking"])
         XCTAssertNil(json["request_params"])
+        XCTAssertNil(json["tools_digest"])
+    }
+
+    // MARK: - P3.4 tools_digest
+
+    func testToolsDigestRoundTripsAndNilOmitsKey() throws {
+        let store = SnapshotStore(directory: root)
+        let hash = String(repeating: "ab", count: 32)
+        let digest = String(repeating: "cd", count: 32)
+        let doc = SnapshotDocument(
+            hash: hash, systemVersion: "persona@v0.2+seed@v0.2+tools@cdcdcdcd",
+            model: "MiniMax-M4", messages: [ChatMessage(role: "user", content: "早")],
+            blocks: [], toolsDigest: digest
+        )
+        _ = try store.write(doc)
+        XCTAssertEqual(try store.read(hash: hash), doc)
+        let raw = try Gzip.decompress(Data(contentsOf: store.fileURL(forHash: hash)))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        XCTAssertEqual(json["tools_digest"] as? String, digest)
+
+        let nilDoc = document(hash: String(repeating: "ef", count: 32))
+        let nilURL = try store.write(nilDoc)
+        let nilRaw = try Gzip.decompress(Data(contentsOf: nilURL))
+        let nilJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: nilRaw) as? [String: Any])
+        XCTAssertNil(nilJSON["tools_digest"], "nil 不写键")
     }
 }

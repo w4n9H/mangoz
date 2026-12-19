@@ -25,10 +25,13 @@ public struct SnapshotDocument: Codable, Equatable, Sendable {
     public let thinking: String?
     /// P2b：实际请求顶层附加参数（如 `reasoning_split` / `reasoning_effort`，不含 key）
     public let requestParams: JSONValue?
+    /// P3.4：当轮工具表（`ToolRegistry.digest(webEnabled:)`）——配 / 未配 DeepSeek key 的 tools 不同；nil 不写键
+    public let toolsDigest: String?
 
     enum CodingKeys: String, CodingKey {
         case hash, systemVersion, model, messages, blocks, thinking
         case requestParams = "request_params"
+        case toolsDigest = "tools_digest"
     }
 
     public init(
@@ -38,7 +41,8 @@ public struct SnapshotDocument: Codable, Equatable, Sendable {
         messages: [ChatMessage],
         blocks: [ContextSnapshotPayload.Block],
         thinking: String? = nil,
-        requestParams: JSONValue? = nil
+        requestParams: JSONValue? = nil,
+        toolsDigest: String? = nil
     ) {
         self.hash = hash
         self.systemVersion = systemVersion
@@ -47,6 +51,7 @@ public struct SnapshotDocument: Codable, Equatable, Sendable {
         self.blocks = blocks
         self.thinking = thinking
         self.requestParams = requestParams
+        self.toolsDigest = toolsDigest
     }
 }
 

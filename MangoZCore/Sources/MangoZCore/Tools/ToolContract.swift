@@ -91,3 +91,15 @@ public struct ToolSpec: Equatable, Sendable {
         ])
     }
 }
+
+/// 手写 loop 的工具执行口（P3.4）：`AgentRuntime` 只依赖这两件事——
+/// 执行一条工具（落 `tool_call` / `tool_result` / 可选 `approval`）与判断是否只读类（可并发批）。
+/// 生产实现是 `ToolExecutor`；测试可包一层记录并发度 / 注入延迟。
+public protocol ToolRunning: Sendable {
+    func execute(
+        callID: String, tool: String, arguments: JSONValue, turn: String?
+    ) async throws -> ToolExecution
+
+    /// 只读批（最多 4 并发）判定：`read` 档且 `gate == .auto`；动态 effect 按真实参数判。
+    func isReadOnly(tool: String, arguments: JSONValue) -> Bool
+}

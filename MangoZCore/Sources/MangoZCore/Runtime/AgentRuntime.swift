@@ -1,24 +1,60 @@
 import Foundation
+import MangoZKit
 
-/// 最小回合（P1 §8）：一次只跑一个回合（新输入排队，等当前回合结束）。
+/// `AgentRuntime` 的回合级错误（P3.4）。
+public enum AgentRuntimeError: Error, Equatable, CustomStringConvertible {
+    /// 用户点了停止（`cancelCurrentTurn`）：账本无 assistant_message / 无半条回复，不写 done。
+    case cancelled
+
+    public var description: String {
+        switch self {
+        case .cancelled: return "已停止"
+        }
+    }
+}
+
+/// 手写 loop 回合（P3.4）：
 ///
 /// ```
 /// user 输入 → append(user_message) → 投影
-///   → ContextAssembler.build() → append(context_snapshot) + snapshots/<hash>.json.gz
-///   → ModelClient.complete(messages) → 成功: append(assistant_message) / 失败: 不写半条，错误抛给 UI
+///   → 装配（稳定层含工具约定 + 每轮层最近工具结果 / 挂着的卡）→ append(context_snapshot) + snapshots/<hash>.json.gz
+///   → while true（≤ maxSteps=200 步 / 10 分钟墙钟）:
+///        stream(messages, tools) → 纯文字: append(assistant_message) → 结束
+///                               → tool_calls: 只读类 ≤4 并发 / 写类串行
+///                                    先落 tool_call → 执行 → 落 tool_result → role:"tool" 回传
+///                                    出卡（pending_approval / pending_answer）→ 即停回合（不再请求下一步、不写 assistant）
+///                                    连续 3 次同名同参 → 不执行，写收口句
 /// ```
+///
+/// 取消（`cancelCurrentTurn`）：置取消标志 + 取消当前回合 Task；执行中的工具杀进程组并写 `tool_result(cancelled)`；
+/// 取消后账本无 assistant_message。
 public actor AgentRuntime {
+    /// 回合步数上限（P3.4 拍板：200，不照旧文档的 12）。
+    public static let defaultMaxSteps = 200
+    /// 回合墙钟上限（秒）：10 分钟。
+    public static let defaultTurnTimeout: TimeInterval = 600
+    /// 单条工具结果的上限（字符；执行器截断，账本 / 上下文都是这份）。
+    public static let maxToolResultChars = 4_000
+    /// 整轮工具结果进上下文总量上限（字符）。
+    public static let maxTurnToolChars = 12_000
+    /// 连续同名同参绕圈上限。
+    public static let loopRepeatLimit = 3
+
     public struct TurnResult: Equatable, Sendable {
         public let turn: String
         public let userSeq: Int64
         public let snapshotSeq: Int64
-        public let assistantSeq: Int64
-        public let reply: String
+        /// 出卡即停（pending_approval / pending_answer）时为 nil
+        public let assistantSeq: Int64?
+        public let reply: String?
         public let usage: TokenUsage
         public let ctxHash: String
+        /// 出卡即停时的卡 id（`appr_…` / `ask_…`）
+        public let pendingApprovalID: String?
     }
 
     private let writer: LedgerWriter
+    private let reader: LedgerReader
     private let projector: Projector
     private let model: any ModelClient
     private let clock: Clock
@@ -27,9 +63,15 @@ public actor AgentRuntime {
     private let narrative: Narrative
     private let recall: (any RecallIndex)?
     private let blobs: BlobStore
+    private let tools: any ToolRunning
+    private let deepSeekKeyProvider: @Sendable () -> String?
+    private let maxSteps: Int
+    private let turnTimeout: TimeInterval
 
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var currentTurnTask: Task<TurnResult, Error>?
+    private var cancelRequested = false
 
     public init(
         root: URL,
@@ -40,9 +82,16 @@ public actor AgentRuntime {
         persona: PersonaSpec,
         recall: (any RecallIndex)? = nil,
         assembler: ContextAssembler? = nil,
-        snapshotStore: SnapshotStore? = nil
+        snapshotStore: SnapshotStore? = nil,
+        tools: (any ToolRunning)? = nil,
+        deepSeekKeyProvider: @escaping @Sendable () -> String? = { DeepSeekKeychain.readAPIKey() },
+        maxSteps: Int = AgentRuntime.defaultMaxSteps,
+        turnTimeout: TimeInterval = AgentRuntime.defaultTurnTimeout
     ) {
+        let reader = LedgerReader(log: EventLog(directory: AppPaths.ledgerDirectory(root: root)))
+        let home = URL(fileURLWithPath: NSHomeDirectory())
         self.writer = writer
+        self.reader = reader
         self.projector = projector
         self.model = model
         self.clock = clock
@@ -51,12 +100,26 @@ public actor AgentRuntime {
         self.recall = recall
         self.snapshots = snapshotStore ?? SnapshotStore(directory: AppPaths.snapshotsDirectory(root: root))
         self.blobs = BlobStore(root: root)
+        self.tools = tools ?? ToolExecutor(
+            writer: writer,
+            reader: reader,
+            projector: projector,
+            clock: clock,
+            home: home,
+            workspaceRoots: WorkspaceConfig.load(projector: projector, home: home).roots,
+            deepSeekKeyProvider: deepSeekKeyProvider
+        )
+        self.deepSeekKeyProvider = deepSeekKeyProvider
+        self.maxSteps = max(1, maxSteps)
+        self.turnTimeout = turnTimeout
     }
 
     // MARK: - 回合
 
     /// `onUserAppended` 在 `user_message` 落账并折进投影之后、发请求之前回调（UI 用它先显示用户那句）。
     /// `image` 非空时先把原图写进 `blobs/<sha256>`，再带 `blob` 引用落账（P2a §5）。
+    ///
+    /// 取消：抛 `AgentRuntimeError.cancelled`（账本只到 `user_message` / `context_snapshot` / 已执行工具的 cancelled 结果）。
     public func send(
         _ text: String,
         channel: String = "s",
@@ -64,16 +127,38 @@ public actor AgentRuntime {
         onUserAppended: (@MainActor @Sendable () async -> Void)? = nil
     ) async throws -> TurnResult {
         await acquire()
-        do {
-            let result = try await runTurn(
+        cancelRequested = false
+        let task = Task {
+            try await self.runTurn(
                 text: text, channel: channel, image: image, onUserAppended: onUserAppended
             )
+        }
+        currentTurnTask = task
+        do {
+            let result = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            currentTurnTask = nil
             release()
             return result
         } catch {
+            currentTurnTask = nil
+            let requested = cancelRequested
             release()
+            if error is CancellationError || requested {
+                throw AgentRuntimeError.cancelled
+            }
             throw error
         }
+    }
+
+    /// 停止当前回合（P3.4）：置取消标志 + 取消当前回合的 Task。
+    /// 立即打断模型 await（网络 / 重试退避 / mock sleep）；执行中的工具（shell）杀掉进程组并写 `tool_result(cancelled)`。
+    public func cancelCurrentTurn() {
+        cancelRequested = true
+        currentTurnTask?.cancel()
     }
 
     private func runTurn(
@@ -82,6 +167,7 @@ public actor AgentRuntime {
         image: PendingImage?,
         onUserAppended: (@MainActor @Sendable () async -> Void)?
     ) async throws -> TurnResult {
+        try Task.checkCancellation()
         let turn = await writer.newTurnID()
         // P2b：按投影里最新的 models 配置走（缺省回落 defaults）；参数与请求体同源，不合法在落账前就失败
         let route = ModelRoutes.load(projector: projector).chat
@@ -112,8 +198,18 @@ public actor AgentRuntime {
         if let onUserAppended {
             await onUserAppended()
         }
+        try Task.checkCancellation()
 
-        // 2. 画像现读投影、召回带 seq（剔除本轮自己刚落的那条，不把本次输入当「你说过」召回）
+        // 2. 当轮工具表（回合开始取一次，loop 每步同一份；中途改 key 从下一回合生效）
+        let webEnabled = deepSeekKeyProvider() != nil
+        let specs = ToolRegistry.requestSpecs(webEnabled: webEnabled)
+        let toolWires = specs.map(\.wire)
+        let toolsContext = ToolsContext(
+            conventions: ToolRegistry.conventions(webEnabled: webEnabled),
+            digest: ToolRegistry.digest(webEnabled: webEnabled)
+        )
+
+        // 3. 画像现读投影、召回带 seq（剔除本轮自己刚落的那条）；每轮层带最近工具结果 / 挂着的卡
         let profile = try narrative.profile()
         let recalled: [RecallHit]
         if let recall {
@@ -122,13 +218,17 @@ public actor AgentRuntime {
         } else {
             recalled = []
         }
+        try Task.checkCancellation()
         let prior = try projector.messages().filter { $0.seq != userEvent.seq }
+        let now = clock.now()
+        let history = historyContext(excludingTurn: turn, now: now)
         let context = assembler.build(
             input: text, channel: channel, history: prior,
-            profile: profile, recalled: recalled, image: blobRef, now: clock.now()
+            profile: profile, recalled: recalled, image: blobRef, now: now,
+            tools: toolsContext, recent: history.recent, cards: history.cards
         )
 
-        // 3. 发请求前写 context_snapshot，全文进 snapshots/<hash16>.json.gz（只存 blob 引用，不存 base64）
+        // 4. 发请求前写 context_snapshot，全文进 snapshots/<hash16>.json.gz（快照仍是回合起点那份）
         let snapshotEvent = try await writer.appendContextSnapshot(
             hash: context.hash,
             systemVersion: context.systemVersion,
@@ -143,44 +243,393 @@ public actor AgentRuntime {
             messages: context.messages,
             blocks: context.blocks,
             thinking: route.thinking.rawValue,
-            requestParams: wireParams
+            requestParams: wireParams,
+            toolsDigest: toolsContext.digest
         )
         _ = try snapshots.write(document)
 
-        // 4. 模型调用（失败不写半条）：请求消息把 blob 引用换成内存派生字节
-        let requestMessages = Self.materializeRequestMessages(
-            context.messages, outgoing: outgoing, blobs: blobs
-        )
-        let request = ModelRequest(
-            model: route.model, messages: requestMessages, stream: false,
-            thinking: route.thinking, sampling: sampling
-        )
-        let response = try await model.complete(request)
-        let reply = response.text
-        guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ModelClientError.emptyReply
-        }
+        // 5. 手写 loop
+        var messages = Self.materializeRequestMessages(context.messages, outgoing: outgoing, blobs: blobs)
+        var step = 0
+        var usage = TokenUsage()
+        var toolSeqs: [Int64] = []
+        var toolChars = 0
+        var lastSignature: String?
+        var repeatCount = 0
+        let startedAt = clock.now()
+        let timeoutMinutes = max(1, Int(turnTimeout / 60))
 
-        // 5. 成功才落 assistant_message（grounding 只记本轮真实给出的召回 seq）
+        while true {
+            try Task.checkCancellation()
+            if step >= maxSteps {
+                return try await finishTurn(
+                    reply: "这件事我绕了 \(maxSteps) 步还没做完，先停。",
+                    turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+                    ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                )
+            }
+            if clock.now().timeIntervalSince(startedAt) >= turnTimeout {
+                return try await finishTurn(
+                    reply: "这件事超过 \(timeoutMinutes) 分钟了，先停。",
+                    turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+                    ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                )
+            }
+            step += 1
+
+            let request = ModelRequest(
+                model: route.model, messages: messages, stream: true,
+                thinking: route.thinking, sampling: sampling, tools: toolWires
+            )
+            let response = try await model.stream(request) { _ in }
+            try Task.checkCancellation()
+            usage.prompt += response.usage.prompt
+            usage.completion += response.usage.completion
+
+            if response.toolCalls.isEmpty {
+                let reply = response.text
+                guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ModelClientError.emptyReply
+                }
+                return try await finishTurn(
+                    reply: reply,
+                    turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+                    ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                )
+            }
+
+            // 本步的 assistant(tool_calls + reasoning) 进内存历史（不进账本 / 快照；Codable 只写旧键）
+            messages.append(ChatMessage(
+                role: "assistant", content: response.text,
+                toolCalls: response.toolCalls, reasoning: response.reasoning
+            ))
+
+            let calls = response.toolCalls
+            var index = 0
+            while index < calls.count {
+                try Task.checkCancellation()
+
+                // 收集从 index 起连续的只读调用（同一批 ≤4 并发）；绕圈检测逐条来
+                var run: [(offset: Int, call: ModelToolCall, args: JSONValue)] = []
+                var wrapUp: String?
+                var next = index
+                while next < calls.count {
+                    let call = calls[next]
+                    let args = Self.parseArguments(call.arguments)
+                    guard tools.isReadOnly(tool: call.name, arguments: args) else { break }
+                    if let wrap = Self.noteCall(
+                        call, lastSignature: &lastSignature, repeatCount: &repeatCount
+                    ) {
+                        wrapUp = wrap
+                        break
+                    }
+                    run.append((next, call, args))
+                    next += 1
+                }
+
+                if !run.isEmpty {
+                    let results = try await executeReadRun(run, turn: turn)
+                    for item in run {
+                        guard let execution = results[item.offset] else { continue }
+                        let pending = processExecution(
+                            execution, callID: item.call.id,
+                            toolSeqs: &toolSeqs, toolChars: &toolChars,
+                            messages: &messages
+                        )
+                        if pending {
+                            return pendingCardResult(
+                                turn: turn, userSeq: userEvent.seq,
+                                snapshotSeq: snapshotEvent.seq, ctxHash: context.hash,
+                                usage: usage, approvalID: execution.approvalID
+                            )
+                        }
+                    }
+                    if let wrapUp {
+                        return try await finishTurn(
+                            reply: wrapUp,
+                            turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+                            ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                        )
+                    }
+                    try Task.checkCancellation()
+                    index = next
+                    continue
+                }
+                if let wrapUp {
+                    return try await finishTurn(
+                        reply: wrapUp,
+                        turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+                        ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    )
+                }
+
+                // 非只读（write / shell / external / irreversible）：串行，先跑完这一条再下一条
+                let call = calls[index]
+                let args = Self.parseArguments(call.arguments)
+                if let wrap = Self.noteCall(
+                    call, lastSignature: &lastSignature, repeatCount: &repeatCount
+                ) {
+                    return try await finishTurn(
+                        reply: wrap,
+                        turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+                        ctxHash: context.hash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    )
+                }
+                let execution = try await tools.execute(
+                    callID: call.id, tool: call.name, arguments: args, turn: turn
+                )
+                try Task.checkCancellation()
+                let pending = processExecution(
+                    execution, callID: call.id,
+                    toolSeqs: &toolSeqs, toolChars: &toolChars,
+                    messages: &messages
+                )
+                if pending {
+                    return pendingCardResult(
+                        turn: turn, userSeq: userEvent.seq,
+                        snapshotSeq: snapshotEvent.seq, ctxHash: context.hash,
+                        usage: usage, approvalID: execution.approvalID
+                    )
+                }
+                index += 1
+            }
+        }
+    }
+
+    // MARK: - 结果处理
+
+    /// 把一条工具结果放进上下文：出卡返回 true（不回传 tool 消息、即停）；否则按本轮总预算截断后追加 `role:"tool"`。
+    private func processExecution(
+        _ execution: ToolExecution,
+        callID: String,
+        toolSeqs: inout [Int64],
+        toolChars: inout Int,
+        messages: inout [ChatMessage]
+    ) -> Bool {
+        if execution.status == .pendingApproval || execution.status == .pendingAnswer {
+            return true
+        }
+        let remaining = max(0, Self.maxTurnToolChars - toolChars)
+        let fed = Self.budgetedToolContent(execution.modelContent, remaining: remaining)
+        toolChars += fed.count
+        if let seq = execution.resultSeq, !toolSeqs.contains(seq) {
+            toolSeqs.append(seq)
+        }
+        messages.append(ChatMessage(role: "tool", content: fed, toolCallID: callID))
+        return false
+    }
+
+    /// 一轮里连续只读调用：最多 4 个并发（滑动窗口）；返回按调用 offset 索引的结果（未启动的被取消则缺省）。
+    private func executeReadRun(
+        _ run: [(offset: Int, call: ModelToolCall, args: JSONValue)],
+        turn: String
+    ) async throws -> [Int: ToolExecution] {
+        guard !run.isEmpty else { return [:] }
+        let runner = tools
+        let limit = 4
+        return try await withThrowingTaskGroup(of: (Int, ToolExecution?).self) { group in
+            var iterator = run.makeIterator()
+            for _ in 0..<limit {
+                guard let item = iterator.next() else { break }
+                group.addTask {
+                    if Task.isCancelled { return (item.offset, nil) }
+                    let execution = try await runner.execute(
+                        callID: item.call.id, tool: item.call.name, arguments: item.args, turn: turn
+                    )
+                    return (item.offset, execution)
+                }
+            }
+            var results: [Int: ToolExecution] = [:]
+            while let (offset, execution) = try await group.next() {
+                if let execution { results[offset] = execution }
+                if let item = iterator.next() {
+                    group.addTask {
+                        if Task.isCancelled { return (item.offset, nil) }
+                        let execution = try await runner.execute(
+                            callID: item.call.id, tool: item.call.name, arguments: item.args, turn: turn
+                        )
+                        return (item.offset, execution)
+                    }
+                }
+            }
+            return results
+        }
+    }
+
+    /// 绕圈检测：连续同名同参第 3 次返回收口句（调用方不执行这一次）。
+    static func noteCall(
+        _ call: ModelToolCall,
+        lastSignature: inout String?,
+        repeatCount: inout Int
+    ) -> String? {
+        let signature = call.name + "\u{0}" + call.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        if signature == lastSignature {
+            repeatCount += 1
+        } else {
+            lastSignature = signature
+            repeatCount = 1
+        }
+        return repeatCount >= loopRepeatLimit
+            ? "这件事我绕了 \(loopRepeatLimit) 圈还卡在同一个调用上，先停。"
+            : nil
+    }
+
+    /// 本轮工具结果进上下文的总量预算（≤ 12k 字）；超了截断带「截断」字样。
+    static func budgetedToolContent(_ content: String, remaining: Int) -> String {
+        guard remaining > 0 else {
+            return "…（本轮工具结果已到 \(maxTurnToolChars) 字上限，截断）"
+        }
+        guard content.count > remaining else { return content }
+        return String(content.prefix(remaining)) + "…（截断，原长 \(content.count) 字）"
+    }
+
+    static func parseArguments(_ raw: String) -> JSONValue {
+        guard let data = raw.data(using: .utf8),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+            return .object([:])
+        }
+        return value
+    }
+
+    private func finishTurn(
+        reply: String,
+        turn: String,
+        userSeq: Int64,
+        snapshotSeq: Int64,
+        ctxHash: String,
+        usage: TokenUsage,
+        recalled: [RecallHit],
+        toolSeqs: [Int64]
+    ) async throws -> TurnResult {
+        try Task.checkCancellation()
         let assistantEvent = try await writer.appendAssistantMessage(
             text: reply,
-            ctxHash: context.hash,
-            usage: response.usage,
+            ctxHash: ctxHash,
+            usage: usage,
             turn: turn,
-            grounding: Self.groundingJSON(recalled: recalled)
+            grounding: Self.groundingJSON(recalled: recalled, toolSeqs: toolSeqs)
         )
         try projector.apply(assistantEvent)
         _ = try? snapshots.prune(now: clock.now())
-
         return TurnResult(
             turn: turn,
-            userSeq: userEvent.seq,
-            snapshotSeq: snapshotEvent.seq,
+            userSeq: userSeq,
+            snapshotSeq: snapshotSeq,
             assistantSeq: assistantEvent.seq,
             reply: reply,
-            usage: response.usage,
-            ctxHash: context.hash
+            usage: usage,
+            ctxHash: ctxHash,
+            pendingApprovalID: nil
         )
+    }
+
+    private func pendingCardResult(
+        turn: String,
+        userSeq: Int64,
+        snapshotSeq: Int64,
+        ctxHash: String,
+        usage: TokenUsage,
+        approvalID: String?
+    ) -> TurnResult {
+        TurnResult(
+            turn: turn,
+            userSeq: userSeq,
+            snapshotSeq: snapshotSeq,
+            assistantSeq: nil,
+            reply: nil,
+            usage: usage,
+            ctxHash: ctxHash,
+            pendingApprovalID: approvalID
+        )
+    }
+
+    // MARK: - 每轮层的历史摘要（最近工具结果 / 挂着的卡）
+
+    private func historyContext(
+        excludingTurn turn: String,
+        now: Date
+    ) -> (recent: [RecentToolResult], cards: [OpenCardSummary]) {
+        let events = (try? reader.readAll()) ?? []
+
+        // 本回合之外最近 10 轮里的 tool_result 摘要（每条 ≤1 行、带 seq）
+        var turns: [String] = []
+        var seenTurns = Set<String>()
+        for event in events.reversed() {
+            guard let eventTurn = event.turn, eventTurn != turn, !seenTurns.contains(eventTurn) else {
+                continue
+            }
+            seenTurns.insert(eventTurn)
+            turns.append(eventTurn)
+            if turns.count >= 10 { break }
+        }
+        let allowed = Set(turns)
+        var recent: [RecentToolResult] = []
+        for event in events where event.type == .toolResult {
+            guard let eventTurn = event.turn, allowed.contains(eventTurn) else { continue }
+            let payload = ToolResultPayload(json: event.payload)
+            recent.append(RecentToolResult(
+                seq: event.seq, tool: payload.tool, status: payload.status,
+                summary: payload.summary
+            ))
+        }
+        if recent.count > 20 {
+            recent = Array(recent.suffix(20))
+        }
+
+        // 挂着的卡：未决全部；刚过期（1 小时内）最新 1 条；24h 内被拒最新 1 条
+        let approvals = (try? projector.approvals()) ?? []
+        var latestDecision: [String: Date] = [:]
+        for event in events where event.type == .approval {
+            let payload = ApprovalPayload(json: event.payload)
+            guard let date = Timestamp.parse(event.ts) else { continue }
+            latestDecision[payload.id] = date
+        }
+        var cards: [OpenCardSummary] = []
+        for approval in approvals where approval.status == ApprovalStatus.requested.rawValue {
+            cards.append(OpenCardSummary(
+                id: approval.id, tool: approval.tool, status: .requested,
+                title: approval.preview.title, expiresAt: approval.expiresAt
+            ))
+        }
+        var latestExpired: (ProjectedApproval, Date)?
+        var latestRejected: (ProjectedApproval, Date)?
+        for approval in approvals {
+            guard let status = ApprovalStatus(rawValue: approval.status) else { continue }
+            let decidedAt = latestDecision[approval.id]
+                ?? Timestamp.parse(approval.expiresAt)
+                ?? .distantPast
+            switch status {
+            case .expired:
+                let age = now.timeIntervalSince(decidedAt)
+                if age >= -60, age <= 3_600 {
+                    if latestExpired == nil || decidedAt > latestExpired!.1 {
+                        latestExpired = (approval, decidedAt)
+                    }
+                }
+            case .rejected:
+                let age = now.timeIntervalSince(decidedAt)
+                if age >= -60, age <= 86_400 {
+                    if latestRejected == nil || decidedAt > latestRejected!.1 {
+                        latestRejected = (approval, decidedAt)
+                    }
+                }
+            default:
+                break
+            }
+        }
+        if let (approval, _) = latestExpired {
+            cards.append(OpenCardSummary(
+                id: approval.id, tool: approval.tool, status: .expired,
+                title: approval.preview.title, expiresAt: approval.expiresAt
+            ))
+        }
+        if let (approval, _) = latestRejected {
+            cards.append(OpenCardSummary(
+                id: approval.id, tool: approval.tool, status: .rejected,
+                title: approval.preview.title, expiresAt: approval.expiresAt
+            ))
+        }
+        return (recent, cards)
     }
 
     // MARK: - 图片字节装配（P2a §5）
@@ -214,23 +663,29 @@ public actor AgentRuntime {
         return result
     }
 
-    // MARK: - grounding（P2 §8.4）
+    // MARK: - grounding（P2 §8.4 + P3.4）
 
-    /// `{recall_seqs, evidence_seqs}`：本轮真实给出的召回 seq 与其中 evidence=true 的 seq。
-    public static func groundingJSON(recalled: [RecallHit]) -> JSONValue {
+    /// `{recall_seqs, evidence_seqs, tool_seqs}`：本轮真实给出的召回 seq、其中 evidence=true 的 seq、
+    /// 以及本轮执行过的 `tool_result` seq（`tool_output` 在 P2 已是 evidence=true 的来源）。
+    public static func groundingJSON(recalled: [RecallHit], toolSeqs: [Int64] = []) -> JSONValue {
         var recallSeqs: [Int64] = []
         var evidenceSeqs: [Int64] = []
         for hit in recalled {
             if !recallSeqs.contains(hit.seq) { recallSeqs.append(hit.seq) }
             if hit.evidence, !evidenceSeqs.contains(hit.seq) { evidenceSeqs.append(hit.seq) }
         }
+        var uniqueToolSeqs: [Int64] = []
+        for seq in toolSeqs where !uniqueToolSeqs.contains(seq) {
+            uniqueToolSeqs.append(seq)
+        }
         return .object([
             "recall_seqs": .array(recallSeqs.map { .int($0) }),
             "evidence_seqs": .array(evidenceSeqs.map { .int($0) }),
+            "tool_seqs": .array(uniqueToolSeqs.map { .int($0) }),
         ])
     }
 
-    // MARK: - 串行闸（actor 可重入，model.complete 的 await 期间不许别的回合插进来）
+    // MARK: - 串行闸（actor 可重入，model.stream 的 await 期间不许别的回合插进来）
 
     private func acquire() async {
         if !busy {

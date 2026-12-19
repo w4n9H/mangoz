@@ -114,7 +114,8 @@ final class AgentRuntimeTests: XCTestCase {
     ) -> AgentRuntime {
         AgentRuntime(
             root: root, writer: writer, projector: projector, model: model,
-            clock: FixedClock(fixedDate), persona: persona, recall: recall
+            clock: FixedClock(fixedDate), persona: persona, recall: recall,
+            deepSeekKeyProvider: { nil }
         )
     }
 
@@ -144,10 +145,12 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(Set(events.map(\.turn)), ["t_0001"])
         XCTAssertEqual(UserMessagePayload(json: events[0].payload), UserMessagePayload(text: "早", channel: "s"))
 
+        let digest = ToolRegistry.digest(webEnabled: false)
+        let expectedVersion = "persona@v0.2+seed@v0.2+tools@\(digest.prefix(8))"
         let snapshot = ContextSnapshotPayload(json: events[1].payload)
         XCTAssertEqual(snapshot.hash, result.ctxHash)
-        XCTAssertEqual(snapshot.systemVersion, "persona@v0.2+seed@v0.2")
-        XCTAssertEqual(snapshot.blocks.map(\.name), ["persona", "profile", "recall", "history", "current"])
+        XCTAssertEqual(snapshot.systemVersion, expectedVersion)
+        XCTAssertEqual(snapshot.blocks.map(\.name), ["persona", "tools", "profile", "recall", "history", "recent", "current"])
 
         let assistant = AssistantMessagePayload(json: events[2].payload)
         XCTAssertEqual(assistant.kind, "chat")
@@ -157,6 +160,7 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(assistant.grounding, .object([
             "recall_seqs": .array([]),
             "evidence_seqs": .array([]),
+            "tool_seqs": .array([]),
         ]))
 
         XCTAssertEqual(try projector.lastSeq(), 3)
@@ -166,7 +170,8 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(mock.requests.count, 1)
         let request = try XCTUnwrap(mock.requests.first)
         XCTAssertEqual(request.model, "MiniMax-M4")
-        XCTAssertFalse(request.stream)
+        XCTAssertTrue(request.stream, "P3.4：runTurn 走 stream")
+        XCTAssertEqual(request.tools.count, 16)
         XCTAssertEqual(request.messages.map(\.role), ["system", "user"])
         XCTAssertEqual(request.messages[1].content, "【此刻】\(Timestamp.minuteString(from: fixedDate)) · 渠道 S\n\n【用户说】早")
 
@@ -177,11 +182,13 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(Array(raw.prefix(2)), [0x1F, 0x8B])
         let document = try XCTUnwrap(try store.read(hash: result.ctxHash))
         XCTAssertEqual(document.hash, result.ctxHash)
-        XCTAssertEqual(document.systemVersion, "persona@v0.2+seed@v0.2")
+        XCTAssertEqual(document.systemVersion, expectedVersion)
+        XCTAssertEqual(document.toolsDigest, digest)
         XCTAssertEqual(document.model, "MiniMax-M4")
         XCTAssertEqual(document.messages, request.messages)
         XCTAssertEqual(document.blocks, snapshot.blocks)
         XCTAssertTrue(request.messages[0].content.hasPrefix(persona.stableText))
+        XCTAssertTrue(request.messages[0].content.contains("# 工具约定"))
         XCTAssertTrue(request.messages[0].content.contains("# 当前画像"))
     }
 
@@ -211,7 +218,8 @@ final class AgentRuntimeTests: XCTestCase {
         let secondRequest = mock.requests[1]
         let system = secondRequest.messages[0].content
         let user = secondRequest.messages.last?.content ?? ""
-        XCTAssertTrue(system.hasPrefix(persona.stableText + "\n\n# 当前画像"))
+        XCTAssertTrue(system.hasPrefix(persona.stableText + "\n\n# 工具约定"))
+        XCTAssertTrue(system.contains("\n\n# 当前画像"))
         XCTAssertTrue(system.contains("可能也爱喝拿铁（inference"), "画像带 inference 标注")
         XCTAssertTrue(user.contains("【想起的事】"), "有召回才有这一段")
         XCTAssertTrue(user.contains("[seq \(first.userSeq) · "), "召回带账本 seq")

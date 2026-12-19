@@ -1,6 +1,53 @@
 import Foundation
 import CryptoKit
 
+/// 稳定层「工具约定」块 + digest（P3.4）：由 `ToolRegistry.conventions(webEnabled:)` / `digest(webEnabled:)` 生成。
+/// digest 变了（配 / 未配 DeepSeek key、工具表变化）才换 `system_version`；稳定前缀其余字节不动。
+public struct ToolsContext: Equatable, Sendable {
+    public let conventions: String
+    public let digest: String
+
+    public init(conventions: String, digest: String) {
+        self.conventions = conventions
+        self.digest = digest
+    }
+}
+
+/// 本回合之外最近 10 轮里的 `tool_result` 摘要（每条 ≤ 1 行、带 seq；全文在账本，P5 回看再展开）。
+public struct RecentToolResult: Equatable, Sendable {
+    public let seq: Int64
+    public let tool: String
+    public let status: ToolResultStatus
+    public let summary: String
+
+    public init(seq: Int64, tool: String, status: ToolResultStatus, summary: String) {
+        self.seq = seq
+        self.tool = tool
+        self.status = status
+        self.summary = summary
+    }
+}
+
+/// 挂着的卡摘要（未决 / 刚过期 / 24 h 内被拒 各 1 行；不带 preview 全文）。
+public struct OpenCardSummary: Equatable, Sendable {
+    public let id: String
+    public let tool: String
+    public let status: ApprovalStatus
+    public let title: String
+    public let expiresAt: String
+
+    public init(
+        id: String, tool: String, status: ApprovalStatus,
+        title: String, expiresAt: String = ""
+    ) {
+        self.id = id
+        self.tool = tool
+        self.status = status
+        self.title = title
+        self.expiresAt = expiresAt
+    }
+}
+
 /// 每轮真正发出去的上下文（`context_snapshot` 的全文版）与将要发请求的 message 数组。
 public struct TurnContext: Equatable, Sendable {
     public let system: String
@@ -15,13 +62,22 @@ public struct TurnContext: Equatable, Sendable {
     public let profile: String
     /// 召回块（`【想起的事】\n…`；0 命中为空串）
     public let recallBlock: String
+    /// 稳定层「工具约定」块（P3.4；nil 传入时为空串）
+    public let toolsBlock: String
+    /// 当轮工具表 digest（快照 `tools_digest`；nil 传入时为 nil）
+    public let toolsDigest: String?
+    /// 每轮层「最近的工具结果」块（空 = 不出现）
+    public let recentBlock: String
+    /// 每轮层「挂着的卡」块（空 = 不出现）
+    public let cardsBlock: String
 }
 
-/// 每轮装配（P2 §8.2）：
-/// 稳定层（`PersonaSpec.render()`）+ 缓变层（`Narrative.profile()`）+ 每轮层（最近 10 轮 + 【此刻】/【想起的事】/【用户说】）。
+/// 每轮装配（P2 §8.2 + P3.4）：
+/// 稳定层（`PersonaSpec.render()` + 「工具约定」）+ 缓变层（`Narrative.profile()`）+
+/// 每轮层（最近 10 轮 + 【此刻】/【最近的工具结果】/【挂着的卡】/【想起的事】/【用户说】）。
 /// 纯函数、只读；同一版本 stable 前 `stable.count` 字节逐字节相同（prefix cache）。
 public struct ContextAssembler: Sendable {
-    public static let blockNames = ["persona", "profile", "recall", "history", "current"]
+    public static let blockNames = ["persona", "tools", "profile", "recall", "history", "recent", "current"]
 
     public let persona: PersonaSpec
     public let maxTurns: Int
@@ -36,6 +92,12 @@ public struct ContextAssembler: Sendable {
         (text.count + 3) / 4
     }
 
+    /// 稳定层版本：`persona.version`；有工具约定 digest 时拼 `+tools@<digest 前 8 位>`（digest 变才换）。
+    public static func systemVersion(persona: PersonaSpec, toolsDigest: String?) -> String {
+        guard let toolsDigest, !toolsDigest.isEmpty else { return persona.version }
+        return "\(persona.version)+tools@\(toolsDigest.prefix(8))"
+    }
+
     /// `history` 只放**当前输入之前**的消息（调用方先剔除本轮刚落的 `user_message`）。
     public func build(
         input: String,
@@ -45,10 +107,13 @@ public struct ContextAssembler: Sendable {
         recalled: [RecallHit] = [],
         image: BlobRef? = nil,
         now: Date,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        tools: ToolsContext? = nil,
+        recent: [RecentToolResult] = [],
+        cards: [OpenCardSummary] = []
     ) -> TurnContext {
-        let recent = Self.recentHistory(history, maxTurns: maxTurns)
-        let historyMessages = recent.map { message in
+        let recentTurns = Self.recentHistory(history, maxTurns: maxTurns)
+        let historyMessages = recentTurns.map { message in
             ChatMessage(
                 role: message.role,
                 content: message.text,
@@ -57,7 +122,16 @@ public struct ContextAssembler: Sendable {
         }
         let moment = Timestamp.minuteString(from: now, timeZone: timeZone)
         let recallBlock = Self.recallBlock(recalled)
+        let toolsBlock = tools?.conventions ?? ""
+        let recentBlock = Self.recentBlock(recent)
+        let cardsBlock = Self.cardsBlock(cards)
         var dynamic = "【此刻】\(moment) · 渠道 \(channel.uppercased())"
+        if !recentBlock.isEmpty {
+            dynamic += "\n\n" + recentBlock
+        }
+        if !cardsBlock.isEmpty {
+            dynamic += "\n\n" + cardsBlock
+        }
         if !recallBlock.isEmpty {
             dynamic += "\n\n" + recallBlock
         }
@@ -66,7 +140,11 @@ public struct ContextAssembler: Sendable {
             : input
         dynamic += "\n\n【用户说】\(spoken)"
 
-        let system = persona.stableText + "\n\n" + profile
+        var system = persona.stableText
+        if !toolsBlock.isEmpty {
+            system += "\n\n" + toolsBlock
+        }
+        system += "\n\n" + profile
         let userMessage = ChatMessage(
             role: "user",
             content: dynamic,
@@ -77,11 +155,14 @@ public struct ContextAssembler: Sendable {
             + [userMessage]
 
         let historyText = historyMessages.map(\.content).joined(separator: "\n")
+        let recentText = [recentBlock, cardsBlock].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let blocks = [
             ContextSnapshotPayload.Block(name: "persona", tokens: Self.estimateTokens(persona.stableText)),
+            ContextSnapshotPayload.Block(name: "tools", tokens: Self.estimateTokens(toolsBlock)),
             ContextSnapshotPayload.Block(name: "profile", tokens: Self.estimateTokens(profile)),
             ContextSnapshotPayload.Block(name: "recall", tokens: Self.estimateTokens(recallBlock)),
             ContextSnapshotPayload.Block(name: "history", tokens: Self.estimateTokens(historyText)),
+            ContextSnapshotPayload.Block(name: "recent", tokens: Self.estimateTokens(recentText)),
             ContextSnapshotPayload.Block(name: "current", tokens: Self.estimateTokens(dynamic)),
         ]
         return TurnContext(
@@ -91,10 +172,14 @@ public struct ContextAssembler: Sendable {
             input: input,
             messages: messages,
             hash: Self.hash(messages: messages),
-            systemVersion: persona.version,
+            systemVersion: Self.systemVersion(persona: persona, toolsDigest: tools?.digest),
             blocks: blocks,
             profile: profile,
-            recallBlock: recallBlock
+            recallBlock: recallBlock,
+            toolsBlock: toolsBlock,
+            toolsDigest: tools?.digest,
+            recentBlock: recentBlock,
+            cardsBlock: cardsBlock
         )
     }
 
@@ -123,6 +208,56 @@ public struct ContextAssembler: Sendable {
             line += "（推测，待核）"
         }
         return line
+    }
+
+    // MARK: - 最近工具结果 / 挂着的卡（P3.4）
+
+    public static let recentHeader = "【最近的工具结果】"
+    public static let cardsHeader = "【挂着的卡】"
+
+    /// 0 条返回空串（不出现标题）。
+    public static func recentBlock(_ results: [RecentToolResult]) -> String {
+        guard !results.isEmpty else { return "" }
+        let lines = results.map { result -> String in
+            let summary = singleLine(result.summary)
+            let detail = summary.isEmpty ? "（无摘要）" : String(summary.prefix(120))
+            return "- [seq \(result.seq) · \(result.tool) · \(result.status.rawValue)] \(detail)"
+        }
+        return ([recentHeader] + lines).joined(separator: "\n")
+    }
+
+    /// 0 张返回空串；未决 / 刚过期 / 24h 被拒各 1 行，不带 preview 全文。
+    public static func cardsBlock(_ cards: [OpenCardSummary]) -> String {
+        guard !cards.isEmpty else { return "" }
+        let lines = cards.map { card -> String in
+            let title = singleLine(card.title)
+            switch card.status {
+            case .requested:
+                return "- [挂起 · \(card.tool) · \(card.id)] \(title)（等你确认，过期 \(shortExpiry(card.expiresAt))）"
+            case .expired:
+                return "- [刚过期 · \(card.tool) · \(card.id)] \(title)（没做成，别重复提）"
+            case .rejected:
+                return "- [被拒 · \(card.tool) · \(card.id)] \(title)（24 小时内被拒，别换个说法再问）"
+            case .approved, .answered:
+                return "- [\(card.status.rawValue) · \(card.tool) · \(card.id)] \(title)"
+            }
+        }
+        return ([cardsHeader] + lines).joined(separator: "\n")
+    }
+
+    static func singleLine(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `2026-12-18T10:03:10.000+08:00` → `2026-12-18 10:03`（解析不了原样返回）。
+    static func shortExpiry(_ raw: String) -> String {
+        let chars = Array(raw)
+        guard chars.count >= 16 else { return raw }
+        return String(chars[0..<10]) + " " + String(chars[11..<16])
     }
 
     static func shortTime(_ ts: String) -> String {

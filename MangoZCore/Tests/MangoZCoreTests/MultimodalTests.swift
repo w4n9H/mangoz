@@ -281,7 +281,8 @@ final class MultimodalTests: XCTestCase {
                              projector: Projector) throws -> AgentRuntime {
         AgentRuntime(
             root: root, writer: writer, projector: projector, model: model,
-            clock: FixedClock(fixedDate), persona: try TestFixtures.loadPersona()
+            clock: FixedClock(fixedDate), persona: try TestFixtures.loadPersona(),
+            deepSeekKeyProvider: { nil }
         )
     }
 

@@ -42,10 +42,19 @@ final class GroundingTests: XCTestCase {
         let json = AgentRuntime.groundingJSON(recalled: hits)
         XCTAssertEqual(json["recall_seqs"], .array([.int(2), .int(3), .int(4), .int(5), .int(6)]))
         XCTAssertEqual(json["evidence_seqs"], .array([.int(2), .int(5)]), "只有 user_said / tool_output 算证据")
+        XCTAssertEqual(json["tool_seqs"], .array([]), "没调工具时 tool_seqs 为空数组")
         XCTAssertEqual(
             AgentRuntime.groundingJSON(recalled: []),
-            .object(["recall_seqs": .array([]), "evidence_seqs": .array([])])
+            .object([
+                "recall_seqs": .array([]),
+                "evidence_seqs": .array([]),
+                "tool_seqs": .array([]),
+            ])
         )
+        let withTools = AgentRuntime.groundingJSON(recalled: hits, toolSeqs: [9, 12, 9])
+        XCTAssertEqual(withTools["tool_seqs"], .array([.int(9), .int(12)]), "本轮 tool_result seq 去重保序")
+        XCTAssertEqual(withTools["recall_seqs"], json["recall_seqs"])
+        XCTAssertEqual(withTools["evidence_seqs"], json["evidence_seqs"])
     }
 
     func testAssistantOwnWordsAreNeverEvidence() async throws {

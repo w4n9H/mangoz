@@ -45,7 +45,7 @@ final class ContextAssemblerTests: XCTestCase {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    func testEmptyHistoryExactPromptAndFiveBlocks() throws {
+    func testEmptyHistoryExactPromptAndSevenBlocks() throws {
         let persona = try TestFixtures.loadPersona()
         let assembler = ContextAssembler(persona: persona)
         let now = date(year: 2026, month: 12, day: 18, hour: 9, minute: 31)
@@ -58,19 +58,129 @@ final class ContextAssemblerTests: XCTestCase {
         XCTAssertEqual(ctx.systemVersion, "persona@v0.2+seed@v0.2")
         XCTAssertEqual(ctx.profile, profile)
         XCTAssertEqual(ctx.recallBlock, "")
+        XCTAssertEqual(ctx.toolsBlock, "")
+        XCTAssertNil(ctx.toolsDigest)
+        XCTAssertEqual(ctx.recentBlock, "")
+        XCTAssertEqual(ctx.cardsBlock, "")
         XCTAssertEqual(ctx.dynamic, "【此刻】2026-12-18 09:31 · 渠道 S\n\n【用户说】早")
         XCTAssertEqual(ctx.messages, [
             ChatMessage(role: "system", content: ctx.system),
             ChatMessage(role: "user", content: ctx.dynamic),
         ])
         XCTAssertTrue(ctx.history.isEmpty)
-        XCTAssertEqual(ctx.blocks.map(\.name), ["persona", "profile", "recall", "history", "current"])
+        XCTAssertEqual(ctx.blocks.map(\.name), ["persona", "tools", "profile", "recall", "history", "recent", "current"])
         XCTAssertEqual(ctx.blocks[0].tokens, ContextAssembler.estimateTokens(persona.stableText))
-        XCTAssertEqual(ctx.blocks[1].tokens, ContextAssembler.estimateTokens(profile))
-        XCTAssertEqual(ctx.blocks[2].tokens, 0)
+        XCTAssertEqual(ctx.blocks[1].tokens, 0)
+        XCTAssertEqual(ctx.blocks[2].tokens, ContextAssembler.estimateTokens(profile))
         XCTAssertEqual(ctx.blocks[3].tokens, 0)
-        XCTAssertEqual(ctx.blocks[4].tokens, ContextAssembler.estimateTokens(ctx.dynamic))
+        XCTAssertEqual(ctx.blocks[4].tokens, 0)
+        XCTAssertEqual(ctx.blocks[5].tokens, 0)
+        XCTAssertEqual(ctx.blocks[6].tokens, ContextAssembler.estimateTokens(ctx.dynamic))
         XCTAssertFalse(ctx.dynamic.contains("【想起的事】"), "0 命中不出现【想起的事】")
+    }
+
+    func testToolsContextJoinsStableLayerAndDrivesSystemVersion() throws {
+        let persona = try TestFixtures.loadPersona()
+        let assembler = ContextAssembler(persona: persona)
+        let now = date(year: 2026, month: 12, day: 18, hour: 9, minute: 31)
+        let profile = emptyProfile()
+        let tools = ToolsContext(
+            conventions: ToolRegistry.conventions(webEnabled: false),
+            digest: ToolRegistry.digest(webEnabled: false)
+        )
+        let ctx = assembler.build(
+            input: "早", channel: "s", history: [], profile: profile, now: now,
+            timeZone: timeZone, tools: tools
+        )
+        XCTAssertEqual(ctx.toolsBlock, tools.conventions)
+        XCTAssertEqual(ctx.toolsDigest, tools.digest)
+        XCTAssertEqual(ctx.systemVersion, "persona@v0.2+seed@v0.2+tools@\(tools.digest.prefix(8))")
+        XCTAssertEqual(ctx.system, persona.stableText + "\n\n" + tools.conventions + "\n\n" + profile)
+        XCTAssertEqual(ctx.blocks.map(\.name), ["persona", "tools", "profile", "recall", "history", "recent", "current"])
+        XCTAssertEqual(ctx.blocks[1].tokens, ContextAssembler.estimateTokens(tools.conventions))
+        XCTAssertGreaterThan(ctx.blocks[1].tokens, 0)
+        // 稳定前缀（persona.stableText）逐字节不变；同 digest 的 systemVersion 不变
+        XCTAssertEqual(String(ctx.system.prefix(persona.stableText.count)), persona.stableText)
+
+        let otherTools = ToolsContext(
+            conventions: ToolRegistry.conventions(webEnabled: true),
+            digest: ToolRegistry.digest(webEnabled: true)
+        )
+        let other = assembler.build(
+            input: "早", channel: "s", history: [], profile: profile, now: now,
+            timeZone: timeZone, tools: otherTools
+        )
+        XCTAssertNotEqual(other.systemVersion, ctx.systemVersion, "digest 变了才换 system_version")
+        XCTAssertEqual(String(other.system.prefix(persona.stableText.count)), persona.stableText)
+        XCTAssertNotEqual(other.hash, ctx.hash)
+    }
+
+    func testRecentToolResultsAndOpenCardsRenderInOrder() throws {
+        let assembler = ContextAssembler(persona: try TestFixtures.loadPersona())
+        let now = date(year: 2026, month: 12, day: 18, hour: 9, minute: 31)
+        let recent = [
+            RecentToolResult(seq: 12, tool: "read", status: .ok, summary: "读了 3 行"),
+            RecentToolResult(seq: 14, tool: "web.fetch", status: .error, summary: "多行\n摘要  带空格"),
+        ]
+        let cards = [
+            OpenCardSummary(
+                id: "appr_1", tool: "write", status: .requested,
+                title: "写文件 · 工作区外", expiresAt: "2026-12-18T10:03:10.000+08:00"
+            ),
+            OpenCardSummary(
+                id: "appr_2", tool: "trash", status: .expired,
+                title: "移到回收站", expiresAt: "2026-12-18T09:00:00.000+08:00"
+            ),
+            OpenCardSummary(
+                id: "appr_3", tool: "shell.run", status: .rejected,
+                title: "跑命令 · 确认", expiresAt: "2026-12-18T08:00:00.000+08:00"
+            ),
+        ]
+        let hit = TestFixtures.hit(refID: "12", seq: 12, quote: "我爱拿铁")
+        let ctx = assembler.build(
+            input: "继续", channel: "s", history: [], profile: emptyProfile(),
+            recalled: [hit], now: now, timeZone: timeZone, recent: recent, cards: cards
+        )
+        XCTAssertEqual(ctx.recentBlock, """
+        【最近的工具结果】
+        - [seq 12 · read · ok] 读了 3 行
+        - [seq 14 · web.fetch · error] 多行 摘要  带空格
+        """)
+        XCTAssertEqual(ctx.cardsBlock, """
+        【挂着的卡】
+        - [挂起 · write · appr_1] 写文件 · 工作区外（等你确认，过期 2026-12-18 10:03）
+        - [刚过期 · trash · appr_2] 移到回收站（没做成，别重复提）
+        - [被拒 · shell.run · appr_3] 跑命令 · 确认（24 小时内被拒，别换个说法再问）
+        """)
+        XCTAssertEqual(ctx.dynamic, """
+        【此刻】2026-12-18 09:31 · 渠道 S
+
+        【最近的工具结果】
+        - [seq 12 · read · ok] 读了 3 行
+        - [seq 14 · web.fetch · error] 多行 摘要  带空格
+
+        【挂着的卡】
+        - [挂起 · write · appr_1] 写文件 · 工作区外（等你确认，过期 2026-12-18 10:03）
+        - [刚过期 · trash · appr_2] 移到回收站（没做成，别重复提）
+        - [被拒 · shell.run · appr_3] 跑命令 · 确认（24 小时内被拒，别换个说法再问）
+
+        【想起的事】
+        - [seq 12 · 12-18 15:31 · 你说过] 我爱拿铁
+
+        【用户说】继续
+        """)
+        let recentText = ctx.recentBlock + "\n\n" + ctx.cardsBlock
+        XCTAssertEqual(ctx.blocks[5].tokens, ContextAssembler.estimateTokens(recentText))
+        XCTAssertGreaterThan(ctx.blocks[5].tokens, 0)
+
+        // 空列表不出现标题
+        let plain = assembler.build(
+            input: "早", channel: "s", history: [], profile: emptyProfile(), now: now, timeZone: timeZone
+        )
+        XCTAssertFalse(plain.dynamic.contains("【最近的工具结果】"))
+        XCTAssertFalse(plain.dynamic.contains("【挂着的卡】"))
+        XCTAssertEqual(ContextAssembler.recentBlock([]), "")
+        XCTAssertEqual(ContextAssembler.cardsBlock([]), "")
     }
 
     func testChannelRenderedUppercase() throws {
@@ -147,7 +257,7 @@ final class ContextAssemblerTests: XCTestCase {
         XCTAssertEqual(bytes1, bytes2, "同版本两个不同请求的稳定前缀逐字节相同")
     }
 
-    func testBlocksExactlyFiveNamesInOrder() throws {
+    func testBlocksExactlySevenNamesInOrder() throws {
         let assembler = ContextAssembler(persona: try TestFixtures.loadPersona())
         let ctx = assembler.build(
             input: "早", channel: "s",
@@ -156,10 +266,10 @@ final class ContextAssemblerTests: XCTestCase {
             recalled: [TestFixtures.hit(refID: "2", seq: 2)],
             now: date(year: 2026, month: 12, day: 18, hour: 9, minute: 31), timeZone: timeZone
         )
-        XCTAssertEqual(ctx.blocks.map(\.name), ["persona", "profile", "recall", "history", "current"])
-        XCTAssertEqual(ctx.blocks.count, 5)
-        XCTAssertEqual(ctx.blocks[2].tokens, ContextAssembler.estimateTokens(ctx.recallBlock))
-        XCTAssertGreaterThan(ctx.blocks[2].tokens, 0)
+        XCTAssertEqual(ctx.blocks.map(\.name), ["persona", "tools", "profile", "recall", "history", "recent", "current"])
+        XCTAssertEqual(ctx.blocks.count, 7)
+        XCTAssertEqual(ctx.blocks[3].tokens, ContextAssembler.estimateTokens(ctx.recallBlock))
+        XCTAssertGreaterThan(ctx.blocks[3].tokens, 0)
     }
 
     func testRecallLinesFormatAndSixOriginLabels() {
@@ -239,7 +349,7 @@ final class ContextAssemblerTests: XCTestCase {
             now: date(year: 2026, month: 12, day: 18, hour: 21, minute: 0), timeZone: timeZone
         )
         let historyChars = "今天有点累".count + 1 + "那就早点睡。".count
-        XCTAssertEqual(ctx.blocks[3].tokens, (historyChars + 3) / 4)
+        XCTAssertEqual(ctx.blocks[4].tokens, (historyChars + 3) / 4)
         XCTAssertEqual(ctx.history, [
             ChatMessage(role: "user", content: "今天有点累"),
             ChatMessage(role: "assistant", content: "那就早点睡。"),

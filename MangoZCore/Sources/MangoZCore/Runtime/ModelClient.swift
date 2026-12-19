@@ -188,6 +188,21 @@ public struct ModelResponse: Equatable, Sendable {
 /// 网络只走这一处（技术方案① §01）：协议不因流式 / tools 改形状。
 public protocol ModelClient: Sendable {
     func complete(_ request: ModelRequest) async throws -> ModelResponse
+    /// P3.4：手写 loop 走流式（`request.stream == true`）；`MiniMaxClient` 覆写为 SSE 增量。
+    func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse
+}
+
+public extension ModelClient {
+    /// 默认回退到 `complete`（P1 / P2b 的既有 mock / 客户端不实现流式也能跑 loop）。
+    func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse {
+        try await complete(request)
+    }
 }
 
 /// P1 失败口径：网络 / 429 / 5xx / 401 / 超时 60 s / 空回复（P1 §8）。

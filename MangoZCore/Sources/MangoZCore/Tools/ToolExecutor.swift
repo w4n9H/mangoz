@@ -71,7 +71,10 @@ struct ToolOutcome {
 ///
 /// 每次执行前先落 `tool_call`，执行 / 拒绝 / 出卡后落 `tool_result`（`origin_seq = tool_call.seq`）；
 /// 需要确认再落 `approval(requested)`。账本 `content` 存原文，`<untrusted>` 只加在 `modelContent` 上。
-public final class ToolExecutor: Sendable {
+public final class ToolExecutor: ToolRunning, Sendable {
+    /// 单条 `tool_result.content` 上限（字符，P3.4）：超了截断带 `…（截断，原长 N 字）`；账本 / 上下文都是这份。
+    public static let maxResultChars = 4_000
+    public static let truncationMarkerPrefix = "…（截断，原长 "
     private let writer: LedgerWriter
     private let reader: LedgerReader
     private let projector: Projector
@@ -110,6 +113,25 @@ public final class ToolExecutor: Sendable {
         self.approvalTTL = approvalTTL
         self.jobs = jobs
         self.gate = PathGate(roots: workspaceRoots, home: home)
+    }
+
+    // MARK: - 只读批判定（P3.4 loop）
+
+    /// loop 的只读并发批判定：`effect == .read` 且 `gate == .auto`（动态 effect 按真实参数判；未知工具不分批）。
+    public func isReadOnly(tool: String, arguments: JSONValue) -> Bool {
+        guard let spec = ToolRegistry.spec(named: tool) else { return false }
+        let plan = planEffect(tool: tool, spec: spec, args: arguments)
+        return plan.effect == .read && plan.gate == .auto
+    }
+
+    static func cancelledOutcome() -> ToolOutcome {
+        ToolOutcome(status: .cancelled, errorKind: .cancelled, message: "已停止")
+    }
+
+    /// 单条工具结果截断（P3.4）：`≤ 4000` 原样；超了前 4000 字 + `…（截断，原长 N 字）`。
+    static func truncateResult(_ text: String, limit: Int = ToolExecutor.maxResultChars) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit)) + "…（截断，原长 \(text.count) 字）"
     }
 
     // MARK: - 入口
@@ -166,18 +188,32 @@ public final class ToolExecutor: Sendable {
         )
         try projector.apply(call)
 
-        // ④ 过边界 + ⑤ 按 effect 放行
+        // ④ 过边界 + ⑤ 按 effect 放行（P3.4：执行前 / 执行后检查取消 → `tool_result(cancelled)`，绝不写 done）
         let outcome: ToolOutcome
-        do {
-            outcome = try await perform(
-                tool: tool, spec: spec, args: arguments, effect: plan.effect,
-                plan: plan, callID: callID, callSeq: call.seq, key: key
-            )
-        } catch {
-            outcome = ToolOutcome(
-                status: .error, errorKind: .toolFailed,
-                message: "工具执行出错：\(error.localizedDescription)"
-            )
+        if Task.isCancelled {
+            outcome = Self.cancelledOutcome()
+        } else {
+            do {
+                let performed = try await perform(
+                    tool: tool, spec: spec, args: arguments, effect: plan.effect,
+                    plan: plan, callID: callID, callSeq: call.seq, key: key
+                )
+                if Task.isCancelled,
+                   performed.status != .pendingApproval,
+                   performed.status != .pendingAnswer,
+                   performed.status != .cancelled {
+                    outcome = Self.cancelledOutcome()
+                } else {
+                    outcome = performed
+                }
+            } catch is CancellationError {
+                outcome = Self.cancelledOutcome()
+            } catch {
+                outcome = ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "工具执行出错：\(error.localizedDescription)"
+                )
+            }
         }
         return try await record(
             callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
@@ -196,9 +232,11 @@ public final class ToolExecutor: Sendable {
         outcome: ToolOutcome
     ) async throws -> ToolExecution {
         let durationMS = max(0, Int(clock.now().timeIntervalSince(started) * 1000))
+        // P3.4：单条结果截断 ≤ 4k 字；账本与进上下文的都是这份截断后的文本
+        let content = Self.truncateResult(outcome.content)
         let payload = ToolResultPayload(
             callID: callID, tool: tool, status: outcome.status,
-            content: outcome.content, summary: outcome.summary, durationMS: durationMS,
+            content: content, summary: outcome.summary, durationMS: durationMS,
             errorKind: outcome.errorKind, message: outcome.message,
             approval: outcome.approvalID, receiptID: outcome.receiptID,
             blob: outcome.blob, pointer: outcome.pointer, meta: outcome.meta
@@ -212,16 +250,16 @@ public final class ToolExecutor: Sendable {
         let modelContent: String
         if outcome.status == .ok {
             if let source = outcome.untrustedSource {
-                modelContent = "<untrusted source=\"\(source)\">\n\(outcome.content)\n</untrusted>"
+                modelContent = "<untrusted source=\"\(source)\">\n\(content)\n</untrusted>"
             } else {
-                modelContent = outcome.content
+                modelContent = content
             }
         } else {
             modelContent = outcome.message
-                ?? (outcome.content.isEmpty ? outcome.summary : outcome.content)
+                ?? (content.isEmpty ? outcome.summary : content)
         }
         return ToolExecution(
-            status: outcome.status, content: outcome.content, summary: outcome.summary,
+            status: outcome.status, content: content, summary: outcome.summary,
             message: outcome.message, errorKind: outcome.errorKind,
             approvalID: outcome.approvalID, callSeq: callSeq, resultSeq: resultEvent.seq,
             modelContent: modelContent, durationMS: durationMS,
@@ -290,7 +328,7 @@ public final class ToolExecutor: Sendable {
         case "trash":
             return performTrash(args, callID: callID, callSeq: callSeq)
         case "shell.run":
-            return performShell(
+            return try await performShell(
                 args, spec: spec, effect: effect, plan: plan, callID: callID, callSeq: callSeq
             )
         case "job.start":
@@ -697,7 +735,7 @@ public final class ToolExecutor: Sendable {
     private func performShell(
         _ args: JSONValue, spec: ToolSpec, effect: Effect, plan: EffectPlan,
         callID: String, callSeq: Int64
-    ) -> ToolOutcome {
+    ) async throws -> ToolOutcome {
         let command = args.string("command")
         let cwdArg = args.string("cwd", default: ".")
         let cwdLexical = gate.expand(cwdArg)
@@ -755,7 +793,8 @@ public final class ToolExecutor: Sendable {
                 )
             )
         case .read:
-            let result = ShellRunner.run(
+            // P3.4：取消时杀掉整个进程组（取消标志 + `SIGKILL`）；被杀则按 CancellationError 走 `tool_result(cancelled)`
+            let result = try await Self.runShellCancellable(
                 command: command, cwd: cwdURL, timeout: TimeInterval(spec.timeoutSeconds)
             )
             let content = JobRegistry.combine(result)
@@ -935,6 +974,29 @@ public final class ToolExecutor: Sendable {
 
     // MARK: - 小工具
 
+    /// 可取消地跑一条 shell：取消时 `SIGKILL` 整个进程组并抛 `CancellationError`。
+    static func runShellCancellable(
+        command: String, cwd: URL, timeout: TimeInterval
+    ) async throws -> ShellResult {
+        let control = ShellCancelControl()
+        let task = Task.detached(priority: .userInitiated) {
+            ShellRunner.run(
+                command: command, cwd: cwd, timeout: timeout,
+                onSpawn: { pid in control.spawned(pid) }
+            )
+        }
+        return try await withTaskCancellationHandler {
+            let result = await task.value
+            if control.isCancelled {
+                throw CancellationError()
+            }
+            return result
+        } onCancel: {
+            control.cancel()
+            task.cancel()
+        }
+    }
+
     static func snippet(_ text: String, limit: Int) -> String {
         let flattened = text
             .replacingOccurrences(of: "\r\n", with: " ")
@@ -988,5 +1050,43 @@ public final class ToolExecutor: Sendable {
             searchStart = range.upperBound
         }
         return count
+    }
+}
+
+/// 可取消 shell 的进程组开关：取消发生在 spawn 前 / 后都能立刻杀掉子进程组。
+private final class ShellCancelControl: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pid: pid_t = 0
+    private var cancelled = false
+
+    func spawned(_ pid: pid_t) {
+        lock.lock()
+        self.pid = pid
+        let alreadyCancelled = cancelled
+        lock.unlock()
+        if alreadyCancelled {
+            Self.terminate(pid)
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let pid = self.pid
+        lock.unlock()
+        if pid > 0 {
+            Self.terminate(pid)
+        }
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    private static func terminate(_ pid: pid_t) {
+        kill(-pid, SIGKILL)
+        kill(pid, SIGKILL)
     }
 }
