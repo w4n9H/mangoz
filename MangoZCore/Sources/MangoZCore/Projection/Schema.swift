@@ -1,13 +1,15 @@
 import Foundation
 
-/// SQLite 投影的 v2 结构：九张表 + 一张 FTS5（v2 = P2a 给 `messages` 加 `blob` 列；P2 的九表/FTS 不变）。
+/// SQLite 投影的 v3 结构：十一张表 + 一张 FTS5。
+/// v2 = P2a 给 `messages` 加 `blob` 列；**v3 = P3（工具 / 审批 / 指针）加 `approvals` / `pointers` 两表**（旧表不动）。
 public enum Schema {
-    public static let currentVersion: Int32 = 2
+    public static let currentVersion: Int32 = 3
 
     /// 普通表（可 DELETE / 可整库重放）
     static let baseTables = [
         "meta", "events", "messages", "episodes", "facts",
         "people", "procedures", "prospects", "growth_proposals",
+        "approvals", "pointers",
     ]
 
     /// 全部可查询对象（含全文索引表）
@@ -69,6 +71,19 @@ public enum Schema {
       tokenize = 'unicode61');
     """
 
+    /// Migration v3 · 审批 / 指针两表（`P3 §7.3`）
+    public static let v3DDL = """
+    CREATE TABLE approvals (
+      id TEXT PRIMARY KEY, tool TEXT NOT NULL, call_seq INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'requested', preview TEXT NOT NULL,
+      expires_at TEXT NOT NULL, requested_seq INTEGER NOT NULL, decided_seq INTEGER,
+      receipt_id TEXT);
+
+    CREATE TABLE pointers (
+      id TEXT PRIMARY KEY, ref TEXT NOT NULL, hash TEXT NOT NULL,
+      at TEXT NOT NULL, created_seq INTEGER NOT NULL, updated_seq INTEGER NOT NULL);
+    """
+
     /// 按 `PRAGMA user_version` 迁移；只升级不降级（库比代码新 → 报错，不猜）。
     static func migrate(_ box: SQLiteBox) throws {
         let version = Int32(try box.scalar("PRAGMA user_version;").intValue ?? 0)
@@ -88,6 +103,12 @@ public enum Schema {
                     try box.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '2');")
                     v = 2
                     try box.execute("PRAGMA user_version = 2;")
+                }
+                if v < 3 {
+                    try box.execute(v3DDL)
+                    try box.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '3');")
+                    v = 3
+                    try box.execute("PRAGMA user_version = 3;")
                 }
             }
         }

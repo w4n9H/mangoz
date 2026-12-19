@@ -28,10 +28,58 @@ public struct ProjectedMessage: Equatable, Sendable {
     }
 }
 
+/// 审批 / 问询卡读模型（`approvals` 表一行，P3 §7.3）。
+public struct ProjectedApproval: Equatable, Sendable {
+    public let id: String
+    public let tool: String
+    public let callSeq: Int64
+    public let status: String
+    public let preview: ApprovalPreview
+    public let expiresAt: String
+    public let requestedSeq: Int64
+    public let decidedSeq: Int64?
+    public let receiptID: String?
+
+    public init(
+        id: String, tool: String, callSeq: Int64, status: String, preview: ApprovalPreview,
+        expiresAt: String, requestedSeq: Int64, decidedSeq: Int64? = nil, receiptID: String? = nil
+    ) {
+        self.id = id
+        self.tool = tool
+        self.callSeq = callSeq
+        self.status = status
+        self.preview = preview
+        self.expiresAt = expiresAt
+        self.requestedSeq = requestedSeq
+        self.decidedSeq = decidedSeq
+        self.receiptID = receiptID
+    }
+}
+
+/// 指针读模型（`pointers` 表一行，P3 §7.3）：出处 + 内容 hash。
+public struct ProjectedPointer: Equatable, Sendable {
+    public let id: String
+    public let ref: String
+    public let hash: String
+    public let at: String
+    public let createdSeq: Int64
+    public let updatedSeq: Int64
+
+    public init(id: String, ref: String, hash: String, at: String, createdSeq: Int64, updatedSeq: Int64) {
+        self.id = id
+        self.ref = ref
+        self.hash = hash
+        self.at = at
+        self.createdSeq = createdSeq
+        self.updatedSeq = updatedSeq
+    }
+}
+
 /// SQLite 投影：**可以随时丢掉重建的派生数据**（真相在 JSONL 账本）。
 ///
 /// P1 只折 `events`（账本镜像）、`messages`（对话读模型）、`meta`（schema_version / last_seq / rebuilt_at）；
-/// 其余七张表建空。所有写操作在一个事务里：`apply` 只吃事件、不读别的状态（技术方案① §04/§05）。
+/// 其余七张表建空。P3 折 `approvals` / `pointers` / `meta.image` / `meta.workspace`。
+/// 所有写操作在一个事务里：`apply` 只吃事件、不读别的状态（技术方案① §04/§05）。
 public final class Projector: @unchecked Sendable {
     let box: SQLiteBox
     public let databaseURL: URL
@@ -99,10 +147,12 @@ public final class Projector: @unchecked Sendable {
                 try box.run("DELETE FROM \(table);")
             }
             try box.run("DELETE FROM recall_fts;")
+            // 先落 schema_version / last_seq 占位，保证 meta 行序与增量 apply 一致
+            try setMetaLocked("schema_version", String(Schema.currentVersion))
+            try setMetaLocked("last_seq", "0")
             for event in sorted {
                 try upsert(event)
             }
-            try setMetaLocked("schema_version", String(Schema.currentVersion))
             try setMetaLocked("last_seq", String(sorted.last?.seq ?? 0))
             try setMetaLocked("rebuilt_at", Timestamp.string(from: clock.now()))
         }
@@ -120,6 +170,66 @@ public final class Projector: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return try box.scalar("SELECT value FROM meta WHERE key = ?;", [.text(key)]).stringValue
+    }
+
+    /// 审批 / 问询卡（按 `requested_seq` 升序；UI / 测试只读它）。
+    public func approvals() throws -> [ProjectedApproval] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, tool, call_seq, status, preview, expires_at, requested_seq, decided_seq, receipt_id
+            FROM approvals ORDER BY requested_seq ASC, id ASC;
+            """).compactMap { row in
+            guard let id = row[0].stringValue, let tool = row[1].stringValue,
+                  let callSeq = row[2].intValue, let status = row[3].stringValue,
+                  let previewText = row[4].stringValue, let expiresAt = row[5].stringValue,
+                  let requestedSeq = row[6].intValue else { return nil }
+            let preview = Self.decodePreview(previewText)
+            return ProjectedApproval(
+                id: id, tool: tool, callSeq: callSeq, status: status, preview: preview,
+                expiresAt: expiresAt, requestedSeq: requestedSeq,
+                decidedSeq: row[7].intValue, receiptID: row[8].stringValue
+            )
+        }
+    }
+
+    /// 指针表（按创建顺序）。
+    public func pointers() throws -> [ProjectedPointer] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, ref, hash, at, created_seq, updated_seq
+            FROM pointers ORDER BY created_seq ASC, id ASC;
+            """).compactMap { row in
+            guard let id = row[0].stringValue, let ref = row[1].stringValue,
+                  let hash = row[2].stringValue, let at = row[3].stringValue,
+                  let createdSeq = row[4].intValue, let updatedSeq = row[5].intValue else { return nil }
+            return ProjectedPointer(
+                id: id, ref: ref, hash: hash, at: at,
+                createdSeq: createdSeq, updatedSeq: updatedSeq
+            )
+        }
+    }
+
+    public func pointer(id: String) throws -> ProjectedPointer? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let row = try box.rows("""
+            SELECT id, ref, hash, at, created_seq, updated_seq FROM pointers WHERE id = ?;
+            """, [.text(id)]).first else { return nil }
+        guard let id = row[0].stringValue, let ref = row[1].stringValue,
+              let hash = row[2].stringValue, let at = row[3].stringValue,
+              let createdSeq = row[4].intValue, let updatedSeq = row[5].intValue else { return nil }
+        return ProjectedPointer(
+            id: id, ref: ref, hash: hash, at: at, createdSeq: createdSeq, updatedSeq: updatedSeq
+        )
+    }
+
+    private static func decodePreview(_ text: String) -> ApprovalPreview {
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return ApprovalPreview(title: "", lines: [], effect: "", note: "") }
+        return ApprovalPreview(json: json)
     }
 
     /// `messages` 全量，按 seq 升序（界面 / 上下文组装只读它，不读账本原文）。
@@ -157,8 +267,9 @@ public final class Projector: @unchecked Sendable {
     }
 
     private func setMetaLocked(_ key: String, _ value: String) throws {
+        // ON CONFLICT DO UPDATE 保留原 rowid 顺序（Golden 逐表比对依赖行序）
         try box.run(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?);",
+            "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
             [.text(key), .text(value)]
         )
     }
@@ -222,15 +333,95 @@ public final class Projector: @unchecked Sendable {
         case .forget:
             try applyForget(event)
         case .system:
-            // P2b：配置事件折到 `meta.models`（只认同 key 且校验通过的 models 配置；其余 system 行忽略）
+            // P2b/P3：配置事件折到 meta（models / image / workspace；非法值忽略）
             let payload = SystemPayload(json: event.payload)
-            if payload.op == "config", payload.key == "models", let value = payload.value,
-               let routes = ModelRoutes(json: value), routes.isValid {
-                try setMetaLocked("models", routes.canonicalText)
+            if payload.op == "config", let key = payload.key, let value = payload.value {
+                switch key {
+                case "models":
+                    if let routes = ModelRoutes(json: value), routes.isValid {
+                        try setMetaLocked("models", routes.canonicalText)
+                    }
+                case "image":
+                    if let config = ImageQualityConfig(json: value) {
+                        try setMetaLocked("image", config.canonicalText)
+                    }
+                case "workspace":
+                    if let config = WorkspaceConfig(json: value) {
+                        try setMetaLocked("workspace", config.canonicalText)
+                    }
+                default:
+                    break
+                }
             }
+        case .approval:
+            try applyApproval(event)
+        case .toolResult:
+            try applyToolResult(event)
         default:
             break
         }
+    }
+
+    private func applyApproval(_ event: LedgerEvent) throws {
+        let payload = ApprovalPayload(json: event.payload)
+        guard !payload.id.isEmpty else { return }
+        let previewText = try LedgerCodec.encodePayloadText(payload.preview.json)
+        let existing = try box.scalar(
+            "SELECT COUNT(*) FROM approvals WHERE id = ?;", [.text(payload.id)]
+        ).intValue ?? 0
+        if payload.status == .requested || existing == 0 {
+            let decided: SQLValue = payload.status == .requested ? .null : .int(event.seq)
+            try box.run("""
+                INSERT OR REPLACE INTO approvals(id, tool, call_seq, status, preview, expires_at, requested_seq, decided_seq, receipt_id)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """, [
+                .text(payload.id), .text(payload.tool), .int(payload.callSeq),
+                .text(payload.status.rawValue), .text(previewText), .text(payload.expiresAt),
+                .int(event.seq), decided, payload.receiptID.map { .text($0) } ?? .null,
+            ])
+        } else {
+            try box.run("""
+                UPDATE approvals
+                SET status = ?, decided_seq = ?, receipt_id = COALESCE(?, receipt_id),
+                    preview = ?, expires_at = ?
+                WHERE id = ?;
+                """, [
+                .text(payload.status.rawValue), .int(event.seq),
+                payload.receiptID.map { .text($0) } ?? .null,
+                .text(previewText), .text(payload.expiresAt), .text(payload.id),
+            ])
+        }
+    }
+
+    private func applyToolResult(_ event: LedgerEvent) throws {
+        let payload = ToolResultPayload(json: event.payload)
+        if let approvalID = payload.approval, !approvalID.isEmpty,
+           let receiptID = payload.receiptID, !receiptID.isEmpty {
+            try box.run(
+                "UPDATE approvals SET receipt_id = ? WHERE id = ?;",
+                [.text(receiptID), .text(approvalID)]
+            )
+        }
+        guard payload.status == .ok, let pointer = payload.pointer,
+              let object = pointer.objectValue,
+              let id = object["id"]?.stringValue, !id.isEmpty,
+              let ref = object["ref"]?.stringValue,
+              let hash = object["hash"]?.stringValue,
+              let at = object["at"]?.stringValue
+        else { return }
+        let existing = try box.scalar(
+            "SELECT created_seq FROM pointers WHERE id = ?;", [.text(id)]
+        ).intValue
+        try box.run("""
+            INSERT INTO pointers(id, ref, hash, at, created_seq, updated_seq)
+            VALUES(?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                ref = excluded.ref, hash = excluded.hash, at = excluded.at,
+                updated_seq = excluded.updated_seq;
+            """, [
+            .text(id), .text(ref), .text(hash), .text(at),
+            .int(existing ?? event.seq), .int(event.seq),
+        ])
     }
 
     private func applyCorrection(_ event: LedgerEvent) throws {

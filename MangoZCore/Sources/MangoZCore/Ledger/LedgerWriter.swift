@@ -76,13 +76,58 @@ public actor LedgerWriter {
         text: String,
         channel: String,
         turn: String,
-        blob: BlobRef? = nil
+        blob: BlobRef? = nil,
+        askId: String? = nil
     ) throws -> LedgerEvent {
         try append(
             type: .userMessage,
             source: .user,
             turn: turn,
-            payload: UserMessagePayload(text: text, channel: channel, blob: blob).json
+            payload: UserMessagePayload(text: text, channel: channel, blob: blob, askId: askId).json
+        )
+    }
+
+    // MARK: P3 tool / approval 事件
+
+    @discardableResult
+    public func appendToolCall(
+        callID: String,
+        tool: String,
+        args: JSONValue,
+        effect: Effect,
+        gate: GatePolicy,
+        turn: String? = nil,
+        originSeq: Int64? = nil
+    ) throws -> LedgerEvent {
+        try append(
+            type: .toolCall, source: .tool, turn: turn, originSeq: originSeq,
+            payload: ToolCallPayload(
+                callID: callID, tool: tool, args: args, effect: effect, gate: gate
+            ).json
+        )
+    }
+
+    @discardableResult
+    public func appendToolResult(
+        _ payload: ToolResultPayload,
+        turn: String? = nil,
+        originSeq: Int64? = nil
+    ) throws -> LedgerEvent {
+        try append(
+            type: .toolResult, source: .tool, turn: turn, originSeq: originSeq,
+            payload: payload.json
+        )
+    }
+
+    @discardableResult
+    public func appendApproval(
+        _ payload: ApprovalPayload,
+        turn: String? = nil,
+        originSeq: Int64? = nil
+    ) throws -> LedgerEvent {
+        try append(
+            type: .approval, source: .tool, turn: turn, originSeq: originSeq,
+            payload: payload.json
         )
     }
 

@@ -41,23 +41,30 @@ public struct UserMessagePayload: Equatable, Sendable {
     public var channel: String
     /// P2a：可选图片引用；无则编码时不写 `blob` 键（旧行字节一致）。
     public var blob: BlobRef?
+    /// P3.5：回答问询卡时的 `ask_id`（旧行无此键）
+    public var askId: String?
 
-    public init(text: String, channel: String = "s", blob: BlobRef? = nil) {
+    public init(text: String, channel: String = "s", blob: BlobRef? = nil, askId: String? = nil) {
         self.text = text
         self.channel = channel
         self.blob = blob
+        self.askId = askId
     }
 
     public init(json: JSONValue) {
         text = json.string("text")
         channel = json.string("channel", default: "s")
         blob = json["blob"].flatMap { BlobRef(json: $0) }
+        askId = json.optionalString("ask_id")
     }
 
     public var json: JSONValue {
         var object: [String: JSONValue] = ["text": .string(text), "channel": .string(channel)]
         if let blob {
             object["blob"] = blob.json
+        }
+        if let askId {
+            object["ask_id"] = .string(askId)
         }
         return .object(object)
     }

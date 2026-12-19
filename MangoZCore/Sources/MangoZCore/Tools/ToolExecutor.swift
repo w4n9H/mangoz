@@ -1,0 +1,992 @@
+import Foundation
+import MangoZKit
+
+/// 一次工具执行的结果（loop / 测试读它；同时已落好账本 `tool_call` / `tool_result` / 可选 `approval`）。
+public struct ToolExecution: Equatable, Sendable {
+    public var status: ToolResultStatus
+    public var content: String
+    public var summary: String
+    public var message: String?
+    public var errorKind: ToolErrorKind?
+    public var approvalID: String?
+    public var callSeq: Int64?
+    public var resultSeq: Int64?
+    /// 进上下文用的副本：`ok` 且来源不可信时包 `<untrusted source="…">…</untrusted>`（账本存原文）。
+    public var modelContent: String
+    public var durationMS: Int
+    public var blob: BlobRef?
+    public var pointer: JSONValue?
+    public var meta: JSONValue?
+
+    public init(
+        status: ToolResultStatus,
+        content: String = "",
+        summary: String = "",
+        message: String? = nil,
+        errorKind: ToolErrorKind? = nil,
+        approvalID: String? = nil,
+        callSeq: Int64? = nil,
+        resultSeq: Int64? = nil,
+        modelContent: String = "",
+        durationMS: Int = 0,
+        blob: BlobRef? = nil,
+        pointer: JSONValue? = nil,
+        meta: JSONValue? = nil
+    ) {
+        self.status = status
+        self.content = content
+        self.summary = summary
+        self.message = message
+        self.errorKind = errorKind
+        self.approvalID = approvalID
+        self.callSeq = callSeq
+        self.resultSeq = resultSeq
+        self.modelContent = modelContent
+        self.durationMS = durationMS
+        self.blob = blob
+        self.pointer = pointer
+        self.meta = meta
+    }
+}
+
+/// 工具执行体内部产物（执行器统一落账 / 包 `<untrusted>`）。
+struct ToolOutcome {
+    var status: ToolResultStatus
+    var content: String = ""
+    var summary: String = ""
+    var errorKind: ToolErrorKind? = nil
+    var message: String? = nil
+    var approvalID: String? = nil
+    var receiptID: String? = nil
+    var blob: BlobRef? = nil
+    var pointer: JSONValue? = nil
+    var meta: JSONValue? = nil
+    /// 非 nil = 结果进上下文前包 `<untrusted source="…">`
+    var untrustedSource: String? = nil
+    /// 需要确认时带上的 `approval(requested)` 事件（落账顺序：toolCall → toolResult → approval）
+    var approval: ApprovalPayload? = nil
+}
+
+/// 工具闸门（P3 §5.2）：**五问固定顺序**——查名字 → 校参数 → 定 effect → 过边界 → 按 effect 放行。
+///
+/// 每次执行前先落 `tool_call`，执行 / 拒绝 / 出卡后落 `tool_result`（`origin_seq = tool_call.seq`）；
+/// 需要确认再落 `approval(requested)`。账本 `content` 存原文，`<untrusted>` 只加在 `modelContent` 上。
+public final class ToolExecutor: Sendable {
+    private let writer: LedgerWriter
+    private let reader: LedgerReader
+    private let projector: Projector
+    private let clock: Clock
+    private let idGen: IDGen
+    private let home: URL
+    private let workspaceRoots: [URL]
+    private let deepSeekKeyProvider: @Sendable () -> String?
+    private let webRetry: RetryPolicy
+    private let approvalTTL: TimeInterval
+    private let jobs: JobRegistry
+    private let gate: PathGate
+
+    public init(
+        writer: LedgerWriter,
+        reader: LedgerReader,
+        projector: Projector,
+        clock: Clock = SystemClock(),
+        idGen: IDGen = IDGen(),
+        home: URL = URL(fileURLWithPath: NSHomeDirectory()),
+        workspaceRoots: [URL],
+        deepSeekKeyProvider: @escaping @Sendable () -> String?,
+        webRetry: RetryPolicy = .standard,
+        approvalTTL: TimeInterval = 1800,
+        jobs: JobRegistry = JobRegistry()
+    ) {
+        self.writer = writer
+        self.reader = reader
+        self.projector = projector
+        self.clock = clock
+        self.idGen = idGen
+        self.home = home
+        self.workspaceRoots = workspaceRoots
+        self.deepSeekKeyProvider = deepSeekKeyProvider
+        self.webRetry = webRetry
+        self.approvalTTL = approvalTTL
+        self.jobs = jobs
+        self.gate = PathGate(roots: workspaceRoots, home: home)
+    }
+
+    // MARK: - 入口
+
+    public func execute(
+        callID: String,
+        tool: String,
+        arguments: JSONValue,
+        turn: String? = nil
+    ) async throws -> ToolExecution {
+        let started = clock.now()
+        let key = deepSeekKeyProvider()
+
+        // ① 查名字：不在本轮可调工具里（未启用 / 按需 / 禁名 / 未配 key 时 web.*）→ 连 tool_call 都不写
+        let known = ToolRegistry.spec(named: tool) != nil
+            && (key != nil || !ToolRegistry.webToolNames.contains(tool))
+        guard known, let spec = ToolRegistry.spec(named: tool) else {
+            let message = "没有这个工具：\(tool)"
+            let payload = ToolResultPayload(
+                callID: callID, tool: tool, status: .error,
+                content: "", summary: "", durationMS: 0,
+                errorKind: .toolInvalidArgs, message: message
+            )
+            let event = try await writer.appendToolResult(payload, turn: turn, originSeq: nil)
+            try projector.apply(event)
+            return ToolExecution(
+                status: .error, content: "", summary: "",
+                message: message, errorKind: .toolInvalidArgs,
+                approvalID: nil, callSeq: nil, resultSeq: event.seq,
+                modelContent: message, durationMS: 0
+            )
+        }
+
+        // ② 校参数（不合法也落 tool_call，再回 tool_invalid_args 让模型改）
+        if let invalid = JSONSchema.validate(arguments, against: spec.schema) {
+            let call = try await writer.appendToolCall(
+                callID: callID, tool: tool, args: arguments,
+                effect: spec.effect, gate: spec.gate, turn: turn
+            )
+            try projector.apply(call)
+            return try await record(
+                callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
+                outcome: ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: invalid)
+            )
+        }
+
+        // ③ 定 effect（`shell.run` / `job.start` 由 `effectOf(args)` 判）
+        let plan = planEffect(tool: tool, spec: spec, args: arguments)
+
+        // 执行前先落 tool_call
+        let call = try await writer.appendToolCall(
+            callID: callID, tool: tool, args: arguments,
+            effect: plan.effect, gate: plan.gate, turn: turn
+        )
+        try projector.apply(call)
+
+        // ④ 过边界 + ⑤ 按 effect 放行
+        let outcome: ToolOutcome
+        do {
+            outcome = try await perform(
+                tool: tool, spec: spec, args: arguments, effect: plan.effect,
+                plan: plan, callID: callID, callSeq: call.seq, key: key
+            )
+        } catch {
+            outcome = ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "工具执行出错：\(error.localizedDescription)"
+            )
+        }
+        return try await record(
+            callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
+            outcome: outcome
+        )
+    }
+
+    // MARK: - 落账
+
+    private func record(
+        callID: String,
+        tool: String,
+        callSeq: Int64,
+        turn: String?,
+        started: Date,
+        outcome: ToolOutcome
+    ) async throws -> ToolExecution {
+        let durationMS = max(0, Int(clock.now().timeIntervalSince(started) * 1000))
+        let payload = ToolResultPayload(
+            callID: callID, tool: tool, status: outcome.status,
+            content: outcome.content, summary: outcome.summary, durationMS: durationMS,
+            errorKind: outcome.errorKind, message: outcome.message,
+            approval: outcome.approvalID, receiptID: outcome.receiptID,
+            blob: outcome.blob, pointer: outcome.pointer, meta: outcome.meta
+        )
+        let resultEvent = try await writer.appendToolResult(payload, turn: turn, originSeq: callSeq)
+        try projector.apply(resultEvent)
+        if let approval = outcome.approval {
+            let approvalEvent = try await writer.appendApproval(approval, turn: turn)
+            try projector.apply(approvalEvent)
+        }
+        let modelContent: String
+        if outcome.status == .ok {
+            if let source = outcome.untrustedSource {
+                modelContent = "<untrusted source=\"\(source)\">\n\(outcome.content)\n</untrusted>"
+            } else {
+                modelContent = outcome.content
+            }
+        } else {
+            modelContent = outcome.message
+                ?? (outcome.content.isEmpty ? outcome.summary : outcome.content)
+        }
+        return ToolExecution(
+            status: outcome.status, content: outcome.content, summary: outcome.summary,
+            message: outcome.message, errorKind: outcome.errorKind,
+            approvalID: outcome.approvalID, callSeq: callSeq, resultSeq: resultEvent.seq,
+            modelContent: modelContent, durationMS: durationMS,
+            blob: outcome.blob, pointer: outcome.pointer, meta: outcome.meta
+        )
+    }
+
+    // MARK: - 定 effect
+
+    private struct EffectPlan {
+        let effect: Effect
+        let gate: GatePolicy
+        let shellVerdict: ShellVerdict?
+    }
+
+    private func planEffect(tool: String, spec: ToolSpec, args: JSONValue) -> EffectPlan {
+        switch tool {
+        case "shell.run":
+            switch ShellClassifier.classify(args.string("command")) {
+            case .read:
+                return EffectPlan(effect: .read, gate: .auto, shellVerdict: .read)
+            case .write:
+                return EffectPlan(effect: .write, gate: .confirm, shellVerdict: .write)
+            case .irreversible:
+                return EffectPlan(effect: .irreversible, gate: .doubleConfirm, shellVerdict: .irreversible)
+            case .denied:
+                return EffectPlan(effect: .write, gate: .confirm, shellVerdict: ShellClassifier.classify(args.string("command")))
+            }
+        case "job.start":
+            let verdict = ShellClassifier.classify(args.string("command"))
+            switch verdict {
+            case .irreversible:
+                return EffectPlan(effect: .irreversible, gate: .doubleConfirm, shellVerdict: verdict)
+            default:
+                // job.start 本身就是写动作：起后台任务永远先确认（包括只读命令）
+                return EffectPlan(effect: .write, gate: .confirm, shellVerdict: verdict)
+            }
+        default:
+            return EffectPlan(effect: spec.effect, gate: spec.gate, shellVerdict: nil)
+        }
+    }
+
+    // MARK: - 分派
+
+    private func perform(
+        tool: String,
+        spec: ToolSpec,
+        args: JSONValue,
+        effect: Effect,
+        plan: EffectPlan,
+        callID: String,
+        callSeq: Int64,
+        key: String?
+    ) async throws -> ToolOutcome {
+        switch tool {
+        case "glob":
+            return try performGlob(args)
+        case "grep":
+            return try performGrep(args)
+        case "read":
+            return try performRead(args)
+        case "write":
+            return try performWrite(args, callID: callID, callSeq: callSeq)
+        case "edit":
+            return try performEdit(args, callID: callID, callSeq: callSeq)
+        case "trash":
+            return performTrash(args, callID: callID, callSeq: callSeq)
+        case "shell.run":
+            return performShell(
+                args, spec: spec, effect: effect, plan: plan, callID: callID, callSeq: callSeq
+            )
+        case "job.start":
+            return performJobStart(
+                args, effect: effect, plan: plan, callID: callID, callSeq: callSeq
+            )
+        case "job.status":
+            return await performJobStatus(args)
+        case "job.cancel":
+            return await performJobCancel(args)
+        case "web.search":
+            return try await performWebSearch(args, key: key)
+        case "web.fetch":
+            return try await performWebFetch(args, key: key)
+        case "ask":
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "问询卡还没接入（P3.5）；先用普通回复问"
+            )
+        case "generate_image":
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "生图还没接入（P3.6）"
+            )
+        case "ledger.read":
+            return try SelfTools.ledgerRead(args: args, reader: reader)
+        case "narrative.recall":
+            return try await SelfTools.narrativeRecall(args: args, projector: projector, clock: clock)
+        case "narrative.project":
+            return try SelfTools.narrativeProject(args: args, projector: projector)
+        case "pointer":
+            return try await SelfTools.pointer(
+                args: args, projector: projector, gate: gate, clock: clock,
+                idGen: idGen, key: key, retry: webRetry
+            )
+        default:
+            return ToolOutcome(status: .error, errorKind: .toolFailed, message: "工具 \(tool) 还没接入")
+        }
+    }
+
+    // MARK: - 文件·读
+
+    private func denied(_ denial: PathGateDenial) -> ToolOutcome {
+        ToolOutcome(status: .denied, message: denial.message)
+    }
+
+    private func performRead(_ args: JSONValue) throws -> ToolOutcome {
+        let pathArg = args.string("path")
+        let lexical = gate.expand(pathArg)
+        switch gate.check(pathArg, mode: .read) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval:
+            return ToolOutcome(status: .denied, message: "`\(lexical.path)` 不在工作区里（只能读授权目录及其子目录）")
+        case .inRoot(let real):
+            let fm = FileManager.default
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: real.path, isDirectory: &isDir) else {
+                return ToolOutcome(status: .error, errorKind: .toolFailed, message: "找不到文件：\(lexical.path)")
+            }
+            if isDir.boolValue {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "`\(lexical.path)` 是目录，不是文件；看目录用 glob"
+                )
+            }
+            let size = (try? real.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > gate.maxFileBytes {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "文件太大（\(size) 字节 > \(gate.maxFileBytes)），读不了"
+                )
+            }
+            guard let data = try? Data(contentsOf: real) else {
+                return ToolOutcome(status: .error, errorKind: .toolFailed, message: "读不了文件：\(lexical.path)")
+            }
+            guard let text = String(data: data, encoding: .utf8) else {
+                return ToolOutcome(status: .error, errorKind: .toolFailed, message: "不是 UTF-8 文本文件，读不了")
+            }
+            var lines = text.components(separatedBy: "\n")
+            if text.hasSuffix("\n"), lines.last == "" { lines.removeLast() }
+            if text.isEmpty { lines = [] }
+            let offset = max(args.optionalInt("offset") ?? 1, 1)
+            let limit = min(max(args.optionalInt("limit") ?? 400, 1), 2000)
+            let startIndex = min(offset - 1, lines.count)
+            let endIndex = min(startIndex + limit, lines.count)
+            let shown = lines[startIndex..<endIndex]
+            let content = shown.enumerated()
+                .map { index, line in "\(startIndex + index + 1): \(line)" }
+                .joined(separator: "\n")
+            let summary: String
+            if offset == 1 && shown.count == lines.count {
+                summary = "读了 \(lines.count) 行"
+            } else {
+                summary = "读了 \(shown.count) 行（共 \(lines.count) 行，从第 \(startIndex + 1) 行起）"
+            }
+            return ToolOutcome(
+                status: .ok, content: content, summary: summary, untrustedSource: "file"
+            )
+        }
+    }
+
+    private func performGlob(_ args: JSONValue) throws -> ToolOutcome {
+        let pathArg = args.string("path", default: ".")
+        let pattern = args.string("pattern").trimmingCharacters(in: .whitespacesAndNewlines)
+        let lexical = gate.expand(pathArg)
+        switch gate.check(pathArg, mode: .read) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval:
+            return ToolOutcome(status: .denied, message: "`\(lexical.path)` 不在工作区里")
+        case .inRoot(let real):
+            let fm = FileManager.default
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: real.path, isDirectory: &isDir) else {
+                return ToolOutcome(status: .error, errorKind: .toolFailed, message: "找不到：\(lexical.path)")
+            }
+            var lines: [String] = []
+            if isDir.boolValue {
+                if pattern.isEmpty {
+                    let children = try fm.contentsOfDirectory(
+                        at: real,
+                        includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+                        options: []
+                    ).sorted { $0.lastPathComponent < $1.lastPathComponent }
+                    for child in children {
+                        let childIsDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                        if childIsDir {
+                            lines.append("\(child.lastPathComponent)/")
+                        } else {
+                            lines.append("\(child.lastPathComponent)  \(Self.byteSize(child))")
+                        }
+                    }
+                } else {
+                    let enumerator = fm.enumerator(
+                        at: real,
+                        includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+                        options: [],
+                        errorHandler: { _, _ in true }
+                    )
+                    while let object = enumerator?.nextObject() {
+                        guard let url = object as? URL else { continue }
+                        let itemIsDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                        if itemIsDir { continue }
+                        let relative = Self.relativePath(of: url, under: real.path)
+                        let target = pattern.contains("/") ? relative : url.lastPathComponent
+                        guard Self.globMatch(pattern, target) else { continue }
+                        lines.append("\(relative)  \(Self.byteSize(url))")
+                        if lines.count >= 500 { break }
+                    }
+                    lines.sort()
+                }
+            } else if pattern.isEmpty || Self.globMatch(pattern, real.lastPathComponent) {
+                lines = ["\(real.lastPathComponent)  \(Self.byteSize(real))"]
+            }
+            if lines.isEmpty {
+                let content = pattern.isEmpty ? "目录是空的" : "没有匹配的文件"
+                return ToolOutcome(status: .ok, content: content, summary: pattern.isEmpty ? "0 项" : "找到 0 个文件")
+            }
+            let summary = pattern.isEmpty ? "\(lines.count) 项" : "找到 \(lines.count) 个文件"
+            return ToolOutcome(status: .ok, content: lines.joined(separator: "\n"), summary: summary)
+        }
+    }
+
+    private func performGrep(_ args: JSONValue) throws -> ToolOutcome {
+        let pattern = args.string("pattern")
+        let pathArg = args.string("path", default: ".")
+        let ignoreCase = args.bool("ignore_case")
+        let maxResults = min(max(args.optionalInt("max_results") ?? 50, 1), 200)
+        let lexical = gate.expand(pathArg)
+        switch gate.check(pathArg, mode: .read) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval:
+            return ToolOutcome(status: .denied, message: "`\(lexical.path)` 不在工作区里")
+        case .inRoot(let real):
+            let regex: NSRegularExpression
+            do {
+                regex = try NSRegularExpression(
+                    pattern: pattern,
+                    options: ignoreCase ? [.caseInsensitive] : []
+                )
+            } catch {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs,
+                    message: "正则表达式不合法：\(pattern)"
+                )
+            }
+            let fm = FileManager.default
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: real.path, isDirectory: &isDir) else {
+                return ToolOutcome(status: .error, errorKind: .toolFailed, message: "找不到：\(lexical.path)")
+            }
+            var files: [URL] = []
+            if isDir.boolValue {
+                if let enumerator = fm.enumerator(
+                    at: real,
+                    includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+                    options: [],
+                    errorHandler: { _, _ in true }
+                ) {
+                    while let object = enumerator.nextObject() {
+                        guard let url = object as? URL else { continue }
+                        let itemIsDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                        if !itemIsDir { files.append(url) }
+                    }
+                }
+            } else {
+                files = [real]
+            }
+            files.sort { $0.path < $1.path }
+            var hits: [String] = []
+            var matchedFiles = 0
+            for file in files {
+                if hits.count >= maxResults { break }
+                let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                if size > gate.maxFileBytes { continue }
+                guard let data = try? Data(contentsOf: file),
+                      let text = String(data: data, encoding: .utf8) else { continue }
+                let relative = isDir.boolValue
+                    ? Self.relativePath(of: file, under: real.path)
+                    : file.lastPathComponent
+                var matchedThisFile = false
+                for (index, line) in text.components(separatedBy: "\n").enumerated() {
+                    let range = NSRange(line.startIndex..<line.endIndex, in: line)
+                    guard regex.firstMatch(in: line, options: [], range: range) != nil else { continue }
+                    hits.append("\(relative):\(index + 1): \(line)")
+                    if !matchedThisFile {
+                        matchedThisFile = true
+                        matchedFiles += 1
+                    }
+                    if hits.count >= maxResults { break }
+                }
+            }
+            if hits.isEmpty {
+                return ToolOutcome(
+                    status: .ok, content: "没有命中", summary: "没有命中", untrustedSource: "file"
+                )
+            }
+            return ToolOutcome(
+                status: .ok, content: hits.joined(separator: "\n"),
+                summary: "命中 \(hits.count) 处，\(matchedFiles) 个文件",
+                untrustedSource: "file"
+            )
+        }
+    }
+
+    // MARK: - 文件·写
+
+    private func requestApproval(
+        callID: String,
+        callSeq: Int64,
+        tool: String,
+        preview: ApprovalPreview
+    ) -> ToolOutcome {
+        let id = idGen.entityID(prefix: "appr_")
+        let expires = Timestamp.string(from: clock.now().addingTimeInterval(approvalTTL))
+        let approval = ApprovalPayload(
+            id: id, callID: callID, callSeq: callSeq, tool: tool,
+            preview: preview, status: .requested, expiresAt: expires
+        )
+        return ToolOutcome(
+            status: .pendingApproval, content: "", summary: preview.title,
+            message: "等你确认：\(preview.title)", approvalID: id, approval: approval
+        )
+    }
+
+    private func performWrite(
+        _ args: JSONValue, callID: String, callSeq: Int64
+    ) throws -> ToolOutcome {
+        let pathArg = args.string("path")
+        let content = args.string("content")
+        let lexical = gate.expand(pathArg)
+        switch gate.check(pathArg, mode: .write) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval:
+            return requestApproval(
+                callID: callID, callSeq: callSeq, tool: "write",
+                preview: ApprovalPreview(
+                    title: "写文件 · 工作区外",
+                    lines: [
+                        "目标：\(lexical.path)",
+                        "内容：\(Self.snippet(content, limit: 120))（\(content.utf8.count) 字节）",
+                    ],
+                    effect: "write",
+                    note: "出工作区的写入，批准后按锁定路径落盘；30 分钟不点默认拒"
+                )
+            )
+        case .inRoot(let real):
+            do {
+                try FileManager.default.createDirectory(
+                    at: real.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try Data(content.utf8).write(to: real, options: .atomic)
+            } catch {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "写不进 \(lexical.path)：\(error.localizedDescription)"
+                )
+            }
+            return ToolOutcome(
+                status: .ok,
+                content: "已写入 \(lexical.path)（\(content.count) 字）",
+                summary: "已写入 \(content.count) 字"
+            )
+        }
+    }
+
+    private func performEdit(
+        _ args: JSONValue, callID: String, callSeq: Int64
+    ) throws -> ToolOutcome {
+        let pathArg = args.string("path")
+        let old = args.string("old")
+        let new = args.string("new")
+        let lexical = gate.expand(pathArg)
+        switch gate.check(pathArg, mode: .write) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval:
+            return requestApproval(
+                callID: callID, callSeq: callSeq, tool: "edit",
+                preview: ApprovalPreview(
+                    title: "改文件 · 工作区外",
+                    lines: [
+                        "目标：\(lexical.path)",
+                        "旧：\(Self.snippet(old, limit: 80))",
+                        "新：\(Self.snippet(new, limit: 80))",
+                    ],
+                    effect: "write",
+                    note: "出工作区的改写，批准后按锁定路径落盘；30 分钟不点默认拒"
+                )
+            )
+        case .inRoot(let real):
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: real.path) else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "找不到要改的文件：\(lexical.path)"
+                )
+            }
+            guard let data = try? Data(contentsOf: real),
+                  let text = String(data: data, encoding: .utf8) else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "不是 UTF-8 文本文件，改不了"
+                )
+            }
+            let count = Self.occurrences(of: old, in: text)
+            if count == 0 {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "没找到要替换的旧文本（old 必须与文件里一字不差）"
+                )
+            }
+            if count > 1 {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "旧文本在文件里出现 \(count) 次，必须唯一才改；多写几行上下文再来"
+                )
+            }
+            do {
+                try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: real, options: .atomic)
+            } catch {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "写不进 \(lexical.path)：\(error.localizedDescription)"
+                )
+            }
+            return ToolOutcome(
+                status: .ok,
+                content: "已改 \(lexical.path)：替换 1 处（\(old.count) → \(new.count) 字）",
+                summary: "已改 1 处"
+            )
+        }
+    }
+
+    private func performTrash(
+        _ args: JSONValue, callID: String, callSeq: Int64
+    ) -> ToolOutcome {
+        let pathArg = args.string("path")
+        let lexical = gate.expand(pathArg)
+        switch gate.check(pathArg, mode: .write) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval, .inRoot:
+            return requestApproval(
+                callID: callID, callSeq: callSeq, tool: "trash",
+                preview: ApprovalPreview(
+                    title: "移到回收站",
+                    lines: [
+                        "目标：\(lexical.path)",
+                        "移到 macOS 回收站（还能从回收站找回）",
+                    ],
+                    effect: "write",
+                    note: "删除类动作先确认，也先进回收站；30 分钟不点默认拒"
+                )
+            )
+        }
+    }
+
+    // MARK: - shell.run / job.*
+
+    private func performShell(
+        _ args: JSONValue, spec: ToolSpec, effect: Effect, plan: EffectPlan,
+        callID: String, callSeq: Int64
+    ) -> ToolOutcome {
+        let command = args.string("command")
+        let cwdArg = args.string("cwd", default: ".")
+        let cwdLexical = gate.expand(cwdArg)
+        let cwdURL: URL
+        switch gate.check(cwdArg, mode: .read) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval:
+            return ToolOutcome(status: .denied, message: "`\(cwdLexical.path)` 不在工作区里，不能在那里跑命令")
+        case .inRoot(let real):
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: real.path, isDirectory: &isDir), isDir.boolValue else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "工作目录不存在：\(cwdLexical.path)"
+                )
+            }
+            cwdURL = real
+        }
+        guard let verdict = plan.shellVerdict else {
+            return ToolOutcome(status: .error, errorKind: .toolFailed, message: "内部错误：缺少 shell 判定")
+        }
+        switch verdict {
+        case .denied(let reason):
+            return ToolOutcome(
+                status: .denied,
+                message: "\(reason)：提权命令一律拒绝（sudo / doas 不执行）"
+            )
+        case .write:
+            return requestApproval(
+                callID: callID, callSeq: callSeq, tool: "shell.run",
+                preview: ApprovalPreview(
+                    title: "跑命令 · 确认",
+                    lines: [
+                        "目录：\(cwdURL.path)",
+                        "命令：\(command)",
+                        "可能改文件 / 装包 / 联网，批准后在新回合执行",
+                    ],
+                    effect: "write",
+                    note: "不认识的命令一律按写类先确认；30 分钟不点默认拒"
+                )
+            )
+        case .irreversible:
+            return requestApproval(
+                callID: callID, callSeq: callSeq, tool: "shell.run",
+                preview: ApprovalPreview(
+                    title: "跑命令 · 不可逆",
+                    lines: [
+                        "目录：\(cwdURL.path)",
+                        "命令：\(command)",
+                        "可能删除文件或改写历史，不可撤回",
+                    ],
+                    effect: "irreversible",
+                    note: "不可逆动作：会再问一次；30 分钟不点默认拒"
+                )
+            )
+        case .read:
+            let result = ShellRunner.run(
+                command: command, cwd: cwdURL, timeout: TimeInterval(spec.timeoutSeconds)
+            )
+            let content = JobRegistry.combine(result)
+            let source = "shell:\(cwdURL.path)"
+            if result.timedOut {
+                return ToolOutcome(
+                    status: .timeout, content: content,
+                    summary: "exit 124 · 超时", errorKind: .timeout,
+                    message: "命令超过 \(spec.timeoutSeconds) 秒没跑完，已终止整个进程组",
+                    untrustedSource: source
+                )
+            }
+            if result.exitCode != 0 {
+                let stderr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                let message = "命令退出码 \(result.exitCode)"
+                    + (stderr.isEmpty ? "" : "：\(String(stderr.prefix(300)))")
+                return ToolOutcome(
+                    status: .error, content: content,
+                    summary: "exit \(result.exitCode)", errorKind: .toolFailed,
+                    message: message, untrustedSource: source
+                )
+            }
+            var summary = "exit 0"
+            if result.truncated { summary += "（输出截断）" }
+            return ToolOutcome(
+                status: .ok,
+                content: content.isEmpty ? "（没有输出）" : content,
+                summary: summary, untrustedSource: source
+            )
+        }
+    }
+
+    private func performJobStart(
+        _ args: JSONValue, effect: Effect, plan: EffectPlan,
+        callID: String, callSeq: Int64
+    ) -> ToolOutcome {
+        let command = args.string("command")
+        let cwdArg = args.string("cwd", default: ".")
+        let cwdLexical = gate.expand(cwdArg)
+        switch gate.check(cwdArg, mode: .read) {
+        case .denied(let denial):
+            return denied(denial)
+        case .needsApproval:
+            return ToolOutcome(status: .denied, message: "`\(cwdLexical.path)` 不在工作区里，不能在那里起任务")
+        case .inRoot(let real):
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: real.path, isDirectory: &isDir), isDir.boolValue else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "工作目录不存在：\(cwdLexical.path)"
+                )
+            }
+            if let verdict = plan.shellVerdict, case .denied(let reason) = verdict {
+                return ToolOutcome(
+                    status: .denied,
+                    message: "\(reason)：提权命令一律拒绝（sudo / doas 不执行）"
+                )
+            }
+            let irreversible = effect == .irreversible
+            return requestApproval(
+                callID: callID, callSeq: callSeq, tool: "job.start",
+                preview: ApprovalPreview(
+                    title: irreversible ? "起后台任务 · 不可逆" : "起后台任务 · 确认",
+                    lines: [
+                        "目录：\(real.path)",
+                        "命令：\(command)",
+                        "后台运行；之后用 job.status 查",
+                    ],
+                    effect: irreversible ? "irreversible" : "write",
+                    note: "后台任务只在本次运行的内存里；30 分钟不点默认拒"
+                )
+            )
+        }
+    }
+
+    private func performJobStatus(_ args: JSONValue) async -> ToolOutcome {
+        let id = args.string("job_id")
+        let status = await jobs.status(id)
+        return ToolOutcome(
+            status: .ok,
+            content: JobRegistry.statusText(for: status),
+            summary: status.map { "任务 \($0.state)" } ?? "任务不在了",
+            untrustedSource: "job.status"
+        )
+    }
+
+    private func performJobCancel(_ args: JSONValue) async -> ToolOutcome {
+        let id = args.string("job_id")
+        if await jobs.cancel(id) {
+            return ToolOutcome(status: .ok, content: "已终止任务 \(id)", summary: "已终止")
+        }
+        return ToolOutcome(
+            status: .error, errorKind: .toolFailed,
+            message: "任务不在了（可能已结束或重启过）：\(id)"
+        )
+    }
+
+    // MARK: - Web（DeepSeek 独立 Search & Fetch API）
+
+    private func performWebSearch(_ args: JSONValue, key: String?) async throws -> ToolOutcome {
+        guard let key else {
+            return ToolOutcome(status: .error, errorKind: .toolFailed, message: "没配 DeepSeek key（联网工具不可用）")
+        }
+        let query = args.string("query")
+        let count = min(max(args.optionalInt("count") ?? 5, 1), 5)
+        do {
+            let hits = try await SearchClient(key: key, policy: webRetry)
+                .search(query, count: count, needContent: false)
+            if hits.isEmpty {
+                return ToolOutcome(
+                    status: .ok,
+                    content: "没有搜到结果（换个关键词，或直接 web.fetch 给定链接）",
+                    summary: "没搜到", untrustedSource: "web.search"
+                )
+            }
+            let lines = hits.enumerated().map { index, hit -> String in
+                var block = "\(index + 1). \(hit.title.isEmpty ? "（无标题）" : hit.title)\n   \(hit.url)"
+                var meta: [String] = []
+                if let site = hit.siteName, !site.isEmpty { meta.append(site) }
+                if let date = hit.date, !date.isEmpty { meta.append(date) }
+                if let score = hit.score { meta.append(String(format: "score %.2f", score)) }
+                if let authority = hit.authority { meta.append("authority \(authority)") }
+                if !meta.isEmpty { block += "\n   " + meta.joined(separator: " · ") }
+                let summary = hit.summary.isEmpty ? (hit.body ?? "") : hit.summary
+                if !summary.isEmpty {
+                    block += "\n   " + TextBudget.preview(summary, limit: 300)
+                }
+                return block
+            }
+            return ToolOutcome(
+                status: .ok, content: lines.joined(separator: "\n\n"),
+                summary: "搜到 \(hits.count) 条结果", untrustedSource: "web.search"
+            )
+        } catch let error as WebToolError {
+            return ToolOutcome(status: .error, errorKind: error.errorKind, message: error.message)
+        } catch {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "搜索失败：\(error.localizedDescription)"
+            )
+        }
+    }
+
+    private func performWebFetch(_ args: JSONValue, key: String?) async throws -> ToolOutcome {
+        guard let key else {
+            return ToolOutcome(status: .error, errorKind: .toolFailed, message: "没配 DeepSeek key（联网工具不可用）")
+        }
+        let rawURL = args.string("url")
+        do {
+            _ = try UrlGuard.validate(rawURL)
+        } catch let error as UrlGuardError {
+            return ToolOutcome(status: .denied, message: error.message)
+        } catch {
+            return ToolOutcome(status: .denied, message: "网址不合法")
+        }
+        do {
+            let page = try await FetchClient(key: key, policy: webRetry).fetch(rawURL)
+            let title = page.title.isEmpty ? page.url.absoluteString : page.title
+            var content = "\(title)\n\(page.url.absoluteString)\n\n\(page.markdown)"
+            if page.omittedLines > 0 {
+                content += "\n…（截断 \(page.omittedLines) 行）"
+            }
+            return ToolOutcome(
+                status: .ok, content: content,
+                summary: "读了《\(title)》\(page.markdown.count) 字",
+                untrustedSource: "web.fetch"
+            )
+        } catch let error as WebToolError {
+            return ToolOutcome(status: .error, errorKind: error.errorKind, message: error.message)
+        } catch {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "读取失败：\(error.localizedDescription)"
+            )
+        }
+    }
+
+    // MARK: - 小工具
+
+    static func snippet(_ text: String, limit: Int) -> String {
+        let flattened = text
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard flattened.count > limit else { return flattened }
+        return String(flattened.prefix(limit)) + "…"
+    }
+
+    static func byteSize(_ url: URL) -> String {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return "\(size) 字节"
+    }
+
+    static func relativePath(of url: URL, under rootPath: String) -> String {
+        let root = rootPath.hasSuffix("/") ? String(rootPath.dropLast()) : rootPath
+        let path = url.path
+        // 临时目录常见 `/var/...` 与枚举返回的 `/private/var/...` 两种写法
+        var candidates = [root]
+        if root.hasPrefix("/private/") {
+            candidates.append(String(root.dropFirst("/private".count)))
+        } else {
+            candidates.append("/private" + root)
+        }
+        for candidate in candidates where path.hasPrefix(candidate + "/") {
+            return String(path.dropFirst(candidate.count + 1))
+        }
+        return url.lastPathComponent
+    }
+
+    static func globMatch(_ pattern: String, _ name: String) -> Bool {
+        let escaped = pattern.map { character -> String in
+            switch character {
+            case "*": return "[^/]*"
+            case "?": return "[^/]"
+            case ".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\":
+                return "\\\(character)"
+            default:
+                return String(character)
+            }
+        }.joined()
+        return name.range(of: "^\(escaped)$", options: .regularExpression) != nil
+    }
+
+    static func occurrences(of needle: String, in haystack: String) -> Int {
+        guard !needle.isEmpty else { return 0 }
+        var count = 0
+        var searchStart = haystack.startIndex
+        while let range = haystack.range(of: needle, range: searchStart..<haystack.endIndex) {
+            count += 1
+            searchStart = range.upperBound
+        }
+        return count
+    }
+}

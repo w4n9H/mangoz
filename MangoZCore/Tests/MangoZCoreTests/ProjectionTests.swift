@@ -80,16 +80,17 @@ final class ProjectionTests: XCTestCase {
         for table in [
             "meta", "events", "messages", "episodes", "facts",
             "people", "procedures", "prospects", "growth_proposals", "recall_fts",
+            "approvals", "pointers",
         ] {
             XCTAssertTrue(names.contains(table), "缺表 \(table)")
         }
         for index in ["idx_events_type_ts", "idx_events_turn", "idx_messages_turn", "idx_prospects_due"] {
             XCTAssertTrue(names.contains(index), "缺索引 \(index)")
         }
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 2)
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 3)
         XCTAssertEqual(try projector.box.scalar("PRAGMA journal_mode;").stringValue?.lowercased(), "wal")
         XCTAssertEqual(try projector.box.scalar("PRAGMA foreign_keys;").intValue, 1)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "2")
+        XCTAssertEqual(try projector.metaValue("schema_version"), "3")
         XCTAssertEqual(try projector.lastSeq(), 0)
         let messageColumns = try projector.box.rows("PRAGMA table_info(messages);")
             .compactMap { $0[1].stringValue }
@@ -103,10 +104,10 @@ final class ProjectionTests: XCTestCase {
 
     func testSchemaTooNewIsRejected() throws {
         let projector = try Projector(databaseURL: dbURL)
-        try projector.box.execute("PRAGMA user_version = 3;")
+        try projector.box.execute("PRAGMA user_version = 4;")
         projector.close()
         XCTAssertThrowsError(try Projector(databaseURL: dbURL)) { error in
-            XCTAssertEqual(error as? ProjectionError, .schemaTooNew(found: 3, supported: 2))
+            XCTAssertEqual(error as? ProjectionError, .schemaTooNew(found: 4, supported: 3))
         }
     }
 
@@ -123,14 +124,205 @@ final class ProjectionTests: XCTestCase {
         raw.close()
 
         let projector = try Projector(databaseURL: dbURL)
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 2)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "2")
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 3)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "3")
         XCTAssertEqual(try projector.messages(), [
             ProjectedMessage(seq: 1, turn: "t_1", role: "user", kind: "chat",
                              text: "早", ts: ts(1), ctxHash: nil, blob: nil),
         ])
         XCTAssertNil(try projector.box.scalar("SELECT blob FROM messages WHERE seq = 1;").stringValue)
         XCTAssertNoThrow(try projector.box.scalar("SELECT blob FROM messages LIMIT 0;"))
+        // v1 → v3 新建 approvals / pointers（旧表不动）
+        XCTAssertNoThrow(try projector.box.scalar("SELECT id FROM approvals LIMIT 0;"))
+        XCTAssertNoThrow(try projector.box.scalar("SELECT id FROM pointers LIMIT 0;"))
+    }
+
+    func testSchemaV2DatabaseMigratesToV3PreservingRows() throws {
+        try FileManager.default.createDirectory(
+            at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let raw = try SQLiteBox(path: dbURL.path)
+        try raw.execute(Schema.v1DDL)
+        try raw.execute("ALTER TABLE messages ADD COLUMN blob TEXT;")
+        try raw.execute("PRAGMA user_version = 2;")
+        try raw.run("INSERT INTO meta(key, value) VALUES('schema_version', '2');")
+        try raw.run("INSERT INTO messages(seq, turn, role, kind, text, ts, blob) VALUES(2, 't_2', 'user', 'chat', '早', ?, NULL);",
+                    [.text(ts(2))])
+        raw.close()
+
+        let projector = try Projector(databaseURL: dbURL)
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 3)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "3")
+        XCTAssertEqual(try projector.messages().map(\.text), ["早"])
+        XCTAssertEqual(try projector.approvals(), [])
+        XCTAssertEqual(try projector.pointers(), [])
+    }
+
+    // MARK: - P3.3：tool / approval / pointer / meta 配置
+
+    private func toolCallEvent(
+        _ seq: Int64, callID: String = "call_1", tool: String = "read",
+        args: JSONValue = .object(["path": .string("README.md")]),
+        effect: Effect = .read, gate: GatePolicy = .auto, turn: String = "t_0001"
+    ) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(seq), turn: turn, type: .toolCall, source: .tool,
+            payload: ToolCallPayload(callID: callID, tool: tool, args: args, effect: effect, gate: gate).json
+        )
+    }
+
+    private func toolResultEvent(
+        _ seq: Int64, callID: String = "call_1", tool: String = "read",
+        status: ToolResultStatus = .ok, content: String = "第 1 行", summary: String = "读了 README.md",
+        approval: String? = nil, receiptID: String? = nil,
+        pointer: JSONValue? = nil, errorKind: ToolErrorKind? = nil, message: String? = nil,
+        turn: String = "t_0001"
+    ) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(seq), turn: turn, type: .toolResult, source: .tool,
+            payload: ToolResultPayload(
+                callID: callID, tool: tool, status: status, content: content, summary: summary,
+                durationMS: 12, errorKind: errorKind, message: message,
+                approval: approval, receiptID: receiptID, pointer: pointer
+            ).json
+        )
+    }
+
+    private func approvalEvent(
+        _ seq: Int64, id: String = "appr_1", callID: String = "call_9", callSeq: Int64 = 0,
+        tool: String = "write", status: ApprovalStatus = .requested,
+        expiresAt: String = "2026-12-18T10:03:10.000+08:00",
+        receiptID: String? = nil
+    ) -> LedgerEvent {
+        let preview = ApprovalPreview(
+            title: "写文件 · write",
+            lines: ["目标：/tmp/out.txt", "内容：你好"],
+            effect: "write",
+            note: "在工作区外写文件"
+        )
+        return LedgerEvent(
+            seq: seq, ts: ts(seq), turn: "t_0001", type: .approval, source: .tool,
+            payload: ApprovalPayload(
+                id: id, callID: callID, callSeq: callSeq, tool: tool, preview: preview,
+                status: status, expiresAt: expiresAt, receiptID: receiptID
+            ).json
+        )
+    }
+
+    private func configEvent(_ seq: Int64, key: String, value: JSONValue) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(seq), type: .system, source: .system,
+            payload: SystemPayload(op: "config", detail: "", key: key, value: value).json
+        )
+    }
+
+    func testP33FoldsApprovalsPointersAndMetaConfigs() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        let events = [
+            systemEvent(1),
+            toolCallEvent(2, callID: "call_1", tool: "read"),
+            toolResultEvent(3, callID: "call_1", tool: "read"),
+            toolCallEvent(4, callID: "call_2", tool: "pointer"),
+            toolResultEvent(
+                5, callID: "call_2", tool: "pointer", content: "记下指针 ptr_1",
+                summary: "pin 指针",
+                pointer: .object([
+                    "id": .string("ptr_1"), "ref": .string("/tmp/note.txt"),
+                    "hash": .string("abc123"), "at": .string(ts(5)),
+                ])
+            ),
+            toolCallEvent(6, callID: "call_9", tool: "write", effect: .write, gate: .inWorkspace),
+            toolResultEvent(
+                7, callID: "call_9", tool: "write", status: .pendingApproval,
+                content: "", summary: "等你确认", approval: "appr_1"
+            ),
+            approvalEvent(8, callSeq: 6),
+            approvalEvent(9, status: .approved),
+            toolResultEvent(
+                10, callID: "call_9", tool: "write", content: "写了 /tmp/out.txt",
+                summary: "写了 1 个文件", approval: "appr_1", receiptID: "rcpt_appr_1"
+            ),
+            configEvent(11, key: "image", value: .object(["quality": .string("best")])),
+            configEvent(12, key: "workspace", value: .object(["roots": .array([.string("/Users/x/Desktop")])])),
+            // 非法配置忽略（不覆盖既有 meta）
+            configEvent(13, key: "image", value: .object(["quality": .string("bogus")])),
+            configEvent(14, key: "workspace", value: .object(["roots": .string("nope")])),
+        ]
+        try projector.apply(events)
+
+        let approvals = try projector.approvals()
+        XCTAssertEqual(approvals.count, 1)
+        let approval = try XCTUnwrap(approvals.first)
+        XCTAssertEqual(approval.id, "appr_1")
+        XCTAssertEqual(approval.tool, "write")
+        XCTAssertEqual(approval.callSeq, 6)
+        XCTAssertEqual(approval.status, "approved")
+        XCTAssertEqual(approval.requestedSeq, 8)
+        XCTAssertEqual(approval.decidedSeq, 9)
+        XCTAssertEqual(approval.receiptID, "rcpt_appr_1")
+        XCTAssertEqual(approval.preview.lines, ["目标：/tmp/out.txt", "内容：你好"])
+
+        let pointers = try projector.pointers()
+        XCTAssertEqual(pointers.count, 1)
+        XCTAssertEqual(pointers.first?.id, "ptr_1")
+        XCTAssertEqual(pointers.first?.ref, "/tmp/note.txt")
+        XCTAssertEqual(pointers.first?.hash, "abc123")
+        XCTAssertEqual(pointers.first?.createdSeq, 5)
+        XCTAssertEqual(pointers.first?.updatedSeq, 5)
+        XCTAssertEqual(try projector.pointer(id: "ptr_1"), pointers.first)
+        XCTAssertNil(try projector.pointer(id: "missing"))
+
+        XCTAssertEqual(try XCTUnwrap(projector.metaValue("image")), #"{"quality":"best"}"#)
+        XCTAssertEqual(
+            try XCTUnwrap(projector.metaValue("workspace")),
+            #"{"roots":["/Users/x/Desktop"]}"#
+        )
+    }
+
+    func testP33PointerRepinUpdatesRow() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        try projector.apply([
+            toolResultEvent(1, callID: "c1", tool: "pointer", pointer: .object([
+                "id": .string("ptr_1"), "ref": .string("/tmp/a"), "hash": .string("h1"), "at": .string(ts(1)),
+            ])),
+            toolResultEvent(2, callID: "c2", tool: "pointer", pointer: .object([
+                "id": .string("ptr_1"), "ref": .string("/tmp/a"), "hash": .string("h2"), "at": .string(ts(2)),
+            ])),
+        ])
+        let pointer = try XCTUnwrap(projector.pointer(id: "ptr_1"))
+        XCTAssertEqual(pointer.hash, "h2")
+        XCTAssertEqual(pointer.createdSeq, 1)
+        XCTAssertEqual(pointer.updatedSeq, 2)
+    }
+
+    func testP33GoldenToolEventsMatchFullReplay() throws {
+        let events = [
+            systemEvent(1),
+            userEvent(2, text: "今天有点累"),
+            snapshotEvent(3, hash: "ctx-a"),
+            assistantEvent(4, text: "那就早点睡。", ctxHash: "ctx-a"),
+            toolCallEvent(5, callID: "call_1", tool: "read"),
+            toolResultEvent(6, callID: "call_1", tool: "read"),
+            approvalEvent(7, callSeq: 5),
+            approvalEvent(8, status: .rejected),
+            toolResultEvent(9, callID: "call_9", tool: "write", status: .ok, approval: "appr_1",
+                            receiptID: "rcpt_appr_1"),
+            configEvent(10, key: "image", value: .object(["quality": .string("fast")])),
+            configEvent(11, key: "workspace", value: .object(["roots": .array([.string("/tmp/work")])])),
+        ]
+
+        let incremental = try Projector(databaseURL: dbURL)
+        for event in events { try incremental.apply(event) }
+        let incrementalDump = normalized(try incremental.tableDump())
+
+        let replay = try Projector(databaseURL: root.appending(path: "db/replay.sqlite"))
+        try replay.rebuild(from: events, clock: FixedClock(fixedDate))
+        let replayDump = normalized(try replay.tableDump())
+
+        XCTAssertEqual(incrementalDump, replayDump, "带 tool/approval/config 的事件逐步 apply 与整库重放必须相等")
+        XCTAssertEqual(try replay.approvals().first?.status, "rejected")
+        XCTAssertEqual(try replay.metaValue("image"), #"{"quality":"fast"}"#)
+        XCTAssertEqual(try replay.metaValue("workspace"), #"{"roots":["/tmp/work"]}"#)
     }
 
     // MARK: - 折叠

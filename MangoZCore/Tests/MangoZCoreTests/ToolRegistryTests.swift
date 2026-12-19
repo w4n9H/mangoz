@@ -13,6 +13,15 @@ final class ToolRegistryTests: XCTestCase {
         "generate_image",
     ]
 
+    private let expectedFixedSixteen: [String] = [
+        "glob", "grep", "read",
+        "write", "edit", "trash",
+        "shell.run", "job.start", "job.status", "job.cancel",
+        "ask",
+        "ledger.read", "narrative.recall", "narrative.project", "pointer",
+        "generate_image",
+    ]
+
     private let expectedOnDemandNames: [String] = [
         "connector.list", "connector.call", "connector.subscribe",
         "screen.capture", "screen.act",
@@ -34,15 +43,45 @@ final class ToolRegistryTests: XCTestCase {
     }
 
     func testRequestSpecsAreEnabledResidentToolsOnly() {
-        XCTAssertEqual(ToolRegistry.requestNames, expectedRequestNames)
-        XCTAssertEqual(ToolRegistry.requestSpecs.count, 18)
-        XCTAssertTrue(ToolRegistry.requestSpecs.allSatisfy { $0.schema.lint().isEmpty })
+        XCTAssertEqual(ToolRegistry.requestNames(webEnabled: true), expectedRequestNames)
+        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: true).count, 18)
+        XCTAssertTrue(ToolRegistry.requestSpecs(webEnabled: true).allSatisfy { $0.schema.lint().isEmpty })
         XCTAssertEqual(ToolRegistry.onDemandNames, expectedOnDemandNames)
         XCTAssertEqual(ToolRegistry.enabledOnDemandNames, [], "P3 不启用任何按需能力")
     }
 
+    func testWebToolsAreConditionalOnDeepSeekKey() {
+        XCTAssertEqual(ToolRegistry.requestNames(webEnabled: false), expectedFixedSixteen)
+        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: false).count, 16)
+        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web.search"))
+        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web.fetch"))
+        // 目录里 web 2 项仍登记为 enabled（按条件启用，不是 planned）
+        let byName = Dictionary(uniqueKeysWithValues: ToolRegistry.catalog.map { ($0.spec.name, $0) })
+        XCTAssertEqual(byName["web.search"]?.availability, .enabled)
+        XCTAssertEqual(byName["web.fetch"]?.availability, .enabled)
+        XCTAssertEqual(byName["web.search"]?.spec.timeoutSeconds, 30)
+        XCTAssertEqual(byName["web.fetch"]?.spec.timeoutSeconds, 30)
+        XCTAssertEqual(byName["web.search"]?.spec.effect, .read)
+        XCTAssertEqual(byName["web.fetch"]?.spec.gate, .auto)
+        // 工具约定 / digest 跟着变
+        let off = ToolRegistry.conventions(webEnabled: false)
+        let on = ToolRegistry.conventions(webEnabled: true)
+        XCTAssertFalse(off.contains("web.search"))
+        XCTAssertFalse(off.contains("web.fetch"))
+        XCTAssertTrue(on.contains("web.search"))
+        XCTAssertTrue(on.contains("web.fetch"))
+        let digestOff = ToolRegistry.digest(webEnabled: false)
+        let digestOn = ToolRegistry.digest(webEnabled: true)
+        XCTAssertEqual(digestOff.count, 64)
+        XCTAssertEqual(digestOn.count, 64)
+        XCTAssertNotEqual(digestOff, digestOn)
+        // 摘要指向 DeepSeek，不是 MiniMax web_search
+        XCTAssertTrue(byName["web.search"]?.spec.summary.contains("DeepSeek") ?? false)
+        XCTAssertTrue(byName["web.fetch"]?.spec.summary.contains("DeepSeek") ?? false)
+    }
+
     func testApproveIsMechanismNotCallableTool() {
-        XCTAssertFalse(ToolRegistry.requestNames.contains("approve"))
+        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: true).contains("approve"))
         XCTAssertNil(ToolRegistry.spec(named: "approve"))
         XCTAssertNotNil(ToolRegistry.catalog.first { $0.spec.name == "approve" && $0.availability == .mechanism })
     }
@@ -89,9 +128,9 @@ final class ToolRegistryTests: XCTestCase {
     }
 
     func testDigestAndConventionsAreStable() {
-        XCTAssertEqual(ToolRegistry.digest, ToolRegistry.digest)
-        XCTAssertEqual(ToolRegistry.digest.count, 64)
-        let text = ToolRegistry.conventions
+        XCTAssertEqual(ToolRegistry.digest(webEnabled: true), ToolRegistry.digest(webEnabled: true))
+        XCTAssertEqual(ToolRegistry.digest(webEnabled: true).count, 64)
+        let text = ToolRegistry.conventions(webEnabled: true)
         XCTAssertTrue(text.contains("<untrusted"))
         XCTAssertTrue(text.contains("确认卡"))
         XCTAssertTrue(text.contains("按需能力还没接入"))
