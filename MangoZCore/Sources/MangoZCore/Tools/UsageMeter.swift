@@ -31,6 +31,8 @@ public actor UsageMeter {
     private let policies: [String: UsagePolicy]
     /// kind -> 桶键（`2026-12-18` / `2026-W51`）-> 次数
     private var buckets: [String: [String: Int]] = [:]
+    /// 按自然日累加的人民币花费（P3.6 生图：记 1 张 + 金额；只记账不设上限）
+    private var spendCNY: [String: [String: Double]] = [:]
 
     public init(
         clock: Clock = SystemClock(),
@@ -74,6 +76,17 @@ public actor UsageMeter {
         let key = bucketKey(period: .day, at: now)
         buckets[kind, default: [:]][key, default: 0] += 1
         return true
+    }
+
+    /// 记一笔人民币花费（按自然日累加；不设上限）。
+    public func recordSpend(_ kind: String, cny: Double) {
+        let key = bucketKey(period: .day, at: clock.now())
+        spendCNY[kind, default: [:]][key, default: 0] += cny
+    }
+
+    /// 当前自然日已记的人民币花费（未记过为 0）。
+    public func spent(_ kind: String) -> Double {
+        spendCNY[kind]?[bucketKey(period: .day, at: clock.now())] ?? 0
     }
 
     private func bucketKey(period: UsagePeriod, at date: Date) -> String {

@@ -107,6 +107,7 @@ public actor AgentRuntime {
             writer: writer, reader: reader, projector: projector, clock: clock
         )
         let meter = usageMeter ?? UsageMeter(clock: clock)
+        let blobStore = BlobStore(root: root)
         self.writer = writer
         self.reader = reader
         self.projector = projector
@@ -116,7 +117,7 @@ public actor AgentRuntime {
         self.narrative = Narrative(projector: projector)
         self.recall = recall
         self.snapshots = snapshotStore ?? SnapshotStore(directory: AppPaths.snapshotsDirectory(root: root))
-        self.blobs = BlobStore(root: root)
+        self.blobs = blobStore
         self.tools = tools ?? ToolExecutor(
             writer: writer,
             reader: reader,
@@ -126,7 +127,8 @@ public actor AgentRuntime {
             workspaceRoots: WorkspaceConfig.load(projector: projector, home: home).roots,
             deepSeekKeyProvider: deepSeekKeyProvider,
             approvals: center,
-            usageMeter: meter
+            usageMeter: meter,
+            blobs: blobStore
         )
         self.deepSeekKeyProvider = deepSeekKeyProvider
         self.approvals = center

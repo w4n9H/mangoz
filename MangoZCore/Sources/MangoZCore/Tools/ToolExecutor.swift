@@ -89,6 +89,10 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private let gate: PathGate
     private let approvals: ApprovalCenter
     private let usageMeter: UsageMeter
+    private let minimaxKeyProvider: @Sendable () -> String?
+    private let imageSession: URLSession
+    private let imageBaseURL: URL
+    private let blobs: BlobStore
 
     public init(
         writer: LedgerWriter,
@@ -103,7 +107,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
         approvalTTL: TimeInterval = 1800,
         jobs: JobRegistry = JobRegistry(),
         approvals: ApprovalCenter? = nil,
-        usageMeter: UsageMeter? = nil
+        usageMeter: UsageMeter? = nil,
+        minimaxKeyProvider: @escaping @Sendable () -> String? = { MiniMaxKeychain.readAPIKey() },
+        imageSession: URLSession = .shared,
+        imageBaseURL: URL = ImageGenTool.defaultBaseURL,
+        blobs: BlobStore? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -122,6 +130,10 @@ public final class ToolExecutor: ToolRunning, Sendable {
             clock: clock, ttl: approvalTTL
         )
         self.usageMeter = usageMeter ?? UsageMeter(clock: clock)
+        self.minimaxKeyProvider = minimaxKeyProvider
+        self.imageSession = imageSession
+        self.imageBaseURL = imageBaseURL
+        self.blobs = blobs ?? BlobStore(root: AppPaths.defaultRoot)
     }
 
     // MARK: - 只读批判定（P3.4 loop）
@@ -322,7 +334,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         var final = outcome
         final.approvalID = approvalID
         final.receiptID = final.status == .cancelled ? nil : receipt
-        // 批准后的执行不该再出卡；若走到这里（如 P3.6 生图尚未接入不会出卡），也不重复写 approval(requested)
+        // 批准后的执行不该再出卡；即使走到这里也不重复写 approval(requested)
         final.approval = nil
         return try await record(
             callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
@@ -458,9 +470,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case "ask":
             return await performAsk(args, callID: callID, callSeq: callSeq)
         case "generate_image":
-            return ToolOutcome(
-                status: .error, errorKind: .toolFailed,
-                message: "生图还没接入（P3.6）"
+            return await performGenerateImage(
+                args, callID: callID, callSeq: callSeq, approved: approved
             )
         case "ledger.read":
             return try SelfTools.ledgerRead(args: args, reader: reader)
@@ -1110,6 +1121,73 @@ public final class ToolExecutor: ToolRunning, Sendable {
             status: .pendingAnswer, content: "", summary: question,
             message: "等你回答：\(question)", approvalID: id, approval: approval
         )
+    }
+
+    // MARK: - 生图（P3.6 generate_image）
+
+    /// 未批准：按 `args + 当前档位` 现算确认卡预览（prompt 原文 / `1K · 1:1` / 档位 + 单价 / 副作用）。
+    /// 已批准：读 `meta.image` 定档位 → 调 MiniMax（不重试）→ 验图 → 落 `blobs/<sha256>` →
+    /// `tool_result(ok, blob, meta{quality,width,height,price_cny})`，base64 不进上下文 / 账本 / 快照；
+    /// `UsageMeter` 记 1 张 + 人民币金额（不设上限）。
+    private func performGenerateImage(
+        _ args: JSONValue, callID: String, callSeq: Int64, approved: Bool
+    ) async -> ToolOutcome {
+        let prompt = args.string("prompt")
+        let quality = ImageQualityConfig.load(projector: projector).quality
+        guard approved else {
+            let preview = ApprovalPreview(
+                title: quality.imagePreviewTitle,
+                lines: [prompt, "1K · 1:1", quality.imageTierLine],
+                effect: "external",
+                note: "调用 MiniMax 生图，按张计费，不可撤回"
+            )
+            return await requestApproval(
+                callID: callID, callSeq: callSeq, tool: "generate_image", args: args, preview: preview
+            )
+        }
+        guard let key = minimaxKeyProvider() else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "没配 MiniMax key（生图不可用）"
+            )
+        }
+        do {
+            let image = try await ImageGenTool(
+                key: key, baseURL: imageBaseURL, session: imageSession
+            ).generate(prompt: prompt, quality: quality)
+            let ref: BlobRef
+            do {
+                ref = try blobs.put(data: image.data, mime: image.mime)
+            } catch let error as BlobStoreError {
+                return ToolOutcome(status: .error, errorKind: .toolFailed, message: error.description)
+            }
+            let size = "\(image.width)×\(image.height)"
+            let meta: JSONValue = .object([
+                "quality": .string(quality.rawValue),
+                "width": .int(Int64(image.width)),
+                "height": .int(Int64(image.height)),
+                "price_cny": .double(quality.priceCNY),
+            ])
+            _ = await usageMeter.tryConsume("generate_image")
+            await usageMeter.recordSpend("generate_image", cny: quality.priceCNY)
+            return ToolOutcome(
+                status: .ok,
+                content: "图已存好 · \(size) · blob \(ref.sha256.prefix(8))…（图不在上下文里）",
+                summary: "画好一张图 · \(size)",
+                blob: ref,
+                meta: meta
+            )
+        } catch let error as ImageGenError {
+            if case .cancelled = error { return Self.cancelledOutcome() }
+            return ToolOutcome(status: .error, errorKind: error.errorKind, message: error.message)
+        } catch is CancellationError {
+            return Self.cancelledOutcome()
+        } catch {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "生图出错：\(error.localizedDescription)"
+            )
+        }
     }
 
     // MARK: - Web（DeepSeek 独立 Search & Fetch API）
