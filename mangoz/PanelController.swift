@@ -17,6 +17,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var edgePanel: FloatingPanel?
     private var edgeHost: NSHostingView<AnyView>?
     private var settings: SettingsController?
+    /// P3.8：独立「工作账单」弹窗（单实例复用）
+    private var workBill: WorkBillWindowController?
 
     private var modelSink: AnyCancellable?
     private var lastSAutoHide = Date.distantPast
@@ -64,6 +66,13 @@ final class PanelController: NSObject, NSWindowDelegate {
     func openSettings() {
         if settings == nil { settings = SettingsController(model: model) }
         settings?.show()
+    }
+
+    /// P3.8：点 M 里的工作行 → 打开独立「工作账单」窗（M 开着时贴 M 左侧，不撑高 M）。
+    func openWorkBill(turn: String) {
+        if workBill == nil { workBill = WorkBillWindowController(model: model) }
+        let anchor: NSRect? = mPanel?.isVisible == true ? mPanel?.frame : nil
+        workBill?.show(turn: turn, leftOf: anchor)
     }
 
     func toggleFromHotKey() {
@@ -294,7 +303,8 @@ final class PanelController: NSObject, NSWindowDelegate {
                     Color.clear.frame(width: ZLayout.mPanelShadowLeft)
                     MView(
                         onCollapse: { [weak self] in self?.closeM(force: true) },
-                        onPinToggle: { [weak self] in self?.togglePin() }
+                        onPinToggle: { [weak self] in self?.togglePin() },
+                        onOpenWorkBill: { [weak self] turn in self?.openWorkBill(turn: turn) }
                     )
                     .environmentObject(self.model)
                     .frame(

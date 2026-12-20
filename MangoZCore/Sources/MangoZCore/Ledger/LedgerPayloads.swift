@@ -95,19 +95,23 @@ public struct AssistantMessagePayload: Equatable, Sendable {
     public var ctxHash: String
     public var usage: TokenUsage?
     public var grounding: JSONValue
+    /// P3.8：本回合模型请求步数（思考次数）；旧行 / 不需要时不写键
+    public var thinkingCount: Int?
 
     public init(
         text: String,
         kind: String = "chat",
         ctxHash: String = "",
         usage: TokenUsage? = nil,
-        grounding: JSONValue = .null
+        grounding: JSONValue = .null,
+        thinkingCount: Int? = nil
     ) {
         self.kind = kind
         self.text = text
         self.ctxHash = ctxHash
         self.usage = usage
         self.grounding = grounding
+        self.thinkingCount = thinkingCount
     }
 
     public init(json: JSONValue) {
@@ -120,16 +124,21 @@ public struct AssistantMessagePayload: Equatable, Sendable {
             usage = nil
         }
         grounding = json["grounding"] ?? .null
+        thinkingCount = json.optionalInt("thinking_count")
     }
 
     public var json: JSONValue {
-        .object([
+        var object: [String: JSONValue] = [
             "kind": .string(kind),
             "text": .string(text),
             "ctx_hash": .string(ctxHash),
             "usage": usage?.json ?? .null,
             "grounding": grounding,
-        ])
+        ]
+        if let thinkingCount {
+            object["thinking_count"] = .int(Int64(thinkingCount))
+        }
+        return .object(object)
     }
 }
 

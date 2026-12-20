@@ -2,6 +2,21 @@ import Foundation
 import Combine
 import MangoZCore
 
+/// P3.8：当前（或刚结束）回合的实时活动——只在内存，不落账。
+struct LiveActivity: Equatable {
+    var turn: String
+    /// 思考次数 = 本回合已发起的模型请求步数
+    var thinkingCount: Int
+    /// 工具调用数 = 本回合已落账的 tool_call 数
+    var toolCount: Int
+}
+
+/// P3.8：当前（或刚结束）回合的思考原文——只在内存，不落账 / 不进快照 / 不写历史。
+struct TurnReasoning: Equatable {
+    var turn: String
+    var text: String
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     enum BootOutcome: Equatable {
@@ -28,8 +43,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var routes: ModelRoutes = .defaults
     /// P3.7：审批 / 问询卡（投影 `approvals` 全量，按 requested_seq 升序）
     @Published private(set) var approvals: [ProjectedApproval] = []
-    /// P3.7：账本事件（M 时间流工具折叠行只用 `tool_call` / `tool_result`）
+    /// P3.7：账本事件（M 时间流工作行 / 工作账单用它折回合账单）
     @Published private(set) var feedEvents: [LedgerEvent] = []
+    /// P3.8：实时进度（当前 / 刚结束回合；只在内存）
+    @Published private(set) var liveActivity: LiveActivity?
+    @Published private(set) var liveReasoning: TurnReasoning?
     /// P3.7：设置窗「生图」档位（`meta.image`，缺省 fast）
     @Published private(set) var imageQuality: ImageQuality = .fast
     /// P3.7：设置窗「工作区」根列表（`meta.workspace`，缺省三目录存在者）
@@ -47,6 +65,7 @@ final class AppModel: ObservableObject {
     private var nightly: NightlyOrganizer?
     private var booted = false
     private var approvalRefreshTask: Task<Void, Never>?
+    private var progressRefreshScheduled = false
     private var sendAppended = false
     /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
     private(set) var persona: PersonaSpec?
@@ -56,6 +75,12 @@ final class AppModel: ObservableObject {
     /// S 小窗「等你确认」行用的摘要（无未决卡为 nil）
     var pendingSummary: PendingSummary? {
         ToolFeed.pendingSummary(from: approvals)
+    }
+
+    /// P3.8：当前回复中的回合 id（实时进度优先；还没收到进度时取最后一条 user 消息的 turn）
+    var liveTurnID: String? {
+        if let turn = liveActivity?.turn { return turn }
+        return messages.last(where: { $0.role == "user" })?.turn
     }
 
     /// 启动门没过 / 锁被占时没有 session：退出不走异步 shutdown（P2 §8.6）
@@ -147,7 +172,12 @@ final class AppModel: ObservableObject {
                 model: client,
                 persona: persona,
                 recall: SQLiteRecallIndex(projector: session.projector),
-                approvalCenter: center
+                approvalCenter: center,
+                onProgress: { [weak self] event in
+                    Task { @MainActor [weak self] in
+                        self?.handleProgress(event)
+                    }
+                }
             )
             nightly = NightlyOrganizer(
                 root: root,
@@ -287,6 +317,9 @@ final class AppModel: ObservableObject {
         }
         status = .writing
         sendAppended = false
+        // P3.8：新回合开始，清掉上一回合的实时计数 / 思考原文（思考原文只在内存、下一回合即无）
+        liveActivity = nil
+        liveReasoning = nil
         do {
             let result = try await runtime.send(
                 text, channel: channel, image: image, answeringAsk: answeringAsk
@@ -350,6 +383,8 @@ final class AppModel: ObservableObject {
                     return
                 }
                 status = .writing
+                liveActivity = nil
+                liveReasoning = nil
                 _ = try await runtime.runApproved(approvalID: approvalID)
                 keyRejected = false
                 hasStoredKey = true
@@ -572,6 +607,51 @@ final class AppModel: ObservableObject {
         } else {
             lastReply = nil
             lastReplyTime = nil
+        }
+    }
+
+    // MARK: - 实时进度（P3.8）
+
+    /// `AgentRuntime.onProgress` → 更新内存里的本回合计数 / 思考原文；工具落账时节流重读投影。
+    private func handleProgress(_ event: AgentProgress) {
+        switch event {
+        case .stepStarted(let turn, let step):
+            if liveActivity?.turn == turn {
+                liveActivity?.thinkingCount = step
+            } else {
+                liveActivity = LiveActivity(turn: turn, thinkingCount: step, toolCount: 0)
+            }
+        case .reasoningDelta(let turn, let text):
+            if liveReasoning?.turn == turn {
+                liveReasoning?.text += text
+            } else {
+                liveReasoning = TurnReasoning(turn: turn, text: text)
+            }
+        case .textDelta:
+            // 正文流式草稿不显示；最终以落账 assistant_message 为准（P3 §6.1）
+            break
+        case .toolSettled(let turn):
+            if liveActivity?.turn == turn {
+                liveActivity?.toolCount += 1
+            } else {
+                liveActivity = LiveActivity(turn: turn, thinkingCount: 0, toolCount: 1)
+            }
+            scheduleProgressRefresh()
+        case .finished:
+            // 不清 liveActivity / liveReasoning：本回合弹窗在回复结束后仍可看；下一回合开始（send / approve）才重置
+            break
+        }
+    }
+
+    /// 工具落账后合并刷新（80 ms 内多次落账只重读一次账本，长任务不卡主线程）。
+    private func scheduleProgressRefresh() {
+        guard !progressRefreshScheduled else { return }
+        progressRefreshScheduled = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard let self else { return }
+            self.progressRefreshScheduled = false
+            self.refreshFromProjection()
         }
     }
 

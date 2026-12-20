@@ -68,6 +68,64 @@ private final class TestClock: Clock, @unchecked Sendable {
     }
 }
 
+private final class ProgressModelClient: ModelClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    func complete(_ request: ModelRequest) async throws -> ModelResponse {
+        throw ModelClientError.invalidResponse("unused")
+    }
+
+    func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse {
+        try await stream(request, onDelta: onDelta, onReasoning: { _ in })
+    }
+
+    func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void,
+        onReasoning: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse {
+        lock.lock()
+        calls += 1
+        let call = calls
+        lock.unlock()
+        if call == 1 {
+            onReasoning("先看看文件")
+            return ModelResponse(
+                text: "", finishReason: "tool_calls",
+                usage: TokenUsage(prompt: 10, completion: 5), reasoning: "先看看文件",
+                toolCalls: [ModelToolCall(id: "c1", name: "read", arguments: "{\"path\":\"f1.txt\"}")]
+            )
+        }
+        onReasoning("读完了")
+        onDelta("读到")
+        onDelta("了。")
+        return ModelResponse(
+            text: "读到了。", usage: TokenUsage(prompt: 10, completion: 5), reasoning: "读完了"
+        )
+    }
+}
+
+private final class ProgressRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [AgentProgress] = []
+
+    func append(_ event: AgentProgress) {
+        lock.lock()
+        items.append(event)
+        lock.unlock()
+    }
+
+    var values: [AgentProgress] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
 /// 记录只读 / 写类工具的最大并发度；先延迟再调真实执行器（账本事件都是真的）。
 private final class ConcurrencyProbe: @unchecked Sendable {
     private let lock = NSLock()
@@ -210,7 +268,8 @@ final class ToolLoopTests: XCTestCase {
         deepSeekKey: String? = nil,
         maxSteps: Int = AgentRuntime.defaultMaxSteps,
         turnTimeout: TimeInterval = AgentRuntime.defaultTurnTimeout,
-        clock: Clock = FixedClock(Date(timeIntervalSince1970: 1_800_000_000))
+        clock: Clock = FixedClock(Date(timeIntervalSince1970: 1_800_000_000)),
+        onProgress: AgentProgressHandler? = nil
     ) -> AgentRuntime {
         let runner: any ToolRunning = tools ?? executor
         let key = deepSeekKey
@@ -219,7 +278,8 @@ final class ToolLoopTests: XCTestCase {
             clock: clock, persona: persona,
             tools: runner,
             deepSeekKeyProvider: { key },
-            maxSteps: maxSteps, turnTimeout: turnTimeout
+            maxSteps: maxSteps, turnTimeout: turnTimeout,
+            onProgress: onProgress
         )
     }
 
@@ -501,6 +561,43 @@ final class ToolLoopTests: XCTestCase {
         XCTAssertEqual(approval.status, .requested)
         XCTAssertEqual(approval.tool, "trash")
         XCTAssertTrue(FileManager.default.fileExists(atPath: work.appending(path: "flash.txt").path), "出卡不执行")
+    }
+
+    // MARK: - 实时进度（P3.8）
+
+    func testProgressEventsAndThinkingCount() async throws {
+        let model = ProgressModelClient()
+        let recorder = ProgressRecorder()
+        let runtime = makeRuntime(model: model, onProgress: { recorder.append($0) })
+        let result = try await runtime.send("看看 f1.txt", channel: "m")
+        XCTAssertEqual(result.reply, "读到了。")
+
+        let events = recorder.values
+        let turn = try XCTUnwrap(events.compactMap { event -> String? in
+            if case .stepStarted(let turn, _) = event { return turn }
+            return nil
+        }.first)
+        XCTAssertEqual(events, [
+            .stepStarted(turn: turn, step: 1),
+            .reasoningDelta(turn: turn, text: "先看看文件"),
+            .toolSettled(turn: turn),
+            .stepStarted(turn: turn, step: 2),
+            .reasoningDelta(turn: turn, text: "读完了"),
+            .textDelta(turn: turn, text: "读到"),
+            .textDelta(turn: turn, text: "了。"),
+            .finished(turn: turn, reply: "读到了。", pendingApproval: false),
+        ])
+
+        let ledger = try reader.readAll()
+        let assistant = try XCTUnwrap(ledger.last { $0.type == .assistantMessage })
+        XCTAssertEqual(AssistantMessagePayload(json: assistant.payload).thinkingCount, 2,
+                       "思考次数 = 本回合模型请求步数，落 assistant_message.thinking_count")
+        XCTAssertFalse(ledger.contains { event in
+            ((try? LedgerCodec.encodePayloadText(event.payload)) ?? "").contains("先看看文件")
+        }, "思考原文不落账")
+        XCTAssertFalse(ledger.contains { event in
+            ((try? LedgerCodec.encodePayloadText(event.payload)) ?? "").contains("读完了")
+        }, "思考原文不进任何事件 payload")
     }
 
     // MARK: - 墙钟上限

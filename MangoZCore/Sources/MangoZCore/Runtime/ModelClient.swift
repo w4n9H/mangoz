@@ -193,6 +193,12 @@ public protocol ModelClient: Sendable {
         _ request: ModelRequest,
         onDelta: @escaping @Sendable (String) -> Void
     ) async throws -> ModelResponse
+    /// P3.8：带思考增量的流式入口（`onReasoning` 收 `reasoning_content` 增量；默认回退到两参版本）。
+    func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void,
+        onReasoning: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse
 }
 
 public extension ModelClient {
@@ -202,6 +208,15 @@ public extension ModelClient {
         onDelta: @escaping @Sendable (String) -> Void
     ) async throws -> ModelResponse {
         try await complete(request)
+    }
+
+    /// 默认忽略思考增量（旧 mock 只实现两参 `stream` / `complete`）。
+    func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void,
+        onReasoning: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse {
+        try await stream(request, onDelta: onDelta)
     }
 }
 

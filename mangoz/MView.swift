@@ -10,6 +10,8 @@ struct MView: View {
     @EnvironmentObject private var model: AppModel
     let onCollapse: () -> Void
     let onPinToggle: () -> Void
+    /// P3.8：点工作行 → 打开独立「工作账单」弹窗（传回合 id）
+    let onOpenWorkBill: (String) -> Void
 
     @State private var draft = ""
     @State private var sendHovered = false
@@ -20,8 +22,6 @@ struct MView: View {
     @State private var intakeMessage: String?
     @State private var dropTargeted = false
     @State private var draftFromVoice = false
-    /// P3.7：展开的工具折叠行（`tool_result.seq`）
-    @State private var expandedTools: Set<Int64> = []
     /// P3.7：点过「放着不管」本地折叠的卡（不改账本，卡仍未决）
     @State private var collapsedCards: Set<String> = []
     /// P3.7：点问询卡「自己写…」后，下一条发的消息带这张卡的 `ask_id`
@@ -185,8 +185,8 @@ struct MView: View {
                                 DayLine(day: day)
                             case .message(let message):
                                 messageRow(message)
-                            case .tool(let tool):
-                                toolRow(tool)
+                            case .bill(let bill):
+                                billRow(bill)
                             case .card(let card):
                                 cardRow(card)
                                     .id("card-\(card.id)")
@@ -194,7 +194,7 @@ struct MView: View {
                         }
                     }
                     if model.isWriting {
-                        typingRow
+                        workingRow
                     }
                     Color.clear
                         .frame(height: 0)
@@ -216,6 +216,7 @@ struct MView: View {
             .onChange(of: model.feedEvents.count) { _, _ in scrollToBottom(proxy, animated: true) }
             .onChange(of: model.approvals) { _, _ in scrollToBottom(proxy, animated: true) }
             .onChange(of: model.isWriting) { _, _ in scrollToBottom(proxy, animated: true) }
+            .onChange(of: model.liveActivity) { _, _ in scrollToBottom(proxy, animated: false) }
             .onChange(of: model.focusTick) { _, _ in scrollToBottom(proxy, animated: false) }
             .onChange(of: model.focusCardTick) { _, _ in
                 if let id = model.focusCardID {
@@ -250,11 +251,12 @@ struct MView: View {
         }
     }
 
-    /// 时间流：消息 + 工具折叠行 + 卡（P3.7 `ToolFeed.items` 合并；挂起那步只由卡表达）。
+    /// 时间流：消息 + 每回合一行工作行（账单）+ 卡（P3.8 `ToolFeed.items` 合并；不内联逐条工具行）。
     private func feedEntries() -> [FeedEntry] {
         let items = ToolFeed.items(
             events: model.feedEvents, messages: model.messages, approvals: model.approvals
         )
+        let liveTurn = model.isWriting ? model.liveTurnID : nil
         var entries: [FeedEntry] = []
         var lastDay: String?
         for item in items {
@@ -266,9 +268,9 @@ struct MView: View {
                     lastDay = day
                 }
                 entries.append(FeedEntry(id: "msg-\(message.seq)", kind: .message(message)))
-            case .tool(let row):
-                if row.isPending { continue }
-                entries.append(FeedEntry(id: "tool-\(row.seq)", kind: .tool(row)))
+            case .bill(let bill):
+                if bill.turn == liveTurn { continue }
+                entries.append(FeedEntry(id: "bill-\(bill.turn)", kind: .bill(bill)))
             case .card(let card):
                 entries.append(FeedEntry(id: "card-\(card.id)", kind: .card(card)))
             }
@@ -322,20 +324,80 @@ struct MView: View {
         }
     }
 
-    private var typingRow: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                aiName
-                TypingDots()
+    /// P3.8：回复中的工作行——单行 `工作中...[思考 N 次][工具调用 M 次]`，点击开独立「工作账单」弹窗。
+    private var workingRow: some View {
+        let thinking = model.liveActivity?.thinkingCount ?? 0
+        let tools = model.liveActivity?.toolCount ?? 0
+        let turn = model.liveTurnID ?? ""
+        return Button {
+            guard !turn.isEmpty else { return }
+            onOpenWorkBill(turn)
+        } label: {
+            HStack(spacing: 6) {
+                PulseDot(color: ZTheme.green)
+                Text("工作中...")
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.ink2)
+                HStack(spacing: 0) {
+                    statusChip("思考 \(thinking) 次", color: ZTheme.muted)
+                    statusChip("工具调用 \(tools) 次", color: ZTheme.muted)
+                }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Self.aiShape.fill(Color.white))
-            .overlay(Self.aiShape.strokeBorder(ZTheme.line, lineWidth: 1))
-            .shadow(color: Color(hex: 0x14171E, opacity: 0.10), radius: 7, x: 0, y: 4)
-            .frame(maxWidth: Self.maxBubbleWidth, alignment: .leading)
-            Spacer(minLength: 0)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(turn.isEmpty)
+        .help("点开看工作账单")
+        .accessibilityLabel("工作中，思考 \(thinking) 次，工具调用 \(tools) 次")
+        .padding(.horizontal, 2)
+    }
+
+    /// P3.8：已结束回合的工作行——`做完了 [思考 N 次][工具调用 M 次]`（有失败加琥珀 `[失败 K]`），点击开弹窗。
+    private func billRow(_ bill: TurnBill) -> some View {
+        let label = billLabel(bill)
+        return Button {
+            onOpenWorkBill(bill.turn)
+        } label: {
+            HStack(spacing: 6) {
+                Text("做完了")
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.muted)
+                HStack(spacing: 0) {
+                    if let thinking = bill.thinkingCount {
+                        statusChip("思考 \(thinking) 次", color: ZTheme.muted)
+                    }
+                    statusChip("工具调用 \(bill.toolCount) 次", color: ZTheme.muted)
+                    if bill.failedCount > 0 {
+                        statusChip("失败 \(bill.failedCount)", color: ZTheme.amber)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("点开看工作账单")
+        .accessibilityLabel(label)
+        .padding(.horizontal, 2)
+    }
+
+    private func billLabel(_ bill: TurnBill) -> String {
+        var text = "做完了"
+        if let thinking = bill.thinkingCount {
+            text += "[思考 \(thinking) 次]"
+        }
+        text += "[工具调用 \(bill.toolCount) 次]"
+        if bill.failedCount > 0 {
+            text += "[失败 \(bill.failedCount)]"
+        }
+        return text
+    }
+
+    private func statusChip(_ text: String, color: Color) -> some View {
+        Text("[\(text)]")
+            .font(ZTheme.mono(9.5))
+            .foregroundStyle(color)
     }
 
     private var aiName: some View {
@@ -376,95 +438,10 @@ struct MView: View {
             .help("账本第 \(message.seq) 行")
     }
 
-    // MARK: - 工具折叠行 / 审批与问询卡（P3.7）
+    // MARK: - 审批与问询卡（P3.7）
 
     private static let cardTagColor = Color(hex: 0x8B521F)
     private static let cardAmberSoft = Color(hex: 0xC97B3F, opacity: 0.14)
-
-    private func toolRow(_ row: ToolFeedRow) -> some View {
-        let expanded = expandedTools.contains(row.seq)
-        let detail = row.detailText
-        return VStack(alignment: .leading, spacing: 4) {
-            if row.failed {
-                Text(row.message ?? row.title)
-                    .font(ZTheme.sans(10.5, .medium))
-                    .foregroundStyle(ZTheme.amber)
-                    .lineLimit(expanded ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Button {
-                    guard !detail.isEmpty else { return }
-                    toggleTool(row.seq)
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        if !detail.isEmpty {
-                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 7, weight: .semibold))
-                                .foregroundStyle(ZTheme.muted.opacity(0.8))
-                                .frame(width: 8, alignment: .center)
-                        }
-                        Text(row.title)
-                            .font(ZTheme.sans(10.5))
-                            .foregroundStyle(
-                                row.status == .cancelled ? ZTheme.muted.opacity(0.75) : ZTheme.muted
-                            )
-                            .lineLimit(expanded ? nil : 2)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(detail.isEmpty)
-                .help(detail.isEmpty ? row.title : "点开看参数与结果")
-                .accessibilityLabel(row.title)
-            }
-            if row.failed, !detail.isEmpty {
-                Button {
-                    toggleTool(row.seq)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 6.5, weight: .semibold))
-                        Text(expanded ? "收起" : "看详情")
-                            .font(ZTheme.mono(8.5))
-                    }
-                    .foregroundStyle(ZTheme.muted)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? "收起详情" : "看详情")
-            }
-            if expanded, !detail.isEmpty {
-                Text(detail)
-                    .font(ZTheme.mono(9.5))
-                    .foregroundStyle(ZTheme.ink2)
-                    .lineSpacing(2.5)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(hex: 0x14171E, opacity: 0.035))
-                    )
-                    .padding(.leading, 13)
-            }
-            if let blob = row.blob {
-                MessageBlobView(ref: blob, root: model.dataRoot, reloadToken: model.feedEvents.count)
-                    .padding(.leading, 13)
-                    .padding(.top, 1)
-            }
-        }
-        .padding(.horizontal, 2)
-    }
-
-    private func toggleTool(_ seq: Int64) {
-        if expandedTools.contains(seq) {
-            expandedTools.remove(seq)
-        } else {
-            expandedTools.insert(seq)
-        }
-    }
 
     @ViewBuilder
     private func cardRow(_ card: ToolFeedCard) -> some View {
@@ -1204,7 +1181,7 @@ struct MView: View {
         enum Kind {
             case day(String)
             case message(ProjectedMessage)
-            case tool(ToolFeedRow)
+            case bill(TurnBill)
             case card(ToolFeedCard)
         }
         let id: String
@@ -1229,7 +1206,7 @@ private struct DayLine: View {
     }
 }
 
-private struct MessageBlobView: View {
+struct MessageBlobView: View {
     let ref: BlobRef
     let root: URL
     let reloadToken: Int
@@ -1345,28 +1322,5 @@ private struct PulseDot: View {
                 animate = true
             }
         }
-    }
-}
-
-private struct TypingDots: View {
-    @State private var animating = false
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<3, id: \.self) { index in
-                Circle()
-                    .fill(Color(hex: 0x9AA39E))
-                    .frame(width: 5, height: 5)
-                    .opacity(animating ? 1 : 0.25)
-                    .animation(
-                        .easeInOut(duration: 0.6)
-                            .repeatForever(autoreverses: true)
-                            .delay(Double(index) * 0.18),
-                        value: animating
-                    )
-            }
-        }
-        .frame(height: 16)
-        .onAppear { animating = true }
     }
 }

@@ -25,6 +25,8 @@
 		A10000000000000000000035 /* SpeechInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* SpeechInput.swift */; };
 		A10000000000000000000036 /* ComposerField.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000033 /* ComposerField.swift */; };
 		A10000000000000000000037 /* ImageIntake.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* ImageIntake.swift */; };
+		A1000000000000000000003A /* WorkBillView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* WorkBillView.swift */; };
+		A1000000000000000000003B /* WorkBillWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000039 /* WorkBillWindow.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -45,6 +47,8 @@
 		A10000000000000000000032 /* SpeechInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechInput.swift; sourceTree = "<group>"; };
 		A10000000000000000000033 /* ComposerField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerField.swift; sourceTree = "<group>"; };
 		A10000000000000000000034 /* ImageIntake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageIntake.swift; sourceTree = "<group>"; };
+		A10000000000000000000038 /* WorkBillView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkBillView.swift; sourceTree = "<group>"; };
+		A10000000000000000000039 /* WorkBillWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkBillWindow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,6 +98,8 @@
 				A10000000000000000000024 /* PanelController.swift */,
 				A10000000000000000000029 /* SettingsView.swift */,
 				A1000000000000000000002A /* SettingsWindow.swift */,
+				A10000000000000000000038 /* WorkBillView.swift */,
+				A10000000000000000000039 /* WorkBillWindow.swift */,
 				A10000000000000000000030 /* persona */,
 			);
 			path = mangoz;
@@ -192,6 +198,8 @@
 				A10000000000000000000028 /* PanelController.swift in Sources */,
 				A1000000000000000000002B /* SettingsView.swift in Sources */,
 				A1000000000000000000002C /* SettingsWindow.swift in Sources */,
+				A1000000000000000000003A /* WorkBillView.swift in Sources */,
+				A1000000000000000000003B /* WorkBillWindow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -156,7 +156,8 @@ public actor LedgerWriter {
         turn: String,
         originSeq: Int64? = nil,
         kind: String = "chat",
-        grounding: JSONValue = .null
+        grounding: JSONValue = .null,
+        thinkingCount: Int? = nil
     ) throws -> LedgerEvent {
         try append(
             type: .assistantMessage,
@@ -164,7 +165,8 @@ public actor LedgerWriter {
             turn: turn,
             originSeq: originSeq,
             payload: AssistantMessagePayload(
-                text: text, kind: kind, ctxHash: ctxHash, usage: usage, grounding: grounding
+                text: text, kind: kind, ctxHash: ctxHash, usage: usage,
+                grounding: grounding, thinkingCount: thinkingCount
             ).json
         )
     }

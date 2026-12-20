@@ -18,11 +18,14 @@ public struct ToolFeedRow: Equatable, Sendable {
     public let blob: BlobRef?
     public let approvalID: String?
     public let argsText: String
+    /// P3.8：账本里已有 `tool_call`、还没有 `tool_result`（进行中的调用，标题带「· 进行中」）
+    public let inFlight: Bool
 
     public init(
         seq: Int64, tool: String, title: String, status: ToolResultStatus,
         content: String, summary: String, message: String? = nil,
-        blob: BlobRef? = nil, approvalID: String? = nil, argsText: String = ""
+        blob: BlobRef? = nil, approvalID: String? = nil, argsText: String = "",
+        inFlight: Bool = false
     ) {
         self.seq = seq
         self.tool = tool
@@ -34,6 +37,7 @@ public struct ToolFeedRow: Equatable, Sendable {
         self.blob = blob
         self.approvalID = approvalID
         self.argsText = argsText
+        self.inFlight = inFlight
     }
 
     /// 失败 / 拒绝 / 超时 → 琥珀色一句话（`message`）。
@@ -84,10 +88,43 @@ public struct ToolFeedCard: Equatable, Sendable {
     public var isAsk: Bool { approval.tool == "ask" }
 }
 
-/// 时间流一项：消息 / 工具折叠行 / 卡（按事件 seq 交错）。
+/// 一个回合的「工作账单」（P3.8）：M 时间流里每个有工具调用的回合只留一行工作行，点开独立弹窗看这里。
+public struct TurnBill: Equatable, Sendable {
+    public let turn: String
+    /// 思考次数 = 本回合模型请求步数（`assistant_message.thinking_count`；出卡即停 / 取消 / 旧账本为 nil）
+    public let thinkingCount: Int?
+    /// 工具调用数 = 该回合账本 `tool_call` 条数（含进行中 / 已取消）
+    public let toolCount: Int
+    /// 失败数 = error / denied / timeout（`cancelled` 计调用不计失败）
+    public let failedCount: Int
+    public let rows: [ToolFeedRow]
+    /// 时间流排序用：本回合最后一个工具事件（tool_call / tool_result）的 seq
+    public let seq: Int64
+    /// 回合首尾事件时间（ISO 原文）
+    public let startedAt: String
+    public let endedAt: String
+
+    public init(
+        turn: String, thinkingCount: Int?, toolCount: Int, failedCount: Int,
+        rows: [ToolFeedRow], seq: Int64, startedAt: String, endedAt: String
+    ) {
+        self.turn = turn
+        self.thinkingCount = thinkingCount
+        self.toolCount = toolCount
+        self.failedCount = failedCount
+        self.rows = rows
+        self.seq = seq
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
+
+    public var hasFailure: Bool { failedCount > 0 }
+}
+
+/// 时间流一项：消息 / 工作行（账单）/ 卡（按事件 seq 交错）。
 public enum ToolFeedItem: Equatable, Sendable {
     case message(ProjectedMessage)
-    case tool(ToolFeedRow)
+    case bill(TurnBill)
     case card(ToolFeedCard)
 }
 
@@ -139,10 +176,20 @@ public enum ToolFeed {
 
     /// 折叠行文字（固定口径；未知工具回退 summary / 工具名）。
     static func title(tool: String, args: JSONValue, payload: ToolResultPayload) -> String {
-        let summary = payload.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let message = payload.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        title(
+            tool: tool, args: args, summary: payload.summary, message: payload.message,
+            status: payload.status, meta: payload.meta
+        )
+    }
+
+    static func title(
+        tool: String, args: JSONValue, summary rawSummary: String, message rawMessage: String?,
+        status: ToolResultStatus, meta: JSONValue?
+    ) -> String {
+        let summary = rawSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = rawMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // 出卡 / 拒绝 / 失败时没有正常摘要：优先用 summary（卡标题）或 message 一句话
-        if payload.status == .pendingApproval || payload.status == .pendingAnswer {
+        if status == .pendingApproval || status == .pendingAnswer {
             if !summary.isEmpty { return summary }
             return tool
         }
@@ -183,7 +230,6 @@ public enum ToolFeed {
             return joined("搜了 \(query)", summary.isEmpty ? nil : summary)
         case "generate_image":
             if !summary.isEmpty { return summary }
-            let meta = payload.meta
             let width = meta?["width"]?.intValue.map(String.init) ?? ""
             let height = meta?["height"]?.intValue.map(String.init) ?? ""
             if !width.isEmpty, !height.isEmpty { return "画好一张图 · \(width)×\(height)" }
@@ -192,6 +238,97 @@ public enum ToolFeed {
             if !summary.isEmpty { return summary }
             return message.isEmpty ? tool : message
         }
+    }
+
+    // MARK: - 工作账单（P3.8）
+
+    /// 某回合的工作账单（无工具调用的回合返回 nil）：工具调用明细按 `tool_call` 顺序给出，
+    /// 已落 `tool_call` 但还没 `tool_result` 的行 `inFlight = true`（标题带「· 进行中」）。
+    public static func bill(turn: String, events: [LedgerEvent]) -> TurnBill? {
+        let turnEvents = events.filter { $0.turn == turn }.sorted { $0.seq < $1.seq }
+        guard !turnEvents.isEmpty else { return nil }
+        let callEvents = turnEvents.filter { $0.type == .toolCall }
+        guard !callEvents.isEmpty else { return nil }
+
+        var pendingResults = turnEvents.filter { $0.type == .toolResult }
+        var rows: [ToolFeedRow] = []
+        var lastToolSeq: Int64 = 0
+
+        for event in callEvents {
+            let call = ToolCallPayload(json: event.payload)
+            let argsText = jsonText(call.args)
+            lastToolSeq = max(lastToolSeq, event.seq)
+            if let (resultEvent, payload) = takeResult(
+                forCallSeq: event.seq, callID: call.callID, from: &pendingResults
+            ) {
+                lastToolSeq = max(lastToolSeq, resultEvent.seq)
+                let title = title(tool: payload.tool, args: call.args, payload: payload)
+                rows.append(ToolFeedRow(
+                    seq: resultEvent.seq, tool: payload.tool, title: title, status: payload.status,
+                    content: payload.content, summary: payload.summary,
+                    message: payload.message, blob: payload.blob,
+                    approvalID: payload.approval, argsText: argsText
+                ))
+            } else {
+                let base = title(
+                    tool: call.tool, args: call.args, summary: "", message: nil,
+                    status: .ok, meta: nil
+                )
+                rows.append(ToolFeedRow(
+                    seq: event.seq, tool: call.tool, title: base + " · 进行中",
+                    status: .ok, content: "", summary: "", argsText: argsText,
+                    inFlight: true
+                ))
+            }
+        }
+
+        let assistant = turnEvents.last { $0.type == .assistantMessage }
+        let thinking = assistant.flatMap { event -> Int? in
+            let payload = AssistantMessagePayload(json: event.payload)
+            guard let value = payload.thinkingCount, value > 0 else { return nil }
+            return value
+        }
+        return TurnBill(
+            turn: turn,
+            thinkingCount: thinking,
+            toolCount: callEvents.count,
+            failedCount: rows.filter(\.failed).count,
+            rows: rows,
+            seq: lastToolSeq,
+            startedAt: turnEvents.first?.ts ?? "",
+            endedAt: turnEvents.last?.ts ?? ""
+        )
+    }
+
+    /// 全部有工具调用的回合账单（按时间流位置升序）。
+    public static func bills(events: [LedgerEvent]) -> [TurnBill] {
+        var seen = Set<String>()
+        var turns: [String] = []
+        for event in events where event.type == .toolCall {
+            guard let turn = event.turn, !turn.isEmpty, !seen.contains(turn) else { continue }
+            seen.insert(turn)
+            turns.append(turn)
+        }
+        return turns.compactMap { bill(turn: $0, events: events) }.sorted { $0.seq < $1.seq }
+    }
+
+    private static func takeResult(
+        forCallSeq callSeq: Int64,
+        callID: String,
+        from pending: inout [LedgerEvent]
+    ) -> (LedgerEvent, ToolResultPayload)? {
+        if let index = pending.firstIndex(where: { $0.originSeq == callSeq }) {
+            let event = pending.remove(at: index)
+            return (event, ToolResultPayload(json: event.payload))
+        }
+        if !callID.isEmpty,
+           let index = pending.firstIndex(where: {
+               ToolResultPayload(json: $0.payload).callID == callID
+           }) {
+            let event = pending.remove(at: index)
+            return (event, ToolResultPayload(json: event.payload))
+        }
+        return nil
     }
 
     // MARK: - 卡
@@ -246,8 +383,8 @@ public enum ToolFeed {
         for message in messages {
             add(message.seq, 0, .message(message))
         }
-        for row in rows(events: events) {
-            add(row.seq, 1, .tool(row))
+        for bill in bills(events: events) {
+            add(bill.seq, 1, .bill(bill))
         }
         for approval in approvals {
             add(approval.requestedSeq, 2, .card(card(for: approval, events: events)))

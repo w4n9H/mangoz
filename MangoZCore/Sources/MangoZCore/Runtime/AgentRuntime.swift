@@ -22,6 +22,23 @@ public enum AgentRuntimeError: Error, Equatable, CustomStringConvertible {
     }
 }
 
+/// 回合内的实时进度（P3.8）：只做 UI 通知，不改落账 / 上下文 / 快照口径。
+/// 思考原文（`reasoningDelta`）只在内存里流过，**不落账、不进快照、不进历史**。
+public enum AgentProgress: Equatable, Sendable {
+    /// 开始一次模型请求（第 `step` 步；`思考 N 次` = 步数）
+    case stepStarted(turn: String, step: Int)
+    /// 模型思考（`reasoning_content`）增量
+    case reasoningDelta(turn: String, text: String)
+    /// 模型正文（`content`）增量
+    case textDelta(turn: String, text: String)
+    /// 一次工具调用已落账（`tool_call` / `tool_result` 或出卡）
+    case toolSettled(turn: String)
+    /// 回合收尾（正常回复 / 出卡即停 / 取消 / 失败；`reply == nil` 表示没有 assistant_message）
+    case finished(turn: String, reply: String?, pendingApproval: Bool)
+}
+
+public typealias AgentProgressHandler = @Sendable (AgentProgress) -> Void
+
 /// 手写 loop 回合（P3.4）：
 ///
 /// ```
@@ -78,6 +95,7 @@ public actor AgentRuntime {
     private let usageMeter: UsageMeter
     private let maxSteps: Int
     private let turnTimeout: TimeInterval
+    private let onProgress: AgentProgressHandler?
 
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -99,7 +117,8 @@ public actor AgentRuntime {
         approvalCenter: ApprovalCenter? = nil,
         usageMeter: UsageMeter? = nil,
         maxSteps: Int = AgentRuntime.defaultMaxSteps,
-        turnTimeout: TimeInterval = AgentRuntime.defaultTurnTimeout
+        turnTimeout: TimeInterval = AgentRuntime.defaultTurnTimeout,
+        onProgress: AgentProgressHandler? = nil
     ) {
         let reader = LedgerReader(log: EventLog(directory: AppPaths.ledgerDirectory(root: root)))
         let home = URL(fileURLWithPath: NSHomeDirectory())
@@ -135,6 +154,7 @@ public actor AgentRuntime {
         self.usageMeter = meter
         self.maxSteps = max(1, maxSteps)
         self.turnTimeout = turnTimeout
+        self.onProgress = onProgress
     }
 
     // MARK: - 回合
@@ -314,13 +334,22 @@ public actor AgentRuntime {
         let outgoingMessages = Self.materializeRequestMessages(
             context.messages, outgoing: outgoing, blobs: blobs
         )
-        return try await runLoop(
-            messages: outgoingMessages, toolWires: toolWires, route: route, sampling: sampling,
-            turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
-            ctxHash: context.hash, recalled: recalled,
-            toolSeqs: [], toolChars: 0, usage: TokenUsage(),
-            lastSignature: nil, repeatCount: 0, startedAt: clock.now()
-        )
+        do {
+            let result = try await runLoop(
+                messages: outgoingMessages, toolWires: toolWires, route: route, sampling: sampling,
+                turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
+                ctxHash: context.hash, recalled: recalled,
+                toolSeqs: [], toolChars: 0, usage: TokenUsage(),
+                lastSignature: nil, repeatCount: 0, startedAt: clock.now()
+            )
+            onProgress?(.finished(
+                turn: turn, reply: result.reply, pendingApproval: result.pendingApprovalID != nil
+            ))
+            return result
+        } catch {
+            onProgress?(.finished(turn: turn, reply: nil, pendingApproval: false))
+            throw error
+        }
     }
 
     /// 手写 loop 主体（`send` 与 `runApproved` 共用；调用前已完成装配 / 快照与首条消息准备）。
@@ -356,23 +385,35 @@ public actor AgentRuntime {
                 return try await finishTurn(
                     reply: "这件事我绕了 \(maxSteps) 步还没做完，先停。",
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
-                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+                    thinkingSteps: step
                 )
             }
             if clock.now().timeIntervalSince(startedAt) >= turnTimeout {
                 return try await finishTurn(
                     reply: "这件事超过 \(timeoutMinutes) 分钟了，先停。",
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
-                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+                    thinkingSteps: step
                 )
             }
             step += 1
+            onProgress?(.stepStarted(turn: turn, step: step))
 
             let request = ModelRequest(
                 model: route.model, messages: messages, stream: true,
                 thinking: route.thinking, sampling: sampling, tools: toolWires
             )
-            let response = try await model.stream(request) { _ in }
+            let progress = onProgress
+            let response = try await model.stream(
+                request,
+                onDelta: { delta in
+                    progress?(.textDelta(turn: turn, text: delta))
+                },
+                onReasoning: { piece in
+                    progress?(.reasoningDelta(turn: turn, text: piece))
+                }
+            )
             try Task.checkCancellation()
             usage.prompt += response.usage.prompt
             usage.completion += response.usage.completion
@@ -385,7 +426,8 @@ public actor AgentRuntime {
                 return try await finishTurn(
                     reply: reply,
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
-                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                    ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+                    thinkingSteps: step
                 )
             }
 
@@ -427,6 +469,7 @@ public actor AgentRuntime {
                             toolSeqs: &toolSeqs, toolChars: &toolChars,
                             messages: &messages
                         )
+                        onProgress?(.toolSettled(turn: turn))
                         if pending {
                             return pendingCardResult(
                                 turn: turn, userSeq: userSeq,
@@ -439,7 +482,8 @@ public actor AgentRuntime {
                         return try await finishTurn(
                             reply: wrapUp,
                             turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
-                            ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                            ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+                            thinkingSteps: step
                         )
                     }
                     try Task.checkCancellation()
@@ -450,7 +494,8 @@ public actor AgentRuntime {
                     return try await finishTurn(
                         reply: wrapUp,
                         turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
-                        ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                        ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+                        thinkingSteps: step
                     )
                 }
 
@@ -463,7 +508,8 @@ public actor AgentRuntime {
                     return try await finishTurn(
                         reply: wrap,
                         turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
-                        ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs
+                        ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+                        thinkingSteps: step
                     )
                 }
                 let execution = try await tools.execute(
@@ -475,6 +521,7 @@ public actor AgentRuntime {
                     toolSeqs: &toolSeqs, toolChars: &toolChars,
                     messages: &messages
                 )
+                onProgress?(.toolSettled(turn: turn))
                 if pending {
                     return pendingCardResult(
                         turn: turn, userSeq: userSeq,
@@ -559,7 +606,9 @@ public actor AgentRuntime {
             arguments: call.args, turn: turn, approvalSeq: approvalSeq
         )
         try Task.checkCancellation()
+        onProgress?(.toolSettled(turn: turn))
         if execution.status == .pendingApproval || execution.status == .pendingAnswer {
+            onProgress?(.finished(turn: turn, reply: nil, pendingApproval: true))
             return pendingCardResult(
                 turn: turn, userSeq: approvalSeq, snapshotSeq: snapshotEvent.seq,
                 ctxHash: context.hash, usage: TokenUsage(), approvalID: execution.approvalID
@@ -581,13 +630,22 @@ public actor AgentRuntime {
             execution.modelContent, remaining: Self.maxTurnToolChars
         )
         messages.append(ChatMessage(role: "tool", content: fed, toolCallID: call.callID))
-        return try await runLoop(
-            messages: messages, toolWires: toolWires, route: route, sampling: sampling,
-            turn: turn, userSeq: approvalSeq, snapshotSeq: snapshotEvent.seq,
-            ctxHash: context.hash, recalled: [],
-            toolSeqs: toolSeqs, toolChars: fed.count, usage: TokenUsage(),
-            lastSignature: nil, repeatCount: 0, startedAt: startedAt
-        )
+        do {
+            let result = try await runLoop(
+                messages: messages, toolWires: toolWires, route: route, sampling: sampling,
+                turn: turn, userSeq: approvalSeq, snapshotSeq: snapshotEvent.seq,
+                ctxHash: context.hash, recalled: [],
+                toolSeqs: toolSeqs, toolChars: fed.count, usage: TokenUsage(),
+                lastSignature: nil, repeatCount: 0, startedAt: startedAt
+            )
+            onProgress?(.finished(
+                turn: turn, reply: result.reply, pendingApproval: result.pendingApprovalID != nil
+            ))
+            return result
+        } catch {
+            onProgress?(.finished(turn: turn, reply: nil, pendingApproval: false))
+            throw error
+        }
     }
 
     // MARK: - 结果处理
@@ -693,7 +751,8 @@ public actor AgentRuntime {
         ctxHash: String,
         usage: TokenUsage,
         recalled: [RecallHit],
-        toolSeqs: [Int64]
+        toolSeqs: [Int64],
+        thinkingSteps: Int
     ) async throws -> TurnResult {
         try Task.checkCancellation()
         let assistantEvent = try await writer.appendAssistantMessage(
@@ -701,7 +760,8 @@ public actor AgentRuntime {
             ctxHash: ctxHash,
             usage: usage,
             turn: turn,
-            grounding: Self.groundingJSON(recalled: recalled, toolSeqs: toolSeqs)
+            grounding: Self.groundingJSON(recalled: recalled, toolSeqs: toolSeqs),
+            thinkingCount: thinkingSteps > 0 ? thinkingSteps : nil
         )
         try projector.apply(assistantEvent)
         _ = try? snapshots.prune(now: clock.now())

@@ -8,10 +8,10 @@ final class ToolFeedTests: XCTestCase {
 
     private func call(
         _ seq: Int64, _ callID: String, _ tool: String, _ args: JSONValue,
-        effect: Effect = .read, gate: GatePolicy = .auto
+        effect: Effect = .read, gate: GatePolicy = .auto, turn: String? = nil
     ) -> LedgerEvent {
         LedgerEvent(
-            seq: seq, ts: ts, type: .toolCall, source: .tool,
+            seq: seq, ts: ts, turn: turn, type: .toolCall, source: .tool,
             payload: ToolCallPayload(
                 callID: callID, tool: tool, args: args, effect: effect, gate: gate
             ).json
@@ -21,11 +21,12 @@ final class ToolFeedTests: XCTestCase {
     private func result(
         _ seq: Int64, _ callID: String, _ tool: String,
         status: ToolResultStatus, content: String = "", summary: String = "",
-        message: String? = nil, blob: BlobRef? = nil, approval: String? = nil
+        message: String? = nil, blob: BlobRef? = nil, approval: String? = nil,
+        turn: String? = nil
     ) -> LedgerEvent {
         let origin = seq - 1
         return LedgerEvent(
-            seq: seq, ts: ts, type: .toolResult, source: .tool, originSeq: origin,
+            seq: seq, ts: ts, turn: turn, type: .toolResult, source: .tool, originSeq: origin,
             payload: ToolResultPayload(
                 callID: callID, tool: tool, status: status,
                 content: content, summary: summary, message: message,
@@ -137,12 +138,12 @@ final class ToolFeedTests: XCTestCase {
     func testFeedInterleavesMessagesToolsAndCards() {
         let events = [
             LedgerEvent(
-                seq: 1, ts: "2026-12-19T10:00:00.000+08:00", type: .userMessage, source: .user,
+                seq: 1, ts: "2026-12-19T10:00:00.000+08:00", turn: "t1", type: .userMessage, source: .user,
                 payload: UserMessagePayload(text: "帮我写到外面", channel: "m").json
             ),
             call(2, "c1", "write", .object(["path": .string("../out.txt"), "content": .string("hi")]),
-                 effect: .write, gate: .confirm),
-            result(3, "c1", "write", status: .pendingApproval, summary: "写文件 · 工作区外", approval: "appr_1"),
+                 effect: .write, gate: .confirm, turn: "t1"),
+            result(3, "c1", "write", status: .pendingApproval, summary: "写文件 · 工作区外", approval: "appr_1", turn: "t1"),
             approvalEvent(
                 4, "appr_1", tool: "write", status: .requested,
                 title: "写文件 · 工作区外", lines: ["目标：../out.txt"],
@@ -154,7 +155,7 @@ final class ToolFeedTests: XCTestCase {
                 ts: "2026-12-19T10:03:20.000+08:00"
             ),
             LedgerEvent(
-                seq: 28, ts: "2026-12-19T10:03:21.000+08:00", type: .assistantMessage, source: .assistant,
+                seq: 28, ts: "2026-12-19T10:03:21.000+08:00", turn: "t2", type: .assistantMessage, source: .assistant,
                 payload: AssistantMessagePayload(text: "写好了。", ctxHash: "h").json
             ),
         ]
@@ -176,9 +177,12 @@ final class ToolFeedTests: XCTestCase {
         XCTAssertEqual(items.count, 4)
         guard case .message(let first) = items[0] else { return XCTFail("第 1 项应是消息") }
         XCTAssertEqual(first.seq, 1)
-        guard case .tool(let row) = items[1] else { return XCTFail("第 2 项应是工具折叠行") }
-        XCTAssertEqual(row.tool, "write")
-        XCTAssertEqual(row.status, .pendingApproval)
+        guard case .bill(let bill) = items[1] else { return XCTFail("第 2 项应是该回合的工作账单") }
+        XCTAssertEqual(bill.turn, "t1")
+        XCTAssertEqual(bill.toolCount, 1)
+        XCTAssertEqual(bill.rows.first?.tool, "write")
+        XCTAssertEqual(bill.rows.first?.status, .pendingApproval)
+        XCTAssertEqual(bill.seq, 3, "账单排在最后一个工具事件处")
         guard case .card(let card) = items[2] else { return XCTFail("第 3 项应是卡") }
         XCTAssertEqual(card.id, "appr_1")
         XCTAssertEqual(card.approval.status, "approved")
@@ -187,6 +191,74 @@ final class ToolFeedTests: XCTestCase {
         XCTAssertEqual(card.approval.receiptID, "rcpt_appr_1")
         guard case .message(let last) = items[3] else { return XCTFail("最后应是 assistant 消息") }
         XCTAssertEqual(last.seq, 28)
+    }
+
+    // MARK: - 工作账单（P3.8）
+
+    func testBillAggregatesTurnCountsAndInFlightRows() {
+        let events = [
+            LedgerEvent(
+                seq: 1, ts: ts, turn: "t1", type: .userMessage, source: .user,
+                payload: UserMessagePayload(text: "跑一下测试，挂了就修", channel: "m").json
+            ),
+            call(2, "c1", "read", .object(["path": .string("package.json")]), turn: "t1"),
+            result(3, "c1", "read", status: .ok, content: "{}", summary: "读了 42 行", turn: "t1"),
+            call(4, "c2", "shell.run", .object(["command": .string("npm test")]), turn: "t1"),
+            result(5, "c2", "shell.run", status: .error, content: "3 failing",
+                   summary: "exit 1", message: "3 个测试失败", turn: "t1"),
+            call(6, "c3", "read", .object(["path": .string("src/auth/session.ts")]), turn: "t1"),
+            call(7, "c4", "shell.run", .object(["command": .string("npm test")]), turn: "t1"),
+            result(8, "c4", "shell.run", status: .cancelled, content: "已停止", summary: "cancelled", turn: "t1"),
+            LedgerEvent(
+                seq: 9, ts: ts, turn: "t1", type: .assistantMessage, source: .assistant,
+                payload: AssistantMessagePayload(text: "修好了。", ctxHash: "h", thinkingCount: 4).json
+            ),
+            // 另一个回合：没有工具调用 → 不出账单
+            LedgerEvent(
+                seq: 10, ts: ts, turn: "t2", type: .assistantMessage, source: .assistant,
+                payload: AssistantMessagePayload(text: "嗯。", ctxHash: "h", thinkingCount: 1).json
+            ),
+        ]
+        let bill = ToolFeed.bill(turn: "t1", events: events)
+        XCTAssertEqual(bill?.turn, "t1")
+        XCTAssertEqual(bill?.toolCount, 4, "账本 tool_call 条数（含进行中 / 已取消）")
+        XCTAssertEqual(bill?.failedCount, 1, "cancelled 计调用不计失败")
+        XCTAssertEqual(bill?.thinkingCount, 4, "思考次数取 assistant_message.thinking_count")
+        XCTAssertEqual(bill?.seq, 8, "时间流排序 = 本回合最后一个工具事件 seq")
+        XCTAssertEqual(bill?.rows.count, 4)
+        XCTAssertEqual(bill?.rows[0].title, "读了 package.json · 42 行")
+        XCTAssertEqual(bill?.rows[1].failed, true)
+        XCTAssertEqual(bill?.rows[1].message, "3 个测试失败")
+        XCTAssertEqual(bill?.rows[2].title, "读了 src/auth/session.ts · 进行中")
+        XCTAssertEqual(bill?.rows[2].inFlight, true)
+        XCTAssertFalse(bill?.rows[2].failed ?? true)
+        XCTAssertTrue(bill?.rows[2].detailText.contains("src/auth/session.ts") ?? false, "进行中的行也能看参数")
+        XCTAssertEqual(bill?.rows[3].status, .cancelled)
+
+        XCTAssertNil(ToolFeed.bill(turn: "t2", events: events), "无工具调用回合不出工作行")
+        XCTAssertEqual(ToolFeed.bills(events: events).map(\.turn), ["t1"])
+    }
+
+    func testBillWithoutAssistantOrThinkingCountFallsBackToToolCountOnly() {
+        let events = [
+            call(1, "c1", "shell.run", .object(["command": .string("ls")]), turn: "t1"),
+            result(2, "c1", "shell.run", status: .ok, summary: "exit 0", turn: "t1"),
+        ]
+        let bill = ToolFeed.bill(turn: "t1", events: events)
+        XCTAssertEqual(bill?.toolCount, 1)
+        XCTAssertNil(bill?.thinkingCount, "出卡 / 取消 / 旧账本无 assistant_message → 无思考次数")
+        XCTAssertEqual(bill?.failedCount, 0)
+        XCTAssertEqual(bill?.rows.first?.inFlight, false)
+    }
+
+    func testAssistantMessageThinkingCountIsOptionalKey() {
+        let with = AssistantMessagePayload(text: "好", ctxHash: "h", thinkingCount: 2)
+        XCTAssertEqual(with.json["thinking_count"]?.intValue, 2)
+        XCTAssertEqual(AssistantMessagePayload(json: with.json).thinkingCount, 2)
+
+        let old = AssistantMessagePayload(text: "好", ctxHash: "h")
+        XCTAssertNil(old.json["thinking_count"], "不传则不写键（旧行字节不变）")
+        XCTAssertNil(AssistantMessagePayload(json: old.json).thinkingCount)
     }
 
     func testAskCardAndPendingSummary() {

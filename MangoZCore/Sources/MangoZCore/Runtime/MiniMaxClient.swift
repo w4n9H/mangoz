@@ -152,6 +152,15 @@ public struct MiniMaxClient: ModelClient {
         _ request: ModelRequest,
         onDelta: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> ModelResponse {
+        try await stream(request, onDelta: onDelta, onReasoning: { _ in })
+    }
+
+    /// P3.8：额外把 `reasoning_content` 增量回调给 `onReasoning`（思考原文只在内存，不落账 / 不进快照）。
+    public func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void,
+        onReasoning: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse {
         guard let key = resolvedKey() else {
             throw ModelClientError.missingKey
         }
@@ -161,7 +170,9 @@ public struct MiniMaxClient: ModelClient {
         for attempt in 0..<maxAttempts {
             try Task.checkCancellation()
             do {
-                return try await streamOnce(request, key: key, onDelta: onDelta)
+                return try await streamOnce(
+                    request, key: key, onDelta: onDelta, onReasoning: onReasoning
+                )
             } catch let error as ModelClientError {
                 guard error.isRetryableStreamFailure, attempt + 1 < maxAttempts else {
                     throw error
@@ -184,7 +195,8 @@ public struct MiniMaxClient: ModelClient {
     private func streamOnce(
         _ request: ModelRequest,
         key: String,
-        onDelta: @escaping @Sendable (String) -> Void
+        onDelta: @escaping @Sendable (String) -> Void,
+        onReasoning: @escaping @Sendable (String) -> Void
     ) async throws -> ModelResponse {
         var urlRequest = URLRequest(url: chatCompletionsURL)
         urlRequest.httpMethod = "POST"
@@ -250,6 +262,7 @@ public struct MiniMaxClient: ModelClient {
                     }
                     if let piece = delta.reasoning_content, !piece.isEmpty {
                         reasoning += piece
+                        onReasoning(piece)
                     }
                     for item in delta.tool_calls ?? [] {
                         let index = item.index ?? 0
