@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P3（工具与闸门：会动手的回合）
 
-> 状态：完成 · 设计 v1.8 · 2026-12-19（P3.1 ✅；P3.2 ✅；P3.3 ✅；P3.4 ✅；P3.5 ✅；P3.6 ✅；P3.7 ✅；**P3.4 拍板：手写 loop 步数上限默认 200（不照原定 12；`AgentRuntime.defaultMaxSteps` / `maxSteps` 可配），绕圈 3 次 / 10 分钟墙钟照旧**；**2026-12-19 拍板：`web.search` / `web.fetch` 改走 DeepSeek 独立 API，DeepSeek key 可选（设置窗录入），未配则请求 `tools` 不带这两个工具；对话 / 生图 / 语音仍 MiniMax 主线不动**；P3.7 已落：`ToolFeed` + `AppModel` 接新 loop / 审批与问询卡 / 停止 / 生图 / 工作区 / DeepSeek key，S / M / 设置窗 UI 与文档收尾）
+> 状态：完成 · 设计 v1.9 · 2026-12-20（P3.1 ✅；P3.2 ✅；P3.3 ✅；P3.4 ✅；P3.5 ✅；P3.6 ✅；P3.7 ✅；**2026-12-20 拍板（P3.8 设计 · 待实现）：M 不再内联逐条工具折叠行（长任务几十上百次调用会撑爆 360 pt 窄窗）——每回合只留一行工作行 `工作中...[思考 N 次][工具调用 M 次]`，点击开独立「工作账单」弹窗看明细；思考原文只在内存、仅本回合弹窗可见**；**P3.4 拍板：手写 loop 步数上限默认 200（不照原定 12；`AgentRuntime.defaultMaxSteps` / `maxSteps` 可配），绕圈 3 次 / 10 分钟墙钟照旧**；**2026-12-19 拍板：`web.search` / `web.fetch` 改走 DeepSeek 独立 API，DeepSeek key 可选（设置窗录入），未配则请求 `tools` 不带这两个工具；对话 / 生图 / 语音仍 MiniMax 主线不动**；P3.7 已落：`ToolFeed` + `AppModel` 接新 loop / 审批与问询卡 / 停止 / 生图 / 工作区 / DeepSeek key，S / M / 设置窗 UI 与文档收尾）
 > 前置：P0 v1.3（D4 手写 loop / D5 修订 / D6 异步卡 / D8 路由 / D9 纪律 / D10 输入）、P1（账本 / 投影 / 快照 / `ModelClient`）、P2（装配 / 召回 / 投影 / grounding）、P2a（`blobs/` / `ImageNormalizer` / 缺 blob 降级）、P2b（`ModelRoutes` / 思考编码 / 快照字段）；raw `[T]` 做事工具 v0.2、`[R]` Agent 运行时 v0.1；MangoX `[MX]` 生图实现；MangoY 闸门、本地工具与 DeepSeek Search/Fetch 客户端（`~/Code/mangoy/MangoYCore/Sources/MangoYCore/Agent/{PathGate,UrlGuard,LocalTools,ToolsClient,DeepSeekClient}.swift`）。
 > 定位：把 P1/P2/P2b 的「单次请求、只会说话」回合升级成「流式 + 手写 loop、会动手」的回合——工具注册表、四档 effect、五问闸门、异步审批 / 问询卡、**加上第 33 个工具 `generate_image`（MiniMax 生图）**；`web.search` / `web.fetch` 这 2 个联网工具走 DeepSeek 独立 Search & Fetch API（可选）。不改事件信封与 15 类枚举（`tool_call` / `tool_result` / `approval` 早在枚举里）；投影升 schema v3（+`approvals` / `pointers`）；不改任何旧行的字节。
 > 拍板建议（草案先按这个写）：① Q1 = 每轮 `tools` 只放常驻；12 个按需只在稳定层「工具约定」列名、不占 `tools`；② P3 只注册「现在真能执行」的工具（§4 表），`wake.schedule` 归 P4、`skill.load` 与修订 7 归 P6、连接器 3 归 P7、CU 2 不上线，`approve` 是闸门的卡、不是模型可调工具；③ 生图档位放设置窗（`system(config,key:"image")`，默认最快 `fast`），工具参数只有 `prompt`；④ 工作区 = 授权根（`system(config,key:"workspace")`，默认 `~/Desktop`、`~/Documents`、`~/Downloads` 中存在者）；⑤ 冒烟 / 真调生图花钱前再确认一次。
@@ -31,7 +31,7 @@
 - 请求层：`ModelClient` 加流式方法（不改 `complete` 协议形状）；`MiniMaxClient` SSE + `tools` 字段 + `tool_calls` 分片累积 + `reasoning_content` + 重试；`ChatMessage` 扩 `tool_calls` / `tool_call_id` / `reasoning`（**仅内存**，不写快照 / 账本）。
 - `AgentRuntime` 多步 loop + `runApproved` 新回合 + `cancelCurrentTurn()`；`ContextAssembler` 稳定层加「工具约定」块、每轮层加「最近的工具结果」与「挂着的卡」摘要；`grounding` 增 `tool_seqs`。
 - 账本 / 投影：`ToolCallPayload` / `ToolResultPayload` / `ApprovalPayload` / `UserMessagePayload.askId` / `system(config, key:"image"|"workspace")`；schema v3 `approvals` / `pointers` + `meta.image` / `meta.workspace`。
-- App：S「等你确认」一行；M 工具折叠行 / 审批卡 / 问询卡 / 生图缩略图 / 停止按钮；设置窗「DeepSeek API key（联网用，可选）」区 + 「生图」行 + 「工作区」行（加 / 移目录）；`AppModel` 接线（DeepSeek key 只读有无 / 保存 / 清除）。
+- App：S「等你确认」一行；M 每回合一行工作行（`工作中...[思考 N 次][工具调用 M 次]`，点击开独立「工作账单」弹窗：摘要 / 思考原文 / 工具调用明细 / 只看失败 / 生图缩略图）/ 审批卡 / 问询卡 / 停止按钮；设置窗「DeepSeek API key（联网用，可选）」区 + 「生图」行 + 「工作区」行（加 / 移目录）；`AppModel` 接线（DeepSeek key 只读有无 / 保存 / 清除）。
 - 文档：本文档、P0 口径同步（非目标 / D4 / D8 / Q7 / §4 P3 行 / §7 生图行）、README。
 
 **不做**：
@@ -67,7 +67,7 @@ MangoZCore/Sources/
       ModelClient.swift       改：ModelRequest 加 tools；ModelResponse 加 toolCalls；ModelToolCall；ChatMessage 扩 toolCallID / toolCalls / reasoning（P3.2 ✅）
       MiniMaxClient.swift     改：stream(_:onDelta:)（SSE）+ SSEChunkChannel（空闲 60 s / 请求 300 s / StreamRetryPolicy）；tools 编码；tool_calls / reasoning_content 解析（P3.2 ✅）
       SSEParser.swift         新增：SSE 行解析（data: / [DONE] / 注释 / 空行 / 多行 data / 字节缓冲）（P3.2 ✅）
-      AgentRuntime.swift      改：≤200 步手写 loop（`stream`）、绕圈检测、批调度（只读 ≤4 / 写串行）、取消（`cancelCurrentTurn`）、runApproved(approvalID) 留 P3.5
+      AgentRuntime.swift      改：≤200 步手写 loop（`stream`）、绕圈检测、批调度（只读 ≤4 / 写串行）、取消（`cancelCurrentTurn`）、runApproved(approvalID) 留 P3.5；P3.8 加可选 `onProgress` 回调（步开始 / 思考·正文增量 / 工具落账）
       ApprovalCenter.swift    新增：actor；approve / ask 两类卡；30 min 到期；幂等；answer / expire；启动补过期
       UsageMeter.swift        新增：actor；按天 / 周计数（ask 2/天 先接；自醒 5/天、修订 3/周 留给 P4/P6）
       ContextAssembler.swift  改：稳定层「工具约定」块 + 每轮层「最近的工具结果」「挂着的卡」（+ blocks 增 tools / recent）
@@ -80,10 +80,13 @@ MangoZCore/Sources/
     Projection/
       Schema.swift            改：v3（approvals / pointers 两表 + ALTER 不用改旧表）
       Projector.swift         改：折 approval / tool_result(pointer, receipt) / meta.image / meta.workspace
+      ToolFeed.swift          新增（P3.7）：rows / items / card / pendingSummary；P3.8 加按回合汇总 `bill(turn:events:)`（思考次数 / 工具调用数 / 失败数 / 该回合明细）
 mangoz/
   SView.swift                 改：回复行下 / 输入行上「等你确认 · <动作> · 去看」
-  MView.swift                 改：工具折叠行、审批卡、问询卡、生图缩略图、停止按钮（isWriting 时）
-  AppModel.swift              改：pendingCards / 卡操作（approve/reject/answer）、stop()、imageQuality、workspaceRoots、deepSeekKeyConfigured / saveDeepSeekKey / clearDeepSeekKey
+  MView.swift                 改：每回合一行工作行（`工作中...[思考 N 次][工具调用 M 次]`，点击开「工作账单」）、审批卡、问询卡、停止按钮（isWriting 时）
+  WorkBillWindow.swift        新增（P3.8）：独立「工作账单」弹窗（NSWindow 单实例复用，不内嵌、不撑高 M）
+  WorkBillView.swift          新增（P3.8）：账单内容（摘要 + 思考原文 + 全部 / 只看失败 + 可滚动调用明细，行内展开 args / 结果、blob 缩略图）
+  AppModel.swift              改：pendingCards / 卡操作（approve/reject/answer）、stop()、imageQuality、workspaceRoots、deepSeekKeyConfigured / saveDeepSeekKey / clearDeepSeekKey；P3.8 加 liveActivity（当前回合实时思考次数 / 工具调用数 / 思考原文，只在内存）
   SettingsView.swift          改：加「DeepSeek API key（可选）」区、「生图」行（最快/最好 + 单价）与「工作区」行（根列表 + 加入 / 移除）
   SettingsWindow.swift        改：内容高度随行数（460 宽 × 内容自然高，夹 600–760；P3.7 实机核）
 MangoZCore/Tests/MangoZCoreTests/
@@ -179,6 +182,7 @@ MangoZCore/Tests/MangoZCoreTests/
 - 多轮回传形状：assistant 带 `{role:"assistant", content:"", tool_calls:[{id, type:"function", function:{name, arguments}}], reasoning_content?}` + 每条 `{role:"tool", tool_call_id:"…", content:"…"}`。§13.2 探针已确认可原样回传；`ChatMessage.toolCallID / toolCalls / reasoning` 只在请求回传与内存里用，**Codable 只写旧键（role / content / image）**，不进快照 / 账本。
 - 重试（`StreamRetryPolicy`，P3.2 已落）：429 / 5xx / 断流（EOF 无 `finish_reason` 且无 `[DONE]`）/ 流空闲 60 s / 请求 300 s / 网络错 → 退避 1 s → 2 s（`backoff=[1,2,4]`、`maxRetries:2`，最多 3 次尝试；`sleep` 可注入）；401 / 其它 4xx / `base_resp` 错 / `invalidResponse` / 空回复 / 模型目录校验错不重试。每次尝试一个 `SSEChunkChannel`（URLSessionDataDelegate）：等响应头用请求超时，每个 chunk 取 `min(idle, remaining)`，`[DONE]` / EOF 后取消会话。若某次已回调过 `onDelta` 再断流，重试会再次送完整增量：**最终以 `ModelResponse.text` 为准**（P3.4 落账 / P3.7 气泡用最终值覆盖草稿，`onDelta` 只做即时预览）。
 - 快照：仍是**回合起点**那份（P2 口径）；`SnapshotDocument` 可选加 `tools_digest`（nil 不写键）。loop 内追加的消息由账本 `tool_call` / `tool_result` 按 seq 还原，快照不膨胀。
+- 实时进度（P3.8，设计 · 待实现）：`AgentRuntime` 新增可选 `onProgress: (@Sendable (AgentProgress) async -> Void)?`（`send` / `runApproved` 可传入；默认 nil，不影响无 UI 调用）——步开始（`stepStarted`）→ 模型 `stream` 的 `reasoning` / 正文增量（`onDelta` 不再被丢弃；节流后回调）→ 每次 `tool_call` / `tool_result` 落账后（`toolSettled`）→ 回合收尾（`finished`）；`AppModel` 据此更新 `liveActivity`（本回合思考次数 / 工具调用数 / 思考原文，全部只在内存）并即时 `refreshFromProjection()` 让账单明细跟上。`onProgress` 只做通知，不改落账 / 上下文 / 快照口径。
 
 ### 6.2 loop（`AgentRuntime.runTurn` 升级）
 
@@ -293,7 +297,7 @@ baseURL、key 与对话同一套：`https://api.minimaxi.com/v1`、Keychain `app
 3. `ImageNormalizer.inspect(data)` 验图（魔数 + 像素尺寸）→ `BlobStore.put(data:mime:)` 落 `blobs/<sha256>`（内容寻址，同图自然去重）。
 4. `tool_result`：`status:"ok"`、`tool:"generate_image"`、`summary:"画好一张图 · 1024×1024"`、`blob:{sha256,bytes,mime}`、`meta:{quality, width, height, price_cny}`、`content`（给模型的那一行）= `图已存好 · 1024×1024 · blob 9c2f…（图不在上下文里）` —— **base64 不进上下文、不进账本、不进快照**。
 5. `UsageMeter` 记 1 张（`tryConsume("generate_image")`）+ 人民币金额（`recordSpend` 按自然日累加，`spent` 可读；不做硬限额：每张都要你点批准）。
-6. M 显示：这条工具行渲染 `blob` 缩略图 + 「画好一张图 · 1024×1024 · 最快 image-01」；blob 被删显示「缺 blob」；点开原图留 P5。
+6. M 显示：图片在该回合「工作账单」弹窗（P3.8）对应工具行渲染 `blob` 缩略图 + 「画好一张图 · 1024×1024」；blob 被删显示「缺 blob」；点开原图留 P5。
 
 ### 8.4 错误 → 说的话
 
@@ -316,8 +320,15 @@ baseURL、key 与对话同一套：`https://api.minimaxi.com/v1`、Keychain `app
 
 - **S 小窗**：在回复行下、输入行上加一条（仅当有未决卡）：`等你确认 · <动作一句话> · 去看`；点「去看」展开 M 并滚到最早到期的卡；多张时后缀「还有 N 件」。S 上不放批准 / 拒绝按钮（卡片操作只在 M）。
 - **M 面板**：
-  - **工具折叠行**：每次 `tool_call` 一行 10.5 pt 灰字（如「读了 README.md · 120 行」「搜了 3 个文件」「跑了 ls -la」「画好一张图 · 1024×1024」），可点开看 args / 结果摘要（`tool_result.content`，长文折叠）；失败 / denied / timeout 用琥珀色一句话（`message`）；带 `blob` 的行在下方出缩略图（复用 P2a 的 blob 加载 + 缺 blob 降级）。
-  - **审批卡**（状态只读投影 `approvals`）：标题「等你确认 · <动作>/<工具>」；预览行（`preview.lines` 逐行）+ 副作用 + 「30 分钟，过了默认拒」；按钮「批准」「拒绝」「放着不管（不管就过期）」；点完卡变结论（已批准 hh:mm / 已拒绝 / 过期未批）——不本地乐观改，等投影刷新；批准后等新回合回话。
+  - **工作行（P3.8，替代原逐条工具折叠行）**：M 时间流不再逐条列出 `tool_call` / `tool_result`（长程任务几十上百次调用会直接撑爆 360 pt 窄窗）。每个有工具调用的回合只留一行等宽小字（单行，超宽截断，浅灰、不抢正文）：
+    - 进行中：`工作中...[思考 N 次][工具调用 M 次]`（`工作中...` 灰字，可带脉动点；`[思考 N 次]` = 本回合发起的模型请求步数，`[工具调用 M 次]` = 本回合已落账 `tool_call` 数；随 `onProgress` 实时递增）；无工具调用的回合不出行。
+    - 结束：同一行收口为 `做完了 [思考 N 次][工具调用 M 次]`（有失败 / 拒绝 / 超时加琥珀 `[失败 K]`）；仍可点击。
+    - 口径：`[思考 N 次]` 最终计数落 `assistant_message` 可选键 `thinking_count`（旧行缺省、旧字节不动）；出卡即停 / 取消等无 `assistant_message` 的回合，本会话内用内存计数，重启后只显示 `[工具调用 M 次]`。`[工具调用 M 次]` / `[失败 K]` 按 `turn` 从账本聚合（`tool_call` / `tool_result`，失败 = `error / denied / timeout`；`cancelled` 计入调用数、不计失败）。
+    - 点击行为：不内联展开，打开「工作账单」弹窗。
+  - **工作账单弹窗（P3.8，独立窗口）**：`WorkBillWindow`（独立 `NSWindow`，单实例复用，不内嵌、不撑高 M；关掉即隐藏；`PanelController` 持有）：标题「工作账单」，顶部摘要（`思考 N 次 · 工具调用 M 次 · 失败 K` + 回合时间），正文分两段：
+    - **思考原文**（仅本回合内存 `liveReasoning`：不落账 / 不进快照 / 不写历史，重启或下一回合即无；无内容整段隐藏；等宽 11 pt 灰框、只读、可滚动）。
+    - **工具调用明细**：该回合 `ToolFeed.rows` 过滤后一次调用一行（`读了 package.json · 42 行`、`跑了 npm test · exit 1 · 3 个失败`；已落 `tool_call` 还没结果的显示「… · 进行中」），失败 / denied / timeout 琥珀色 + `message`；点某行展开 `detailText`（args + 结果，长文折叠、可选中复制）；带 `blob` 的行出缩略图（复用 `MessageBlobView`，缺 blob 降级）；长任务列表 `LazyVStack` 懒加载 + 滚动，顶部切「全部 / 只看失败」；运行中打开随账本刷新实时长出。窗口默认 420×520，夹 360×320 – 560×720，居中（M 打开时贴 M 左侧）。
+  - **审批卡**（状态只读投影 `approvals`）：标题「等你确认 · <动作>/<工具>」；预览行（`preview.lines` 逐行）+ 副作用 + 「30 分钟，过了默认拒」；按钮「批准」「拒绝」「放着不管（不管就过期）」；点完卡变结论（已批准 hh:mm / 已拒绝 / 过期未批）——不本地乐观改，等投影刷新；批准后等新回合回话。**审批卡 / 问询卡始终直接插在 M 时间流里，不藏进工作账单弹窗**（要当场点）。
   - **问询卡**：问题 + 选项按钮（点一个 → 发 `user_message(text=选项, ans:{ask_id})`）或开放输入（点一下把焦点放输入框并记 `ask_id`，下一条发的消息带 `ans`）；过期 / 已回答只读展示。
   - **停止按钮**：`isWriting` 时输入条发送钮左侧「■」→ `AppModel.stop()` → `runtime.cancelCurrentTurn()`；状态回到 idle，账本按 §6.2 收尾。
 - **设置窗**：加三块（沿用 P2b 的行样式：宽 58 标签 + 控件）——
@@ -325,7 +336,7 @@ baseURL、key 与对话同一套：`https://api.minimaxi.com/v1`、Keychain `app
   - 「生图」：下拉两项 `最快 image-01 · ¥0.025/张` / `最好 H3 · ¥0.143/张`；改动即 `system(config,key:"image")`（乐观更新 + 失败回滚，同 `setRoute`）；底注补一句「生图按张计费，每次都会先问你」。
   - 「工作区」：当前根列表（一行一个，带「×」移除）+「＋ 加入目录…」（`NSOpenPanel` 选目录）；改动写 `system(config,key:"workspace")`；至少保留 0 个（0 个 = 所有写都要确认 / 读全 denied，不崩）。
   - 窗口内容高 364 → 随内容自然高夹 600–760（460 宽不变；五块：MiniMax key → DeepSeek key → 模型与思考 → 生图 → 工作区）；实机行对齐 / 不挤以 P3.7 手测截图核。
-- 不新增窗口；M 不加来源按钮 / 回看（P5）。
+- 不新增主窗口；P3.8 只加一个独立「工作账单」弹窗（`NSWindow`，单实例复用）；M 不加来源按钮 / 回看（P5）。
 
 ## 11. 分步与状态
 
@@ -338,6 +349,7 @@ baseURL、key 与对话同一套：`https://api.minimaxi.com/v1`、Keychain `app
 | P3.5 | 异步卡 Core：`ApprovalCenter`（actor：审批 / 问询卡统一 `approval` 协议 `approve` / `reject` / `answer` / `expire`，幂等重复批准不重写事件，`pendingCards`；30 min 定时 `startExpiryTimer` + 启动 / 重建 `reconcileExpired` 扫投影补写 `approval(expired)` 并 `originSeq = requestedSeq`；`hasExecuted` 查非 pending `tool_result`；`recentlyRejected` 同 `tool + 确定性 args` sha256 24 h 拒绝记忆；`askAlreadyToday` 同日同题去重；`receiptID = "rcpt_" + approvalID`）；`AgentRuntime.runApproved(approvalID:) -> TurnResult?`（新 turn，新 `tool_call` / `context_snapshot` 的 `originSeq = 批准事件 seq`；重新校参数 + 硬边界；已执行 / 已取消返回 nil 不执行；`ToolExecutor.executeApproved` 跳过确认卡实际执行 write / edit / trash（`trashItem`）/ shell.run / job.start（真起后台任务）→ `tool_result(approval, receipt_id, ok|error|timeout|cancelled)`；执行后把 assistant(tool_calls) + `role:"tool"` 喂回模型，同一套 ≤ 200 步 loop 说一句带回执的话；取消 / 模型失败不写半条 assistant）；`ask` 执行体（`UsageMeter` 2 次/天 + 同日同 `question` 不重问 → `budget_exceeded`；`approval(tool:"ask", preview{title:question, lines:options, effect:"ask"})`；`tool_result(pending_answer)` + `approval(requested)` 即停）；`AgentRuntime.send(answeringAsk:)`（`user_message.ask_id` → `approval(answered)`；`ContextAssembler` 每轮层加 `【你回答的问题】<question> → <answer>`；过期卡回答不再标 answered / 不进上下文）；`ToolRunning.executeApproved` 默认回退；测试 `ApprovalTests` 6（31 min 启动补过期不执行 / 定时器补过期 / 批准一次 + 回执 + 模型带回执请求形状 / 重复批准与重启重放不执行 / 拒绝 24 h 记忆 + 过期可重提 / 取消时已完成执行不重跑 / 批准后模型失败不留半条）+ `AskTests` 3（出卡 + 回答进下一轮上下文 / 2 次每天 + 同题去重 + 跨日重置 / 过期不回答且同题不重问）；61 s 流空闲重试沿用 `MiniMaxClientTests.testStreamIdleTimeoutRetries` | ✅ 2026-12-19 |
 | P3.6 | 生图执行体：`ImageGenTool.swift`（`GeneratedImage` / `ImageGenError`：两档两接口——`fast` `POST /v1/image_generation` `image-01` 请求体仅 `{model,prompt,response_format:"base64"}`（无 `area`）、取 `data.image_base64` 数组第一段并兼容老逗号串、HTTP 200 `base_resp.status_code != 0` 为错；`best` `POST /v1/images/generations` `MiniMax-H3-Image` 请求体 `{model,prompt,response_format:"b64_json",aspect_ratio:"1:1",area:"1K",disable_prompt_enhanced:true}`、取 `data[0].b64_json`、HTTP 200 `data[].error{code,message}` 为错；请求超时 `serverTimeout + 20`（fast 140 s / best 620 s）、**不重试**；错误归类 401 key 没通过校验 / 402 余额不够 / 400·422 `tool_invalid_args` 服务端 message / 2013 模型名配错 / 超时·断流 `timeout`·`net`「可能已经画完并计费，别自动重试」/ 空·坏 base64·非图 `tool_failed`；`ImageNormalizer.inspect` 验图）；`ToolExecutor`（`generate_image` 未批准出卡：`title`「生图 · 最快 image-01」/「生图 · 最好 H3」、`lines` [prompt, `1K · 1:1`, 档位 + 单价「本次 ¥…」]、`effect:"external"`、note「调用 MiniMax 生图，按张计费，不可撤回」；批准后读 `meta.image` 定档位 → 请求 → `BlobStore.put` 落 `blobs/<sha256>` → `tool_result(ok, summary "画好一张图 · W×H", blob, meta{quality,width,height,price_cny}, content "图已存好 · W×H · blob <sha8>…（图不在上下文里）")`，base64 不进上下文 / 账本 / 快照；失败不落盘；`UsageMeter.recordSpend` 按自然日记 1 张 + 金额，不设上限）；`AgentRuntime` 默认 `ToolExecutor` 传同一 `BlobStore(root:)`；测试 `ImageGenToolTests` 15 例（两档请求体逐字段 / 两套错误体 / 2013 / 超时·断流不重试 / 空·坏 base64·非图 / 确认卡预览 / 批准后 fast 全链路 blob + 回执 + meta + 无 base64 入账 / best 档位从 `meta.image` / 失败不落盘不记账）；两档真 key 形状已在 §13.4 验过（P3.6 不再真调，只 mock 单测 + blob/回执） | ✅ 2026-12-19 |
 | P3.7 | UI 与收尾：`ToolFeed`（`Projection/ToolFeed.swift`：`rows` 折叠行标题口径 / `items` 按 seq 交错消息·工具行·卡 / `card` requestedAt·decidedAt / `pendingSummary` 最早到期）；`AppModel` 接线（boot 共享 `ApprovalCenter` 给 `AgentRuntime` + `reconcileExpired` + `startExpiryTimer(60)` + 10 s 有未决卡时扫过期重读投影；`send` 改接新 loop 支持 `answeringAsk`、`stop` → `cancelCurrentTurn`（`.cancelled` 回 idle）；`approve` → `runApproved` / `reject` / `answerAsk`；`setImageQuality` / `setWorkspaceRoots` 乐观更新 + 失败回滚；`saveDeepSeekKey` / `clearDeepSeekKey` 只碰 `DeepSeekKeychain`（DEBUG `MANGOZ_SKIP_KEYCHAIN=1`）；`refreshFromProjection` 同步 approvals / feedEvents / imageQuality / workspaceRoots；`focusCardID` / `focusCardTick`；DEBUG `MANGOZ_APPROVAL_TTL` 缩时）；S「等你确认 · <title> · 去看」（「还有 N 件」，不放批准 / 拒绝）；M 工具折叠行（展开 args + content、失败琥珀 `message`、blob 缩略图复用 `MessageBlobView`）/ 审批卡（请求态 + 已批准·已拒绝·过期未批只读结论）/ 问询卡（选项 / 自己写 + `ask_id`）/ 停止钮；`PanelController.openM(focusCardID:)` 滚到卡；设置窗五块（DeepSeek key / 生图 / 工作区 + 原有两块）与动态高度；测试 `ToolFeedTests` 6 例；实机手测（§12，待点验）+ README 同步 | ✅ 2026-12-19 |
+| P3.8 | M 工作行 + 工作账单弹窗（**设计已定 · 待实现**，规格见 §10）：`AgentRuntime` 可选 `onProgress`（`stepStarted` / `reasoning`·正文增量节流 / `toolSettled` / `finished`，`onDelta` 不再丢弃）；`AppModel` `liveActivity`（当前回合思考次数 / 工具调用数 / 思考原文，只在内存）+ 回合账单；`ToolFeed.bill(turn:events:)`（按 `turn` 汇总工具调用数 / 失败数 / 明细；思考次数取 `assistant_message.thinking_count`，运行中用实时计数）；`assistant_message` 增可选键 `thinking_count`（旧行缺省、旧字节不动）；`MView` 去掉内联工具折叠行，改每回合一行工作行（`工作中...[思考 N 次][工具调用 M 次]` → 结束 `做完了…`，点击开弹窗）；`WorkBillWindow` + `WorkBillView`（独立窗：摘要 + 思考原文 + 全部 / 只看失败 + 可滚动明细，行内展开 args / 结果，blob 缩略图）；审批卡 / 问询卡仍内联时间流；测试 `ToolFeedTests` 扩账单汇总；手测 §12 第 11 项 | 📝 2026-12-20（文档已定，代码待落） |
 
 ## 12. 门禁与手测
 
@@ -357,17 +369,19 @@ baseURL、key 与对话同一套：`https://api.minimaxi.com/v1`、Keychain `app
 - `SSEParserTests` / `MiniMaxClientTests`（P3.2，已绿）：SSE 单块 / 多事件 / 逐字节劈 UTF-8 与 CRLF / 注释与其他字段忽略 / 多行 data / finish 冲尾 / `[DONE]`；流请求体（`stream:true` + `stream_options.include_usage:true` + tools + `tool_choice:"auto"` + assistant `tool_calls` / `reasoning_content` + `tool_call_id`）；content / reasoning / tool_calls 分片累积（name 拼接、arguments 拼接）、usage 取 `choices:[]` 末块；429 重试一次成功（延迟 [1]）、5xx 耗尽（请求 3 次，延迟 [1,2]）、401 不重试（1 次）、断流重试与耗尽、流空闲超时（0.05 s 卡住 → 重试）、`base_resp` 错不重试、空回复不重试、无 key 不发请求；`ChatMessage` Codable 只写旧键。
 
 - `ToolFeedTests`（P3.7 已绿，6 例）：折叠行标题（`read` → 「读了 README.md · 120 行」/ `shell.run` → 「跑了 ls -la」/ `glob` → 「找了 *.swift · 找到 3 个文件」；`generate_image` 成功「画好一张图 · 1024×1024」带 blob、pending 用 summary「生图 · 最快 image-01」+ `isPending` + `approvalID`）；失败 / denied 行 `failed` + `message`；`items` 交错（msg seq1 → pending tool 行 → 卡 seq4 → assistant seq28；卡 requestedAt / decidedAt hh:mm / receipt）；问询卡 + `pendingSummary`（count / title / earliestID）；多张时取 `expires_at` 最早且不计已决。
+- `ToolFeedTests` 扩（P3.8 待落）：`bill(turn:events:)` 按 `turn` 汇总（`tool_call` 数、失败数、`assistant_message.thinking_count` 优先，旧行缺省只给工具数；无工具调用回合返回 nil；`cancelled` 计调用不计失败）；已落 `tool_call` 未出结果的明细行标「进行中」；`AppModel` 实时计数推进（`onProgress` 步开始 +1 思考、工具落账 +1 调用；`liveActivity` 回合结束清空）。
 - **手测（P3.7，DEBUG 包 + 临时 `MANGOZ_HOME` + `MANGOZ_SKIP_KEYCHAIN=1`；真钱动作先征得同意）**：P3.7 代码 / DEBUG 包已就绪（`GATE GREEN`）；以下实机项待用户点验：
-1. ⏳ 只读自动：问「看下 README 里怎么跑门禁」→ 只读工具自动执行，M 出折叠行；账本 `tool_call` / `tool_result(ok)`。
+1. ⏳ 只读自动：问「看下 README 里怎么跑门禁」→ 只读工具自动执行，M 出工作行（点开「工作账单」见折叠行）；账本 `tool_call` / `tool_result(ok)`。
 2. ⏳ 写 / 删卡：让她改工作区外文件、`trash` 一个工作区内文件 → S 出「等你确认…」→ M 出卡 → 批准 → 执行 + 回执；盘上结果对。
 3. ⏳ 过期：出卡后不点（或 DEBUG `MANGOZ_APPROVAL_TTL=15` 缩时，约 10 s 内轮询补过期）→ 卡变「过期未批」、`approval(expired)`、无副作用。
 4. ⏳ 拒绝：点拒绝 → `approval(rejected)`、无副作用。
 5. ⏳ 问询：要她问一句 → 问询卡 → 选 / 答 → 下一轮带问题与答案。
 6. ⏳ 取消：慢响应时点停止 → 状态回 idle、账本无 done / 半条回复。
-7. ⏳ 生图（两档真调形状已在 §13.4 验过；手测走 mock / 若真点一次，先确认再花）：设置窗选「最快」→「画一只橘猫」→ 确认卡显示 `¥0.025/张` → 批准 → M 出缩略图 + 「画好一张图 · 1024×1024」；切「最好」（H3 ¥0.143）核预览文案。
+7. ⏳ 生图（两档真调形状已在 §13.4 验过；手测走 mock / 若真点一次，先确认再花）：设置窗选「最快」→「画一只橘猫」→ 确认卡显示 `¥0.025/张` → 批准 → 「工作账单」弹窗对应行出缩略图 + 「画好一张图 · 1024×1024」；切「最好」（H3 ¥0.143）核预览文案。
 8. ⏳ 设置持久化：重启同一 `MANGOZ_HOME`，生图档位 / 工作区根回读一致（`meta.image` / `meta.workspace`）。
 9. ⏳ 设置窗 DeepSeek key：未配时问她「搜一下…」→ 请求 `tools` 16 项、没有 `web.search` / `web.fetch`；保存 DeepSeek key → 下一回合 `tools` 18 项、能搜到并读网页（设置窗显示「已配 · 联网工具可用」）；清除 → 下一回合回 16 项；重启后按 Keychain 有无恢复；key 不进账本 / 快照。
 10. ⚠️ 未手测、单测覆盖：symlink 逃逸、200 步 / 绕圈收口、只读并发度、鉴权 401/402/422/2013 文案、合盖过期补账。
+11. ⏳ 工作行 / 工作账单（P3.8，待实现）：让她做一件要多次工具调用的事 → M 里只有一行 `工作中...[思考 N 次][工具调用 M 次]` 且数字随步数上涨，时间流不被工具行撑长；点它 → 独立「工作账单」窗（可滚、失败琥珀、点行看 args / 结果、思考原文在顶部、切「只看失败」）；跑完行变 `做完了 [思考 N 次][工具调用 M 次]`；审批 / 问询卡仍在 M 时间流里；重启后旧回合账单仍可打开（只显示工具调用数 / 明细）。
 
 ## 13. P3 探针读数（P3.1 2026-12-18 + DeepSeek 2026-12-19）
 
@@ -424,4 +438,5 @@ baseURL、key 与对话同一套：`https://api.minimaxi.com/v1`、Keychain `app
 - **历史不回填工具全文**：最近 10 轮只带摘要（≤ 1 行）+ 账本可查；P5 回看再展开。
 - **设置窗变高已落（P3.7）**：364 → 内容自然高（460 宽；五块：MiniMax key / DeepSeek key / 模型与思考 / 生图 / 工作区），窗口高度夹 600–760；实机行对齐 / 不挤以用户手测截图为准。
 - **P3.7 口径与边界（UI 与收尾）**：`ToolFeed`（`Projection/ToolFeed.swift`，纯函数）：`rows` 由 `tool_call` + `tool_result` 折折叠行（标题：read「读了 <path> · N 行」、glob「找了 <pattern> · summary」、grep「搜了 <pattern> · summary」、write/edit/trash、shell.run「跑了 <command>」、web.search「搜了 <query> · summary」、generate_image「画好一张图 · W×H」；出卡那步用 `summary` 卡标题；`failed` = error / denied / timeout 用 `message` 琥珀；`detailText` = args + content；带 `blob`）；`items` 按 seq 交错（同 seq 消息 → 工具行 → 卡；pending 工具行核心保留，M 视图隐藏只由卡表达，批准执行后新 `tool_result(ok)` 出正常折叠行）；`card` 取 `approval` 事件 ts 出 `requestedAt` / `decidedAt`（hh:mm）；`pendingSummary` 取 `requested` 中 `expires_at` 最早者 + count。`AppModel`：boot 建共享 `ApprovalCenter` 传给 `AgentRuntime`（DEBUG `MANGOZ_APPROVAL_TTL` 可缩时），`reconcileExpired` + `startExpiryTimer(60)` + 10 s 轮询（有未决卡时先 `reconcileExpired` 再 `refreshFromProjection`）；`send` 走新 loop（返回 `TurnResult` 忽略，出卡即停也清草稿；`answeringAsk` 带 `ask_id`）；`stop` → `runtime.cancelCurrentTurn()`，`.cancelled` 回 idle 不显示 failed（已落 `user_message` 时返回 true 清草稿）；`approve` → `center.approve` → 刷新 → `runApproved`（`.writing` → `.idle`；`AgentRuntimeError` / `ApprovalCenterError` / `ModelClientError` 分别映射）；`reject` 只写拒绝不请求模型；`answerAsk` → `send(answeringAsk:)`；`setImageQuality` / `setWorkspaceRoots` → `system(config,key:"image"|"workspace")` 乐观更新 + 失败回滚；`saveDeepSeekKey` / `clearDeepSeekKey` 只碰 `DeepSeekKeychain`（不写账本 / 快照；DEBUG `MANGOZ_SKIP_KEYCHAIN=1` 走内存态）；`refreshFromProjection` 同步 `approvals` / `feedEvents`（`reader.readAll()` 全量读）/ `imageQuality` / `workspaceRoots`；`focusCardID` / `focusCardTick` 给 S「去看」；`pendingSummary` 计算属性。UI：S 在回复下 / 输入上出「等你确认 · <title> · 去看」（多张「还有 N - 1 件」，不放批准 / 拒绝）→ `PanelController.openM(focusCardID:)` 打开 M 并滚到最早到期的卡（不 `requestInputFocus`，避免被滚回底部）；M 折叠行可展开详情（失败行琥珀 `message` + 「看详情」；缩略图复用 `MessageBlobView` 缺 blob 降级）；审批卡请求态白底琥珀边（tag「等你确认 · hh:mm」+ `preview.title` + `preview.lines` + note + 「30 分钟，过了默认拒」+ 批准 / 拒绝 / 放着不管（本地折叠不改账本，可展开）；已决态只读结论（「已批准 / 已拒绝 / 过期未批 hh:mm · title」，不本地乐观改）；问询卡选项按钮（`send(answeringAsk:)`）/ 「自己写…」切输入框并在输入条上出提示条（可 × 取消），过期 / 已回答只读；`isWriting` 时发送钮左侧停止钮；设置窗加 DeepSeek key 区（SecureField + 保存 + 已配时清除 + 状态行）、生图下拉（`ImageQuality.pickerTitle`）、工作区列表（× 移除 + `NSOpenPanel` 加目录，可 0 个）、窗口高随内容 600–760。未做 / 待办：实机手测 §12 第 1–9 项（P3.7 代码与 DEBUG 包已就绪，待用户点验）；`AppModel` 每次刷新全量读账本（小账本够用，量大再增量）；生产 `complete` 路径仍保留（`ModelClient` 协议默认回退，测试 / 旧 mock 用）。
+- **P3.8 口径与边界（工作行 / 工作账单，2026-12-20 设计已定 · 待实现）**：M 不再内联渲染逐条工具行；`ToolFeed.rows` 的标题 / 失败 / `detailText` / blob 口径不变，仍供账单弹窗使用，新增按 `turn` 聚合的 `bill`。每回合一行工作行（单行、截断）：进行中 `工作中...[思考 N 次][工具调用 M 次]`，结束 `做完了 [思考 N 次][工具调用 M 次]`（有失败加琥珀 `[失败 K]`）。计数口径：`[思考 N 次]` = 本回合模型请求步数（运行中 `onProgress.stepStarted` 实时 +1，结束落 `assistant_message.thinking_count`；旧行缺省 / 出卡即停 / 取消等无 `assistant_message` 的回合，重启后只显示工具调用数）；`[工具调用 M 次]` = 该回合账本 `tool_call` 条数（含挂起 / 已取消）；`[失败 K]` = `tool_result` 中 `error / denied / timeout`（`cancelled` 计调用不计失败）。**思考原文（`reasoning_content`）仍不落账 / 不进快照 / 不进历史**，只存在 `AppModel` 内存（当前回合），供「工作账单」弹窗顶部「思考原文」段查看，重启或下回合即无；正文 `onDelta` 只做流式预览，最终仍以落账 `assistant_message` 为准。弹窗是独立 `NSWindow`（`WorkBillWindow` 单实例复用），不贴 M 内嵌、不撑高 M；运行中打开随投影刷新；审批卡 / 问询卡不藏进弹窗，仍在 M 时间流内联。历史回合（重启后）仍然每回合一行工作行（由账本聚合），无思考次数 / 无思考原文。
 - **本轮文档改了 P0 / README 的口径**（图片生成从「v1 不做」改为「P3 第 33 个工具」；2026-12-19 联网工具改走 DeepSeek 可选 key）：Q1 / Q7 / Q8 / 非目标 / D2 key / D4 / D8 / P3 行同步改；其余 P0 决策不动。
