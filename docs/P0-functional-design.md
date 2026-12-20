@@ -80,7 +80,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 ### D5 · 人格四层 + 自我叙事六层；成长只走 7 个修订工具
 
 - **结论**：
-  - 人格：L0 宪法（8 条，不可改）/ L1 出厂人格（名字、底色、说话、脾气、禁语；不可改）/ L2 关系初始（onboarding 6 题，可跳过，随时可改）/ L3 成长层（只能走修订工具）。L0 / L1 是带版本的只读 spec 文件，启动校验 sha256，对不上不启动。`[P §00–§04]`
+  - 人格：L0 宪法（9 条，不可改；第 9 条「说人话：窄窗聊天，不是写文档」）/ L1 出厂人格（名字、底色、说话（像发消息、默认一两句）、脾气、禁语；不可改）/ L2 关系初始（onboarding 6 题，可跳过，随时可改）/ L3 成长层（只能走修订工具）。L0 / L1 是带版本的只读 spec 文件，启动校验 sha256，对不上不启动。`[P §00–§04]`
   - 叙事六层：用户模型 `facts(about='self')`、情景 `messages + episodes`、程序 `procedures`、前瞻 `prospects`、工作（只在内存，回合结束丢）、原始档案 `ledger-*.jsonl`。每条投影带 `source_type / source_ref(seq) / observed_at`；`inference` 权重 0.4 且标注、永不自动升格；**她自己说过的话不算证据**。`[M §00][N §05]`
   - 修订工具 7 个：自动——`style.note`（≤ 3/周、必带 evidence）、`procedural.learn`、`question.ask`（≤ 2/天）；需你确认——`prospective.add`、`relationship.propose`、`user_model.propose`；你随时——`growth.freeze`。夜间整理每晚最多 3 条提案、每条 ≥ 1 个 evidence seq。`[P §04][M §05]`
   - 遗忘三档：降权（`weight = 0.3`）/ 失效（`status = 'expired'`）/ 硬删（scrub）。承诺不衰减、到期才触发；5 条漂移探针每周跑，挂 2 个 → 冻结成长。`[M §06][P §05]`

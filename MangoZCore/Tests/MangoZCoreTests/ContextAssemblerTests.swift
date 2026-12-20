@@ -55,7 +55,7 @@ final class ContextAssemblerTests: XCTestCase {
         )
 
         XCTAssertEqual(ctx.system, persona.stableText + "\n\n" + profile)
-        XCTAssertEqual(ctx.systemVersion, "persona@v0.2+seed@v0.2")
+        XCTAssertEqual(ctx.systemVersion, "persona@v0.3+seed@v0.3")
         XCTAssertEqual(ctx.profile, profile)
         XCTAssertEqual(ctx.recallBlock, "")
         XCTAssertEqual(ctx.toolsBlock, "")
@@ -94,7 +94,7 @@ final class ContextAssemblerTests: XCTestCase {
         )
         XCTAssertEqual(ctx.toolsBlock, tools.conventions)
         XCTAssertEqual(ctx.toolsDigest, tools.digest)
-        XCTAssertEqual(ctx.systemVersion, "persona@v0.2+seed@v0.2+tools@\(tools.digest.prefix(8))")
+        XCTAssertEqual(ctx.systemVersion, "persona@v0.3+seed@v0.3+tools@\(tools.digest.prefix(8))")
         XCTAssertEqual(ctx.system, persona.stableText + "\n\n" + tools.conventions + "\n\n" + profile)
         XCTAssertEqual(ctx.blocks.map(\.name), ["persona", "tools", "profile", "recall", "history", "recent", "current"])
         XCTAssertEqual(ctx.blocks[1].tokens, ContextAssembler.estimateTokens(tools.conventions))

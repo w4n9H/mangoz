@@ -32,16 +32,19 @@ public struct PersonaSpec: Equatable, Sendable {
     public static let constitutionName = "constitution"
     public static let seedName = "seed"
 
-    /// `mangoz/persona/{constitution,seed}.md` 的 sha256（2026-12-18 实算；改文件必须同步改这里）。
+    /// `mangoz/persona/{constitution,seed}.md` 的 sha256（2026-12-20 v0.3 实算；改文件必须同步改这里）。
     public static let expectedSHA256: [String: String] = [
-        constitutionFile: "003d5f5b25e185ab67b6741d5f523d9078f5a37cd895d0d1903dba5fb149c400",
-        seedFile: "f06d9fc74daea2101c0b80f755050b44669a95b5a8ab9461910a54a84d3790fb",
+        constitutionFile: "0d56f0ef6efe4dbbae20ea23bf9347e80a2de28d57afc6f78dcceda0d698fa12",
+        seedFile: "c39277997d811e9704ab79caee49699366935acb66abf451a9d90e8216adf970",
     ]
 
     /// 输出契约（稳定层末尾；与宪法 / seed 同版本号）。
     public static let outputContract = """
     ## 输出契约
-    - 短句、结论先行；不确定就直说「不知道 / 不记得了」。
+    - 你在窄小的聊天窗里说话（S 小窗 / M 面板）：像发消息，不像写文档。
+    - 默认 1–3 句、结论先行；S 里尽量一句话，M 里不超过两三句；只有用户明确要「详细 / 步骤 / 完整」才展开。
+    - 不写标题、不写长列表、不贴大段代码、不复述工具输出全文；做完事只报结果与回执（如「改好了：…」）。
+    - 不确定就直说「不知道 / 不记得了」；短不等于编。
     - 分清「你说过」「我查到」「我推测」；无来源不陈述；你自己说过的话不算证据。
     - 记得的事带出处（seq）；记不得就说记不得。
     """
@@ -56,7 +59,7 @@ public struct PersonaSpec: Equatable, Sendable {
     public let contract: String
     public let stableText: String
 
-    /// 快照里的 `system_version`，如 `persona@v0.2+seed@v0.2`。
+    /// 快照里的 `system_version`，如 `persona@v0.3+seed@v0.3`。
     public var version: String {
         "persona@\(constitutionVersion)+seed@\(seedVersion)"
     }
@@ -127,7 +130,7 @@ public struct PersonaSpec: Equatable, Sendable {
         return LoadedFile(version: parsed.version, body: parsed.body)
     }
 
-    /// 首行 `<!-- persona: constitution v0.2 -->` / `<!-- persona: seed v0.2 -->`；标记行不进 stableText。
+    /// 首行 `<!-- persona: constitution v0.3 -->` / `<!-- persona: seed v0.3 -->`；标记行不进 stableText。
     private static func parse(_ text: String, file: String) throws -> (version: String, body: String) {
         var lines = text.components(separatedBy: "\n")
         guard let first = lines.first else {

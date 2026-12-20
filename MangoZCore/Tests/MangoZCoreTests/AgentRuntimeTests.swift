@@ -146,7 +146,7 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(UserMessagePayload(json: events[0].payload), UserMessagePayload(text: "早", channel: "s"))
 
         let digest = ToolRegistry.digest(webEnabled: false)
-        let expectedVersion = "persona@v0.2+seed@v0.2+tools@\(digest.prefix(8))"
+        let expectedVersion = "persona@v0.3+seed@v0.3+tools@\(digest.prefix(8))"
         let snapshot = ContextSnapshotPayload(json: events[1].payload)
         XCTAssertEqual(snapshot.hash, result.ctxHash)
         XCTAssertEqual(snapshot.systemVersion, expectedVersion)

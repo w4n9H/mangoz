@@ -544,7 +544,7 @@ final class ToolLoopTests: XCTestCase {
         let store = SnapshotStore(directory: AppPaths.snapshotsDirectory(root: base))
         let docOff = try XCTUnwrap(try store.read(hash: off.ctxHash))
         XCTAssertEqual(docOff.toolsDigest, digestOff)
-        XCTAssertEqual(docOff.systemVersion, "persona@v0.2+seed@v0.2+tools@\(digestOff.prefix(8))")
+        XCTAssertEqual(docOff.systemVersion, "persona@v0.3+seed@v0.3+tools@\(digestOff.prefix(8))")
 
         let keyed = ScriptedModelClient { _, _ in ModelResponse(text: "好。", usage: TokenUsage(prompt: 1, completion: 1)) }
         let runtimeOn = makeRuntime(model: keyed, deepSeekKey: "sk-ds")

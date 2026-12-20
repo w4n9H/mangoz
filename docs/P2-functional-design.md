@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P2（叙事与装配：六层投影 + 召回 + 夜间整理）
 
-> 状态：草案 v1 · 2026-12-18 · 完成（P2.1–P2.6 ✅ 2026-12-18）
+> 状态：草案 v1.1 · 2026-12-20 · 完成（P2.1–P2.6 ✅ 2026-12-18；人格升 v0.3 2026-12-20：宪法 + 第 9 条「说人话：窄窗聊天，不是写文档」/ seed「说话」改写 / 输出契约加窄窗对话约束，sha256 同步）
 > 前置：`docs/P0-functional-design.md` v1.1（D3 / D5 / D7 / D8 / D9）、`docs/P1-functional-design.md` v1（已落盘：Schema v1 九表 + `recall_fts`、`Projector` 只折 events / messages、`ContextAssembler` 占位 system、`AgentRuntime` 单回合、`ProjectionSync` 追平/重建、S/M/设置窗）；出处别名同 P0 §7（`[S]`/`[R]`/`[M]`/`[N]`/`[P]`/`[W]`/`[T]`/`[E]`/`[L]`/`[U]`/`[MX]`）。
 
 ## 1. 目标与验收
@@ -58,8 +58,8 @@ MangoZCore/
                      NightlyTests.swift · PersonaTests.swift
                      ContextAssemblerTests.swift（扩展）· ProjectionTests.swift（扩展）
 mangoz/
-  persona/constitution.md          新增 宪法 v0.2（8 条，只读，随 App 打包）
-  persona/seed.md                  新增 出厂人格 v0.2（只读，随 App 打包）
+  persona/constitution.md          新增 宪法 v0.3（9 条，只读，随 App 打包）
+  persona/seed.md                  新增 出厂人格 v0.3（只读，随 App 打包）
   AppModel.swift                   改 boot 先验 persona；rebuildProjection()；夜间钩子
   AppDelegate.swift                改 右键菜单「重建投影」；persona 校验失败弹错退出
   MView.swift                      改 气泡尾注 §seq
@@ -72,8 +72,8 @@ scripts/gate.sh                    不变（swift test → xcodebuild build）
 
 ```
 mangoz.app/Contents/Resources/persona/
-├─ constitution.md       只读 · 宪法 v0.2（8 条）
-└─ seed.md               只读 · 出厂人格 v0.2（名字 / 底色 / 说话 / 脾气 / 小习惯 / 禁语 / 留白 / 形象）
+├─ constitution.md       只读 · 宪法 v0.3（9 条；第 9 条：窄窗聊天不是写文档）
+└─ seed.md               只读 · 出厂人格 v0.3（名字 / 底色 / 说话（像发消息）/ 脾气 / 小习惯 / 禁语 / 留白 / 形象）
 ~/.mangoz/               不变（ledger / snapshots / db / cache / logs / .lock）
 ├─ ledger/ticks.jsonl    仍属 P4
 └─ blobs/                仍属 P2a
@@ -167,7 +167,7 @@ turn 装配（AgentRuntime）：
   ctx      = assembler.build(input:channel:history:profile:recalled:now:)
 ```
 
-- **① 稳定层**：`PersonaSpec.render()` = `constitution.md` + `\n\n` + `seed.md` + `\n\n` + 输出契约（代码常量：短句结论先行 / 不确定直说 / 分清「你说过」「我查到」「我推测」/ 无来源不陈述 / 记得的事带 seq 出处）。`system_version = "persona@v0.2+seed@v0.2"`（两文件版本各写在自己首行注释里 `<!-- version: v0.2 -->`）；`estimateTokens(stable) ≤ 6000`（D3，单测断言）。关系初始段（L2）P6 不写时留空、不渲染。
+- **① 稳定层**：`PersonaSpec.render()` = `constitution.md` + `\n\n` + `seed.md` + `\n\n` + 输出契约（代码常量：窄窗聊天的「像发消息，不像写文档」——默认 1–3 句 / S 一句话 / M 两三句 / 不写标题长列表 / 不复述工具输出 / 只有明确要「详细」才展开；短不等于编 / 不确定直说 / 分清「你说过」「我查到」「我推测」/ 无来源不陈述 / 记得的事带 seq 出处）。`system_version = "persona@v0.3+seed@v0.3"`（两文件版本各写在自己首行注释里 `<!-- version: v0.3 -->`）；`estimateTokens(stable) ≤ 6000`（D3，单测断言）。关系初始段（L2）P6 不写时留空、不渲染。
 - **② 缓变层**（拼在稳定层后面，同一条 system）：`# 当前画像`，四节固定顺序与固定空态：
   ```
   # 当前画像
@@ -258,7 +258,7 @@ public struct RecallHit {
 - `PersonaSpec`：`version`、`stableText`、`render()`（stable + 输出契约）；`sha256` 用 CryptoKit（`MangoZCore` 已 import）。期望常量 P2.1 从实际文件算出后写进代码，两文件各一个。
 - 手测钩子（DEBUG）：`MANGOZ_PERSONA_DIR=<dir>` 让 `AppModel.loadPersona()` 绕过 bundle 读临时 persona 目录（验篡改 / 缺文件不启动，不动正式包）。
 - 无 session（persona 失败 / 锁被占）时 `applicationShouldTerminate` 直接 `.terminateNow`，不进异步 `shutdown`。
-- 旧账本里 P1 的 `context_snapshot.system_version = "p1-draft"` 原样保留可读；P2 起新行写 `persona@v0.2+seed@v0.2`。
+- 旧账本里 P1 的 `context_snapshot.system_version = "p1-draft"` 原样保留可读；P2 起新行写 `persona@v0.2+seed@v0.2`（2026-12-20 升 v0.3 后写 `persona@v0.3+seed@v0.3`；旧 v0.2 行原样保留）。
 
 ## 9. 交互规格（P2 增量）
 
@@ -271,7 +271,7 @@ public struct RecallHit {
 
 | 步 | 内容 | 状态 |
 |---|---|---|
-| P2.1 | 底座与只读 spec：`MangoZKit/Bigram`；`mangoz/persona/constitution.md` + `seed.md` 落盘（8 条 / seed v0.2 要点照 `[P §01–§02]`）；`PersonaSpec`（sha256 门 / version / render / 输出契约）；启动门（AppModel + NSAlert）；单测：Bigram 两字词与中文切分、Persona 匹配 / 篡改抛 hashMismatch / 缺失抛 missing、stable ≤ 6k | ✅ 2026-12-18（95 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：Bigram 截断 → BigramTests 4 断言 + Persona 1 断言红，Persona sha 门改恒真 → 1 用例红；实机：篡改 seed.md 启动弹 NSAlert「MangoZ 没有启动 / seed.md 被改过 期望…实际… / 账本未被改动」→ 点「好」进程退出，`MANGOZ_HOME` 临时目录为空无 ledger/db/logs；`Contents/Resources/persona/` 两文件随包且 sha 与源码一致；无 session 退出走 `.terminateNow`） |
+| P2.1 | 底座与只读 spec：`MangoZKit/Bigram`；`mangoz/persona/constitution.md` + `seed.md` 落盘（初版 8 条 / seed v0.2；2026-12-20 升 v0.3：宪法 + 第 9 条 / seed「说话」改写 / 输出契约加窄窗对话约束）；`PersonaSpec`（sha256 门 / version / render / 输出契约）；启动门（AppModel + NSAlert）；单测：Bigram 两字词与中文切分、Persona 匹配 / 篡改抛 hashMismatch / 缺失抛 missing、stable ≤ 6k | ✅ 2026-12-18（95 用例绿 + 1 live smoke 默认跳过 · xcodebuild warnings=0；反例红：Bigram 截断 → BigramTests 4 断言 + Persona 1 断言红，Persona sha 门改恒真 → 1 用例红；实机：篡改 seed.md 启动弹 NSAlert「MangoZ 没有启动 / seed.md 被改过 期望…实际… / 账本未被改动」→ 点「好」进程退出，`MANGOZ_HOME` 临时目录为空无 ledger/db/logs；`Contents/Resources/persona/` 两文件随包且 sha 与源码一致；无 session 退出走 `.terminateNow`） |
 | P2.2 | 事件 payload：`NarrativePayloads`（episode / nightly / growth / prospect / forget / correction 宽松解码 + `.json`）+ `LedgerWriter` 追加方法 + `RevisionState`；`NarrativePayloadTests`（往返、缺字段默认、未知字段忽略） | ✅ 2026-12-18（`NarrativePayloadTests` 7 例绿 · xcodebuild warnings=0；反例红：`GrowthPayload` 解码 `evidence = []` → `testGrowthPayloadRoundTripAndDefaults` 1 失败，还原 `cmp` 一致） |
 | P2.3 | 投影折满九表 + FTS：`Projector` 折叠 §6 全表（含 `growth(apply)` 效果、`forget` 三档、`correction` 超集替换、`recall_fts` index/unindex）；`ProjectionSync.rebuildManual`；GoldenTests 扩全事件类型（逐步 == 重放，九表 + FTS 逐行相等；删库重建不调模型）；右键「重建投影」菜单 | ✅ 2026-12-18（`GoldenNarrativeTests` 5 例绿 · xcodebuild warnings=0；反例红：`applyGrowth` 状态 `accepted` 改 `proposed` → 2 用例失败（accepted + golden），还原 `cmp` 一致） |
 | P2.4 | 召回与证据：`RecallIndex` / `SQLiteRecallIndex` / `RecallPlanner`（§8.3）；`Narrative` 画像读模型；`RecallTests`（两字词 / 过滤 / 权重 / 孤儿 / 状态排除 / quote 240 / since-until / limit）+ `GroundingTests`（inference 0.4 标推断、不升格、assistant 证据 false 0.6、无源不渲染、seq 可查） | ✅ 2026-12-18（`RecallTests` 11 + `NarrativeTests` 5 例绿 · warnings=0；反例红：`RecallPlanner` 去掉 `row.status == "active"` → `RecallTests` 2 失败（superseded 仍返回），还原 `cmp` 一致） |
@@ -288,7 +288,7 @@ public struct RecallHit {
 - **GroundingTests**：`inference` 永不自动升格（nightly 只写 growth_proposals、facts 不变；唯一升格走 `growth(apply)` → user_said 或 correction）；自己的话不算证据（不进 evidence 集）；召回为空时上下文不含【想起的事】/ 画像空态为 `（暂无）`；`grounding.recall_seqs` 每条能在召回结果与账本里查到；夜间 audit 的 `unsupported` 落进 `nightly.payload.audit`。
 - **NightlyTests**：同 `day` 第二次 `run` → 不写任何新事件（幂等）；`nightly(failed)` 后自动路径不重跑、force 可重跑；冻结（最后一个 `growth(freeze)`）→ 0 条提案但情景照写；模型返回 4 条提案 → 只写 3 条；无 evidence / evidence seq 不在当天 → 丢弃；当天已有 episode → 不调模型（mock 调用计数断言）；到期 `expire_at < now` 写 `prospect(expire)`，`due_at ≤ 日终` 进 `nightly.due`；空日写 `nightly(ok, proposals:0)` 不调模型；失败写 `nightly(failed)` 且不留半截提案。
 - **投影 / Golden**：全事件类型（user/assistant/snapshot/episode/growth propose+apply+reject+freeze/unfreeze/prospect add+expire+remind/forget demote+expire+delete/correction/nightly/system）逐步 apply == 整库 rebuild，九表 + `recall_fts` 逐行相等；删库重建 == 原库；重建过程 mock 模型调用次数为 0；`growth(apply)` 五类 tool 的效果表字段对；`forget(delete)` 删 FTS 行且召回不返回。
-- **ContextAssembler**：同版本两轮不同输入 / 不同召回 → `system` 前 `stable.count` 字节相同；`systemVersion == persona@v0.2+seed@v0.2`；`blocks` 恰为 `persona / profile / recall / history / current`；profile 超 2000 token 截断并带「（画像过长，已截断）」；召回行格式带 `seq` 与标签；`origin` 标签映射六种。
+- **ContextAssembler**：同版本两轮不同输入 / 不同召回 → `system` 前 `stable.count` 字节相同；`systemVersion == persona@v0.3+seed@v0.3`；`blocks` 恰为 `persona / profile / recall / history / current`；profile 超 2000 token 截断并带「（画像过长，已截断）」；召回行格式带 `seq` 与标签；`origin` 标签映射六种。
 - **Persona**：正确目录加载成功且 version / render 含宪法与 seed；篡改一个字节 → `.hashMismatch`；删文件 → `.missing`；缺失 version 注释 → 报错；stable token ≤ 6000。
 
 手测：

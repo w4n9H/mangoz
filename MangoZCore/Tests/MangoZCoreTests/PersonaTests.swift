@@ -113,8 +113,12 @@ final class PersonaTests: XCTestCase {
         let spec = try PersonaSpec.load(directory: dir)
 
         XCTAssertEqual(PersonaSpec.expectedSHA256.count, 2)
-        XCTAssertEqual(spec.version, "persona@v0.2+seed@v0.2")
+        XCTAssertEqual(spec.version, "persona@v0.3+seed@v0.3")
         XCTAssertTrue(spec.constitution.contains("8. **可以变，但只能按规矩变**"))
+        XCTAssertTrue(spec.constitution.contains("9. **说人话：窄窗聊天，不是写文档**"))
+        XCTAssertTrue(spec.seed.contains("像发消息"))
+        XCTAssertTrue(spec.contract.contains("像发消息"))
+        XCTAssertTrue(spec.contract.contains("不写标题"))
         XCTAssertTrue(spec.seed.contains("**禁语**"))
         XCTAssertLessThanOrEqual(
             ContextAssembler.estimateTokens(spec.stableText),
