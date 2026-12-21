@@ -25,6 +25,10 @@ public struct EvalPolicy: Equatable, Sendable {
 
     public static let empty = EvalPolicy()
 
+    /// P7.7：设置层「评估」页签「恢复默认」写这条（`{"reset": true}`）——投影把整个 policy 清回空；
+    /// 普通 patch 仍是局部合并（未写键保留）。
+    public static let resetPatch: JSONValue = .object(["reset": .bool(true)])
+
     public var isEmpty: Bool {
         proactivePausedUntil == nil && quietStart == nil && quietEnd == nil
             && proactiveDailyLimit == nil && thresholdVersion == nil

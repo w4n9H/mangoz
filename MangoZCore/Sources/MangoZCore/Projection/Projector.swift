@@ -423,7 +423,14 @@ public final class Projector: @unchecked Sendable {
     }
 
     /// 狗粮档位（读 `meta.eval.profile.stage`；缺失 / 非法 → `.steady`）。
+    /// DEBUG `MANGOZ_DOGFOOD=w1|w2|w3|w4|steady`：启动覆盖（不写账，仅本次运行；手测 §9.7）。
     public func evalProfile() throws -> DogfoodProfile {
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["MANGOZ_DOGFOOD"],
+           let stage = DogfoodProfile(rawValue: raw) {
+            return stage
+        }
+        #endif
         lock.lock()
         defer { lock.unlock() }
         let raw = try evalMetaLocked()["profile"]?.string("stage") ?? ""
@@ -506,7 +513,13 @@ public final class Projector: @unchecked Sendable {
             guard DogfoodProfile(rawValue: value.string("stage")) != nil else { return }
             meta["profile"] = value
         case "policy":
-            guard case .object = value, let patch = EvalPolicy(json: value) else { return }
+            guard case .object = value else { return }
+            if value["reset"]?.boolValue == true {
+                // P7.7：设置层「恢复默认」→ 整个 policy 清空
+                meta["policy"] = EvalPolicy.empty.json
+                break
+            }
+            guard let patch = EvalPolicy(json: value) else { return }
             let current = meta["policy"].flatMap { EvalPolicy(json: $0) } ?? .empty
             meta["policy"] = current.merged(with: patch).json
         case "feedback":

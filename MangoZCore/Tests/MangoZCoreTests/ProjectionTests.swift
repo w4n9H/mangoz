@@ -966,6 +966,21 @@ final class ProjectionTests: XCTestCase {
         )
     }
 
+    func testP77EvalPolicyResetClearsPolicy() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        let policy = EvalPolicy(quietStart: "22:00", quietEnd: "07:00", proactiveDailyLimit: 2)
+        let events: [LedgerEvent] = [
+            systemEvent(1),
+            evalEvent(2, "policy", policy.json),
+            evalEvent(3, "policy", EvalPolicy.resetPatch),
+        ]
+        try projector.apply(events)
+        XCTAssertEqual(try projector.evalPolicy(), .empty, "reset 清空当前 policy")
+        let rebuilt = try Projector(databaseURL: root.appending(path: "db/rebuild-eval-reset.sqlite"))
+        try rebuilt.rebuild(from: events)
+        XCTAssertEqual(try rebuilt.evalPolicy(), .empty, "rebuild 后 reset 同样生效")
+    }
+
     func testP73FeedbackCapped200AndRedlinesCapped20() throws {
         let projector = try Projector(databaseURL: dbURL)
         var events: [LedgerEvent] = [systemEvent(1)]

@@ -37,6 +37,7 @@ struct NarrativeLayerView: View {
                 case .episodes: episodesSection
                 case .procedures: proceduresSection
                 case .work: workSection
+                case .scorecard: ScorecardView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,7 +115,7 @@ struct NarrativeLayerView: View {
 
     private var tabBar: some View {
         LayerTabBar(
-            tabs: NarrativeTab.allCases,
+            tabs: NarrativeTab.visible(stage: model.dogfoodStage),
             title: { $0.title },
             selected: model.narrativeTab,
             coordinateSpaceName: "layer-tabs-narrative",
@@ -1115,6 +1116,18 @@ struct NarrativeLayerView: View {
                 .buttonStyle(.plain)
                 .help("解冻成长：恢复自动修订与夜间提案")
                 .accessibilityLabel("解冻成长")
+                .padding(.top, 2)
+            }
+            if let action = StatusPages.primaryAction(kind: kind), live {
+                Button {
+                    // P7.7 / §9.5：02 重新连接 / 05 去连接 → 设置层「连接器」页签
+                    model.openSettingsLayer(tab: .connectors)
+                } label: {
+                    primaryButton(action.title)
+                }
+                .buttonStyle(.plain)
+                .help("打开设置层的连接器页签")
+                .accessibilityLabel(action.title)
                 .padding(.top, 2)
             }
         }

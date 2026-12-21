@@ -23,6 +23,7 @@ struct SettingsLayerView: View {
     @State private var workspaceError: String?
     @State private var exportIncludeBlobs = false
     @State private var exportStatus: String?
+    @State private var confirmDialog: ZConfirmDialog?
     @FocusState private var fieldFocused: Bool
     @FocusState private var deepSeekFocused: Bool
 
@@ -50,6 +51,11 @@ struct SettingsLayerView: View {
             footer
         }
         .background(ZTheme.paper)
+        .overlay {
+            if let dialog = confirmDialog {
+                ZConfirmOverlay(dialog: dialog, onCancel: { confirmDialog = nil })
+            }
+        }
         .onAppear {
             model.refreshKeyPresence()
             focusKeyIfModel()
@@ -110,6 +116,7 @@ struct SettingsLayerView: View {
             selected: model.settingsTab,
             coordinateSpaceName: "layer-tabs-settings",
             onSelect: { tab in
+                confirmDialog = nil
                 model.settingsTab = tab
                 if tab == .model { model.requestSettingsFocus() }
             }
@@ -139,15 +146,9 @@ struct SettingsLayerView: View {
                     case .growth:
                         growthBlock
                     case .connectors:
-                        placeholderBlock(
-                            title: "连接器",
-                            hint: "日历 / 邮件连接器还没接入（P7.7 随评估与连接器一起落地）。"
-                        )
+                        ConnectorSettingsView(dialog: $confirmDialog)
                     case .eval:
-                        placeholderBlock(
-                            title: "评估",
-                            hint: "狗粮档 / 周报 / 记分卡还没接入（P7.7）。"
-                        )
+                        EvalSettingsView(dialog: $confirmDialog)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -160,19 +161,6 @@ struct SettingsLayerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func placeholderBlock(title: String, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text(hint)
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
-        }
     }
 
     private var footer: some View {
