@@ -1583,7 +1583,13 @@ struct NarrativeLayerView: View {
                 .help("改成你现在的说法（写一条 correction）")
                 if row.weight < 0.9 || row.origin != "user_said" {
                     Button {
-                        model.promoteFact(row.factID)
+                        confirmDialog = ZConfirmDialog(
+                            title: promoteButtonConfirm(row),
+                            message: promoteButtonMessage(row),
+                            confirmTitle: promoteButtonLabel(row),
+                            destructive: false,
+                            action: { confirmDialog = nil; model.promoteFact(row.factID) }
+                        )
                     } label: {
                         ghostButton(promoteButtonLabel(row), color: ZTheme.green)
                     }
@@ -1646,6 +1652,16 @@ struct NarrativeLayerView: View {
         row.isInference && !row.isDemoted
             ? "确认这条推断（写一条 correction，成为你说过的话，权重 1.0）"
             : "提权（写一条 correction：成为你说过的话，权重 1.0）"
+    }
+
+    private func promoteButtonConfirm(_ row: UserModelFactRow) -> String {
+        row.isInference && !row.isDemoted ? "确认这条推断？" : "提权这条记忆？"
+    }
+
+    private func promoteButtonMessage(_ row: UserModelFactRow) -> String {
+        row.isInference && !row.isDemoted
+            ? "它会成为你说过的话，权重回到 1.0；旧条留在账本里，标为已替代。"
+            : "它会成为你说过的话，权重回到 1.0；旧条留在账本里，标为已替代。"
     }
 
     private func validityColor(_ row: UserModelFactRow) -> Color {
