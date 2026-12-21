@@ -32,12 +32,16 @@ struct SView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 13)
         .frame(width: 322, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(ZTheme.paper))
+        .background(
+            // 阴影只挂背景形状，避免把内部内容阴影投到纸底上（同 MView）
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(ZTheme.paper)
+                .shadow(color: ZTheme.shadow.opacity(0.24), radius: 26, x: 0, y: 13)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(ZTheme.line, lineWidth: 1)
         )
-        .shadow(color: ZTheme.shadow.opacity(0.24), radius: 26, x: 0, y: 13)
         .padding(24) // 给阴影留画布（窗口透明）
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {

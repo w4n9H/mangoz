@@ -55,14 +55,19 @@ struct MView: View {
             composer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(LeftRoundedRectangle(radius: 18).fill(ZTheme.paper))
+        // 内容按面板左圆角裁剪：composer 自己的方角纸底（0.94）不能溢出到左下圆角外
+        .clipShape(LeftRoundedRectangle(radius: 18))
+        .background(
+            // 阴影只挂在背景形状上：若挂在整个 MView 根上，SwiftUI 会把子内容（气泡 / 输入条等）的阴影
+            // 一并投到纸底上，面板内部出现一圈圈灰晕、压暗 #FFFDF9；挂背景形状上则只保留外投影。
+            LeftRoundedRectangle(radius: 18)
+                .fill(ZTheme.paper)
+                .shadow(color: ZTheme.shadow.opacity(0.16), radius: 24, x: -12, y: 2)
+        )
         .overlay(
             LeftRoundedRectangle(radius: 18)
                 .stroke(ZTheme.line, lineWidth: 1)
         )
-        // 原型阴影 `-24px 0 60px -34px rgba(20,23,30,.42)`：大扩散、负 spread、极淡；SwiftUI 没 spread，
-        // 用低不透明度 + 大半径近似，避免面板四周出现一圈明显灰边。
-        .shadow(color: ZTheme.shadow.opacity(0.16), radius: 24, x: -12, y: 2)
         .overlay(
             LeftRoundedRectangle(radius: 18)
                 .stroke(ZTheme.green.opacity(dropTargeted ? 0.55 : 0), lineWidth: 2)
@@ -333,8 +338,6 @@ struct MView: View {
                 .frame(width: Self.maxBubbleWidth, alignment: .leading)
                 .background(Self.aiShape.fill(ZTheme.surface))
                 .overlay(Self.aiShape.strokeBorder(ZTheme.line, lineWidth: 1))
-                // 原型 `0 4px 14px -10px rgba(20,23,30,.2)`：负扩散、极小范围、几乎看不见的投影
-                .shadow(color: ZTheme.shadow.opacity(0.08), radius: 4, x: 0, y: 3)
                 Spacer(minLength: 0)
             }
         }

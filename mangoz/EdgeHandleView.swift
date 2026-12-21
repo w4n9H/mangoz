@@ -42,12 +42,16 @@ struct EdgeHandleView: View {
             .frame(width: 42)
             .padding(.top, 10)
             .padding(.bottom, 12)
-            .background(LeftRoundedRectangle(radius: 16).fill(hovered ? ZTheme.surface : ZTheme.paper))
+            .background(
+                // 阴影只挂背景形状，避免把手内容被内投影压暗（同 MView）
+                LeftRoundedRectangle(radius: 16)
+                    .fill(hovered ? ZTheme.surface : ZTheme.paper)
+                    .shadow(color: ZTheme.shadow.opacity(0.16), radius: 12, x: -6, y: 2)
+            )
             .overlay(
                 LeftRoundedRectangle(radius: 16)
                     .stroke(ZTheme.line, lineWidth: 1)
             )
-            .shadow(color: ZTheme.shadow.opacity(0.16), radius: 12, x: -6, y: 2)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
