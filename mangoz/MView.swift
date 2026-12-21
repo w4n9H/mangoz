@@ -415,26 +415,28 @@ struct MView: View {
 
     private func bubbleText(_ message: ProjectedMessage, baseColor: Color) -> some View {
         var attr = AttributedString(message.text)
-        attr.font = ZTheme.sans(13)
+        attr.font = ZTheme.sans(12)
         attr.foregroundColor = baseColor
         let time = TimeText.hhmm(fromISO: message.ts)
-        let stampText = time.isEmpty ? "  §\(message.seq)" : "  \(time) · §\(message.seq)"
-        var stamp = AttributedString(stampText)
-        stamp.font = ZTheme.mono(9)
-        stamp.foregroundColor = ZTheme.muted
-        attr.append(stamp)
+        if !time.isEmpty {
+            var stamp = AttributedString("  \(time)")
+            stamp.font = ZTheme.mono(9)
+            stamp.foregroundColor = ZTheme.muted
+            attr.append(stamp)
+        }
         return Text(attr)
-            .lineSpacing(3.5)
+            .lineSpacing(3)
             .multilineTextAlignment(.leading)
+            .textSelection(.enabled)
             .help("账本第 \(message.seq) 行")
     }
 
     private func imageOnlyStamp(_ message: ProjectedMessage) -> some View {
         let time = TimeText.hhmm(fromISO: message.ts)
-        let stampText = time.isEmpty ? "§\(message.seq)" : "\(time) · §\(message.seq)"
-        return Text(stampText)
+        return Text(time)
             .font(ZTheme.mono(9))
             .foregroundStyle(ZTheme.muted)
+            .textSelection(.enabled)
             .help("账本第 \(message.seq) 行")
     }
 

@@ -163,7 +163,7 @@ mangoz/
 - 落盘时机（**发送时**，避免未发送孤儿）：发送 → 原图 sha256 → `BlobStore.put`（幂等）→ 读回校验 → `appendUserMessage(..., blob:)`。写失败 → 不落账、报错「图片没存住，再试一次」、保留草稿与图。
 - 发送字节派生（只在内存，照搬 `ImagePipeline.outgoingPayload`）：PNG / GIF / WebP 且长边 ≤ 1536 px 原样透传（对应 mime）；其余（超限 PNG / JPEG / HEIC / TIFF / 超限动图）重编码为 JPEG q0.8、长边 ≤ 1536（动图取首帧，`image/jpeg`）。P2a.1 探针若证实 MiniMax 只收 PNG / JPEG，则收窄为只透传 PNG（GIF / WebP 改压 JPEG），只改 `ImageNormalizer` 一处 + 对应单测。
 - 请求：按 §5 的 content parts 发（当前轮 + 历史带图轮）。P2a.1 探针结果若不是 `image_url` data URL 形状，只改 `MiniMaxClient.encodeBody` 一处 + 对应 fixture，快照 / 账本 / 装配不动。
-- 显示：M 用户气泡在原文字上方显示图片缩略图（读 `blobs/<sha>`，宽 ≤ 200 pt 等比；只发图时只有图 + `hh:mm · §seq` 尾注）；blob 缺失 → 虚线灰框「缺 blob」，不崩、不阻止别的消息；不改 assistant 气泡。
+- 显示：M 用户气泡在原文字上方显示图片缩略图（读 `blobs/<sha>`，宽 ≤ 200 pt 等比；只发图时只有图 + `hh:mm` 尾注（`§seq` 仅 hover 提示））；blob 缺失 → 虚线灰框「缺 blob」，不崩、不阻止别的消息；不改 assistant 气泡。
 - 不产生文本索引：图片不写 `recall_fts`、不自动生成描述；召回只命中同条消息的文字（纯图消息不参与文字召回）。
 
 ## 8. 交互规格（M 面板增量）
@@ -201,13 +201,13 @@ mangoz/
 3. 断网 / 占位 key 识别失败 → 失败文案 + 「重试 / 放弃」；恢复后点重试不用重说直接成功；放弃后录音文件删除。
 4. 系统设置里拒掉麦克风权限再点 → 权限文案不崩；重启授权后恢复。
 5. 说满 60 s 自动停 → 识别文本末尾带「（到 60 秒自动停了，后面的没录上）」。
-6. `⌘V` 粘贴报错截图 / Finder 拖图 / 图片按钮选图 → 输入条上方出现缩略图 + ×；写一句「这报错什么意思」发送 → 用户气泡显示图 + 文字 + `hh:mm · §seq`；账本 `user_message.payload.blob` 有 sha256 / bytes / mime；`~/.mangoz/blobs/<sha>` 存在且 sha 一致。
+6. `⌘V` 粘贴报错截图 / Finder 拖图 / 图片按钮选图 → 输入条上方出现缩略图 + ×；写一句「这报错什么意思」发送 → 用户气泡显示图 + 文字 + `hh:mm`；账本 `user_message.payload.blob` 有 sha256 / bytes / mime；`~/.mangoz/blobs/<sha>` 存在且 sha 一致。
 7. 真 key 追问「那怎么修」：请求带图（看 `snapshots/` 文件只有 blob 引用，不带 base64），回复读得懂截图内容；下一轮历史仍带图。
 8. 只贴图不打字发送 → 账本 `text: ""` + blob；模型回复正常（prompt【用户说】为「（只发了一张图）」）。
 9. 手动删 `blobs/<sha>` → M 该气泡显示「缺 blob」不崩；再发一条消息成功，历史该条以「（图已不在：…）」降级。
 10. 卸载重装 / 拿 P2 旧账本与旧 `db/mangoz.sqlite` 启动：schema v1→v2 迁移成功、旧消息照常显示与发送；删 `db/mangoz.sqlite` 重启自动重建一致，带图消息 blob 引用还在；旧快照可读。
 11. 无 key 贴图点发送 → 不写 blob、不落账，草稿和图都还在，状态行「还没配 key（打开设置…）」。
-12. 回归：S 小窗 / 设置窗 / 重建投影 / 夜间整理 / 气泡 `§seq` 不变；门禁 warnings=0。
+12. 回归：S 小窗 / 设置窗 / 重建投影 / 夜间整理 / 气泡尾注（仅 `hh:mm`）不变；门禁 warnings=0。
 
 已验（2026-12-18 P2a.1 真 key 探针）：MiniMax `/v1/chat/completions` 接受 OpenAI 兼容 `messages[].content` parts（`type=text` 在前、`type=image_url` 的 `image_url.url = "data:image/png;base64,…"`）→ HTTP 200 读图正确，`usage` 含 image token 计费；`/v1/speech_to_text` 用同一把 key、`model=asr-1.0` + `file`（`speech.m4a` / `audio/m4a`）→ HTTP 200 顶层 `text` / `duration`。未验：图片 mime 白名单与单图体积上限（按 MangoX 口径 PNG/GIF/WebP ≤1536 透传、其余 JPEG q0.8 ≤1536、10 MB 上限，未逐项打边界）；`language` header 传参未测（固定自动、不传）。
 

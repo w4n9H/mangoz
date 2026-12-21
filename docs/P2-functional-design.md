@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P2（叙事与装配：六层投影 + 召回 + 夜间整理）
 
-> 状态：草案 v1.1 · 2026-12-20 · 完成（P2.1–P2.6 ✅ 2026-12-18；人格升 v0.3 2026-12-20：宪法 + 第 9 条「说人话：窄窗聊天，不是写文档」/ seed「说话」改写 / 输出契约加窄窗对话约束，sha256 同步）
+> 状态：v1.2 · 2026-12-21 · 完成（P2.1–P2.6 ✅ 2026-12-18；人格升 v0.3 2026-12-20：宪法 + 第 9 条「说人话：窄窗聊天，不是写文档」/ seed「说话」改写 / 输出契约加窄窗对话约束，sha256 同步；2026-12-21 UI 收口：M 气泡不再显示可见 `§seq`（只留 hover 提示「账本第 N 行」）、正文 13→12 pt、气泡文字可选中复制）
 > 前置：`docs/P0-functional-design.md` v1.1（D3 / D5 / D7 / D8 / D9）、`docs/P1-functional-design.md` v1（已落盘：Schema v1 九表 + `recall_fts`、`Projector` 只折 events / messages、`ContextAssembler` 占位 system、`AgentRuntime` 单回合、`ProjectionSync` 追平/重建、S/M/设置窗）；出处别名同 P0 §7（`[S]`/`[R]`/`[M]`/`[N]`/`[P]`/`[W]`/`[T]`/`[E]`/`[L]`/`[U]`/`[MX]`）。
 
 ## 1. 目标与验收
@@ -19,7 +19,7 @@
 
 ## 2. 范围
 
-**做**：`MangoZKit/Bigram`（唯一实现）；persona spec 文件 + `PersonaSpec`（sha256 门 + 输出契约 + `system_version`）；P2 六类事件 payload（`episode` / `nightly` / `growth` / `prospect` / `forget` / `correction`）与宽松解码；`Projector` 折满九表 + 维护 `recall_fts`（含 `growth(apply)` 的效果落表、`forget(demote/expire/delete)` 投影态）；`RecallIndex` + `SQLiteRecallIndex` + `RecallPlanner`（bigram / bm25 / weight / recency / 过滤 / top 8 / quote ≤ 240）；`Narrative` 画像读模型；`ContextAssembler` 升级为稳定层 + 缓变层 + 召回块（带 seq）；`AgentRuntime` 写 `grounding`；`NightlyOrganizer` 六步 + `NightlySchedule` 触发判定 + App 钩子；M 气泡尾注 `§seq`；右键菜单「重建投影」；单测 / Golden / GroundingTests。
+**做**：`MangoZKit/Bigram`（唯一实现）；persona spec 文件 + `PersonaSpec`（sha256 门 + 输出契约 + `system_version`）；P2 六类事件 payload（`episode` / `nightly` / `growth` / `prospect` / `forget` / `correction`）与宽松解码；`Projector` 折满九表 + 维护 `recall_fts`（含 `growth(apply)` 的效果落表、`forget(demote/expire/delete)` 投影态）；`RecallIndex` + `SQLiteRecallIndex` + `RecallPlanner`（bigram / bm25 / weight / recency / 过滤 / top 8 / quote ≤ 240）；`Narrative` 画像读模型；`ContextAssembler` 升级为稳定层 + 缓变层 + 召回块（带 seq）；`AgentRuntime` 写 `grounding`；`NightlyOrganizer` 六步 + `NightlySchedule` 触发判定 + App 钩子；M 气泡尾注时间（`§seq` 不进可见 UI，只留 hover 提示）；右键菜单「重建投影」；单测 / Golden / GroundingTests。
 
 **不做**（归后面阶段，接口先留）：
 - 7 个修订工具的入口、确认卡、`style.note` 3 条/周 与 `question.ask` 2 次/天预算、7 天提案过期扫描、5 条漂移探针 → P6（P2 只写 `growth(propose)`、只读 `freeze/unfreeze`、只折 `apply/reject` 的投影效果）。
@@ -62,7 +62,7 @@ mangoz/
   persona/seed.md                  新增 出厂人格 v0.3（只读，随 App 打包）
   AppModel.swift                   改 boot 先验 persona；rebuildProjection()；夜间钩子
   AppDelegate.swift                改 右键菜单「重建投影」；persona 校验失败弹错退出
-  MView.swift                      改 气泡尾注 §seq
+  MView.swift                      改 气泡尾注时间（§seq 仅 hover）
 scripts/gate.sh                    不变（swift test → xcodebuild build）
 ```
 
@@ -262,7 +262,7 @@ public struct RecallHit {
 
 ## 9. 交互规格（P2 增量）
 
-- **M 气泡尾注 seq**：`bubbleText` 的时间尾注改为 `  hh:mm · §<seq>`（mono 9、muted；seq 是该气泡消息的账本 seq），hover 提示「账本第 N 行」；不改气泡圆角 / 宽度 / 颜色。用户泡与 AI 泡都带。
+- **M 气泡尾注（2026-12-21 收口）**：正文旁只显示 `  hh:mm`（mono 9、muted）；**不显示 `§seq`**（普通用户看不懂，像乱码）——账本行号只保留在 hover 提示「账本第 N 行」里。气泡正文 12 pt（原 13）、行距 3；正文可拖选、右键复制（`.textSelection(.enabled)`），用户泡 / AI 泡 / 只发图气泡都适用。不改气泡圆角 / 宽度 / 颜色。
 - **右键菜单**：`设置… ⌘,` / `重建投影` / 分隔线 / `退出 MangoZ ⌘Q`。「重建投影」→ `AppModel.rebuildProjection()`：`ProjectionSync.rebuildManual`（读全量 → `Projector.rebuild` → 追加 `system(op:"rebuild", detail:"manual")` 折库）→ `refreshFromProjection()`；失败 NSLog；不弹确认（只动投影、账本只多一行）。
 - 叙事层（`layers` 按钮）仍置灰（P5）；S 小窗、右缘窄标签、钉住 / 闲置 / 热键全部不变。
 - 手测钩子新增：`MANGOZ_RUN_NIGHTLY=1`（启动追平后强制跑一次夜间整理，DEBUG 控制）。
@@ -275,7 +275,7 @@ public struct RecallHit {
 | P2.2 | 事件 payload：`NarrativePayloads`（episode / nightly / growth / prospect / forget / correction 宽松解码 + `.json`）+ `LedgerWriter` 追加方法 + `RevisionState`；`NarrativePayloadTests`（往返、缺字段默认、未知字段忽略） | ✅ 2026-12-18（`NarrativePayloadTests` 7 例绿 · xcodebuild warnings=0；反例红：`GrowthPayload` 解码 `evidence = []` → `testGrowthPayloadRoundTripAndDefaults` 1 失败，还原 `cmp` 一致） |
 | P2.3 | 投影折满九表 + FTS：`Projector` 折叠 §6 全表（含 `growth(apply)` 效果、`forget` 三档、`correction` 超集替换、`recall_fts` index/unindex）；`ProjectionSync.rebuildManual`；GoldenTests 扩全事件类型（逐步 == 重放，九表 + FTS 逐行相等；删库重建不调模型）；右键「重建投影」菜单 | ✅ 2026-12-18（`GoldenNarrativeTests` 5 例绿 · xcodebuild warnings=0；反例红：`applyGrowth` 状态 `accepted` 改 `proposed` → 2 用例失败（accepted + golden），还原 `cmp` 一致） |
 | P2.4 | 召回与证据：`RecallIndex` / `SQLiteRecallIndex` / `RecallPlanner`（§8.3）；`Narrative` 画像读模型；`RecallTests`（两字词 / 过滤 / 权重 / 孤儿 / 状态排除 / quote 240 / since-until / limit）+ `GroundingTests`（inference 0.4 标推断、不升格、assistant 证据 false 0.6、无源不渲染、seq 可查） | ✅ 2026-12-18（`RecallTests` 11 + `NarrativeTests` 5 例绿 · warnings=0；反例红：`RecallPlanner` 去掉 `row.status == "active"` → `RecallTests` 2 失败（superseded 仍返回），还原 `cmp` 一致） |
-| P2.5 | 装配升级：`ContextAssembler` 稳定层 +「# 当前画像」缓变层（上限 / 截断 / 空态）+【想起的事】召回块（带 seq / 标签 / 0 命中省略）+ blocks 五块；`AgentRuntime` 接 `Narrative` + `RecallPlanner`、写 `grounding`；M 气泡尾注 `§seq`；单测（稳定前缀逐字节不变、profile 排序与截断 ≤ 2k、blocks 正确、空画像文案） | ✅ 2026-12-18（`ContextAssemblerTests` 9 + `GroundingTests` 5 + `AgentRuntimeTests` 增例等共 133 用例绿 · xcodebuild warnings=0；反例红：召回标签「你说过」改「你说」→ 3 用例失败，还原 `cmp` 一致；未做 UI 实机——按 boss 口径 P2 不测 UI） |
+| P2.5 | 装配升级：`ContextAssembler` 稳定层 +「# 当前画像」缓变层（上限 / 截断 / 空态）+【想起的事】召回块（带 seq / 标签 / 0 命中省略）+ blocks 五块；`AgentRuntime` 接 `Narrative` + `RecallPlanner`、写 `grounding`；M 气泡尾注（现只显时间，`§seq` 仅 hover）；单测（稳定前缀逐字节不变、profile 排序与截断 ≤ 2k、blocks 正确、空画像文案） | ✅ 2026-12-18（`ContextAssemblerTests` 9 + `GroundingTests` 5 + `AgentRuntimeTests` 增例等共 133 用例绿 · xcodebuild warnings=0；反例红：召回标签「你说过」改「你说」→ 3 用例失败，还原 `cmp` 一致；未做 UI 实机——按 boss 口径 P2 不测 UI） |
 | P2.6 | 夜间整理：`NightlyOrganizer` 六步 + `NightlySchedule.dueDay` + App 钩子（boot / 回合后 / `MANGOZ_RUN_NIGHTLY=1`）；`NightlyTests`（同 day 幂等、失败写 failed 不吞、冻结跳提案、>3 截断、无 evidence / 孤儿 evidence 丢、分步幂等不重调模型、到期 expire + due、抽检入 audit、空日直接 ok、20:00/23:31 触发判定）；`NightlySchedule` FixedClock 测试；README 更新（P2 功能 / 已知限制 / 手测钩子） | ✅ 2026-12-18（`NightlyTests` 11 例绿 · 全量门禁 144 cases 绿 · xcodebuild warnings=0；反例红：`dueDay` 边界 `>=` 改 `>` → `testNightlyScheduleDueDayBoundaries` 1 失败，还原 `cmp` 一致；未做实机与真 Flash） |
 
 ## 11. 门禁与手测
@@ -292,13 +292,13 @@ public struct RecallHit {
 - **Persona**：正确目录加载成功且 version / render 含宪法与 seed；篡改一个字节 → `.hashMismatch`；删文件 → `.missing`；缺失 version 注释 → 报错；stable token ≤ 6000。
 
 手测：
-1. 首启：`ledger-0001.jsonl` 第 1 行仍是 `system(start)`；M 气泡尾注 `hh:mm · §seq`（user / assistant 各自 seq）。
+1. 首启：`ledger-0001.jsonl` 第 1 行仍是 `system(start)`；M 气泡尾注只有 `hh:mm`（不显示 `§seq`；hover 提示「账本第 N 行」）；正文 12 pt、可选中复制。
 2. 发「我爱拿铁」→ `MANGOZ_RUN_NIGHTLY=1` 启动（或等 23:30 后）：账本多 `episode` / `growth(propose)` / `nightly(ok)`；再重启不重复跑（无第二条 `nightly(ok)`）；`db` 里 `episodes` 有行、`growth_proposals` status=proposed。
 3. 新回合发「我爱喝什么」→ 最新 `snapshots/<hash>.json.gz` 里 system 以宪法 + seed + `# 当前画像` 开头、user 消息里有【想起的事】且带 `[seq N · … · 你说过]`；回复提到拿铁；`assistant_message.grounding.recall_seqs` 含该 seq。
 4. 退出 → 删 `db/mangoz.sqlite` → 重启：`system(rebuild, detail "database missing")`，M 历史一条不少，召回命中照旧（不调模型）；右键「重建投影」再跑一次 `system(rebuild, detail "manual")`。
 5. 改 `mangoz.app/Contents/Resources/persona/seed.md` 一个字节重启：弹错说明文件对不上、不写账、不建库、进程退出。
 6. 断网/占位 key 触发夜间失败：账本多 `nightly(failed, error)`，不重试；恢复后 `MANGOZ_RUN_NIGHTLY=1` 可重跑补上 `nightly(ok)`。
-7. 截图核对 M 气泡 `§seq` 尾注与右键菜单「重建投影」；S / 右缘窄标签 / 钉住 / 30 s 闲置 / ⌥Space 回归不变。
+7. 截图核对 M 气泡尾注（仅时间）与右键菜单「重建投影」；S / 右缘窄标签 / 钉住 / 30 s 闲置 / ⌥Space 回归不变。
 8. （真 Flash，可选）真 key 跑一次夜间：`episodes` 1–5 条、提案 ≤ 3 条且每条 evidence 都在账本里、`nightly.usage` 有数。
 
 未验：真 Flash 夜间整理的实际输出 JSON 稳定性（mock 覆盖解析路径，真模型只在手测第 8 项验）。已验（P2.1）：`mangoz/persona/` 作 folder reference 会拷进 `Contents/Resources/persona/`，目录结构保留。
