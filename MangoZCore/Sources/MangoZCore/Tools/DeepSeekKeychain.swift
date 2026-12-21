@@ -66,6 +66,7 @@ public struct SystemKeychainDriver: KeychainDriver {
 }
 
 /// 一条钥匙串条目（service + account）：读 / 存（已存在则更新）/ 清（幂等）。
+/// 通用小工具（测试用；MangoZ 自己的 key 统一走 `KeychainVault` 合并条目）。
 public struct KeychainStore: Sendable {
     public let service: String
     public let account: String
@@ -104,22 +105,24 @@ public struct KeychainStore: Sendable {
 }
 
 /// DeepSeek API key 的唯一来源（可选，仅用于 `web.search` / `web.fetch`）：
-/// Keychain `app.mangoz.deepseek / apiKey`，与 MiniMax、MangoY 的 `cn.mangoy.secrets` 分条目。
-/// key 不进账本 / 快照 / 日志。
+/// 与 MiniMax key 共用一条钥匙串条目（`KeychainVault`：service `app.mangoz.vault` / account `v1`，
+/// 逻辑键 `deepseek`）；不共用 MangoY 的 `cn.mangoy.secrets`。key 不进账本 / 快照 / 日志。
 public enum DeepSeekKeychain {
-    public static let service = "app.mangoz.deepseek"
-    public static let account = "apiKey"
-    public static let store = KeychainStore(service: service, account: account)
+    /// 老版本的独立 service 名（仅作迁移读取位置；新写入只进 `KeychainVault`）。
+    public static let service = KeychainVault.legacyDeepseekService
+    public static let account = KeychainVault.legacyAccount
+    /// 在共用 vault 条目里的逻辑键。
+    public static let vaultKey = KeychainVault.deepseekKey
 
     public static func readAPIKey() -> String? {
-        store.read()
+        KeychainVault.shared.read(vaultKey)
     }
 
     public static func saveAPIKey(_ raw: String) throws {
-        try store.save(raw)
+        try KeychainVault.shared.save(raw, for: vaultKey)
     }
 
     public static func clearAPIKey() throws {
-        try store.clear()
+        try KeychainVault.shared.clear(vaultKey)
     }
 }

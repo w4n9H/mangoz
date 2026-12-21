@@ -111,7 +111,7 @@ user 输入 → Ledger.append(user_message)
 - 失败（网络 / 429 / 5xx / 401 / 超时 60 s / 空回复）→ **不写 `assistant_message`**；UI 状态行显示原因、草稿保留；用户重发即新一轮（P1 不自动重试）。
 - 请求形状照 `[R §02]`：OpenAI 兼容 `POST {baseURL}/chat/completions`，`model: MiniMax-M4`；P1 **先 `stream: false`**，SSE 流式与 `tool_calls` 一起在 P3 接（`ModelClient` 协议不因此改形状，只多一个流式方法）。
 - 模型路由：P1 只有 M4；Flash 留给 P4 心跳 / 夜间。
-- `baseURL` = `https://api.minimaxi.com/v1`（沿用 MangoX `ProviderPresets.swift:88`，P0 Q3）；**key 只从 Keychain 读**（service `app.mangoz.minimax`、account `apiKey`），不落账本 / 日志 / 快照 `[S §02]`。
+- `baseURL` = `https://api.minimaxi.com/v1`（沿用 MangoX `ProviderPresets.swift:88`，P0 Q3）；**key 只从 Keychain 读**（原 service `app.mangoz.minimax`、account `apiKey`；2026-12-21 起并入合并条目 `app.mangoz.vault / v1` 的 `minimax` 键，老条目只作一次性迁移读取），不落账本 / 日志 / 快照 `[S §02]`。
 
 **ContextAssembler（struct，纯函数式，只读）** `[M §01][R §03]`：
 - `system`（稳定层，占位）：一行身份 + 「你是 AI，不假装记得没记住的事」+ 输出约定（短句、不确定直说）。`system_version = "p1-draft"`；P2 换成带版本的 `persona/constitution.md` + `seed.md`（启动校验 sha256）。

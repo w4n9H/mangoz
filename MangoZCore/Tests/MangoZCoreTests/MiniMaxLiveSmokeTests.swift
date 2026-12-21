@@ -5,10 +5,10 @@ import XCTest
 final class MiniMaxLiveSmokeTests: XCTestCase {
     func testLiveMiniMaxRoundTrip() async throws {
         guard ProcessInfo.processInfo.environment["MANGOZ_LIVE_SMOKE"] == "1" else {
-            throw XCTSkip("设 MANGOZ_LIVE_SMOKE=1 且 Keychain 有 app.mangoz.minimax/apiKey 时才真打 MiniMax")
+            throw XCTSkip("设 MANGOZ_LIVE_SMOKE=1 且 Keychain 有 app.mangoz.vault/v1（minimax 键）时才真打 MiniMax")
         }
         guard let key = MiniMaxKeychain.readAPIKey() else {
-            throw XCTSkip("Keychain 未配 \(MiniMaxKeychain.service)/\(MiniMaxKeychain.account)")
+            throw XCTSkip("Keychain 未配 \(KeychainVault.service)/\(KeychainVault.account) 的 minimax 键")
         }
         let client = MiniMaxClient(apiKeyProvider: { key })
         let response = try await client.complete(

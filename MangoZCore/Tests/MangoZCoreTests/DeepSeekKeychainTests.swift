@@ -23,11 +23,15 @@ final class InMemoryKeychainDriver: KeychainDriver, @unchecked Sendable {
 }
 
 final class DeepSeekKeychainTests: XCTestCase {
-    func testDeepSeekUsesOwnServiceNotSharedWithMiniMaxOrMangoY() {
-        XCTAssertEqual(DeepSeekKeychain.service, "app.mangoz.deepseek")
-        XCTAssertEqual(DeepSeekKeychain.account, "apiKey")
-        XCTAssertNotEqual(DeepSeekKeychain.service, MiniMaxKeychain.service)
-        XCTAssertNotEqual(DeepSeekKeychain.service, "cn.mangoy.secrets")
+    func testBothKeysShareSingleVaultEntryNotMangoY() {
+        // 两把 key 合在一条 `app.mangoz.vault / v1`（每次重编只授权一次）；
+        // 老 service 名只作一次性迁移的读取位置，不共用 MangoY 的 `cn.mangoy.secrets`。
+        XCTAssertEqual(KeychainVault.service, "app.mangoz.vault")
+        XCTAssertEqual(KeychainVault.account, "v1")
+        XCTAssertNotEqual(KeychainVault.service, "cn.mangoy.secrets")
+        XCTAssertNotEqual(KeychainVault.service, "cn.mangoy.vault")
+        XCTAssertEqual(DeepSeekKeychain.vaultKey, KeychainVault.deepseekKey)
+        XCTAssertEqual(MiniMaxKeychain.vaultKey, KeychainVault.minimaxKey)
     }
 
     func testStoreSaveReadClearWithInMemoryDriver() throws {

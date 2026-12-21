@@ -22,7 +22,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **热键**：`⌥Space` 唤出 / 收起（M 开 → 收 M；S 开 → 收 S；都没开 → 弹 S）。
 - **设置窗**：菜单栏图标右键「设置…」（⌘,），或点 S 的「还没配 key（打开设置…）」；录入 MiniMax API key 存 Keychain，状态行「已配 / 未配 / 校验失败」；P3.7 起下方还有「DeepSeek API key（可选 · 联网搜索 / 读网页）」（保存 / 清除 / 已配未配状态，只进钥匙串）、「生图」档位（最快 `image-01` / 最好 H3，写 `meta.image`）、「工作区」根列表（× 移除 / NSOpenPanel 加入，写 `meta.workspace`，可 0 个）与「模型与思考」三场景下拉。
 - **运行时**：启动顺序 锁 → 修坏尾（`logs/ledger-corrupt-*`）→ 取号 → `system(start)` → 追平 SQLite 投影 → UI；退出写 `system(stop)`；第二个实例启动只激活旧实例、不写账。
-- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串（`app.mangoz.minimax / apiKey`；P3 起可选联网工具 key `app.mangoz.deepseek / apiKey`），不进账本 / 日志 / 快照。
+- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串（两把 key 合并存一条 `app.mangoz.vault / v1`，JSON 逻辑键 `minimax` / `deepseek`，每次重新编译只授权一次；老版本 `app.mangoz.minimax / apiKey`、`app.mangoz.deepseek / apiKey` 只作一次性迁移读取），不进账本 / 日志 / 快照。
 - **失败口径**：无 key 不落账；网络 / 401 / 429 / 5xx / 超时 / 空回复不写 `assistant_message`，状态行显示短因、草稿保留。
 
 ## 已实现（P2 增量）
