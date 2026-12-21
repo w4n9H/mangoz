@@ -1,8 +1,10 @@
 import SwiftUI
 import MangoZCore
 
-/// P3.8：「工作账单」弹窗内容——顶部摘要 + 思考原文（仅内存）+ 可滚动的工具调用明细。
+/// P3.8：「工作账单」弹窗内容——顶部摘要 + 行内明细（思考按步折叠 + 工具调用折叠，点开才看）。
 /// 数据源：账本按回合折出的 `TurnBill` + `AppModel` 内存里的实时计数 / 思考原文（运行中实时长出）。
+/// 2026-12-21：思考原文不再整段摊在顶部（大思考模型会撑爆窗口）；每步一行折叠行，与「思考 N 次」一一对应，
+/// 点开才显示该步原文（最高 160 pt、内部可滚）。
 struct WorkBillView: View {
     @EnvironmentObject private var model: AppModel
     /// P3.8：思考原文单独观察（M 时间流不因思考增量重算）
@@ -11,6 +13,8 @@ struct WorkBillView: View {
 
     @State private var failedOnly = false
     @State private var expanded: Set<Int64> = []
+    /// 展开的思考步号（默认全折叠）
+    @State private var expandedThinking: Set<Int> = []
 
     private var bill: TurnBill? {
         ToolFeed.bill(turn: turn, events: model.feedEvents)
@@ -22,10 +26,9 @@ struct WorkBillView: View {
     }
 
     private var thinkingCount: Int? {
-        if let live, live.thinkingCount > 0 {
-            return max(live.thinkingCount, bill?.thinkingCount ?? 0)
-        }
-        return bill?.thinkingCount
+        let stored = reasoningStore.turn == turn ? (reasoningStore.steps.keys.max() ?? 0) : 0
+        let total = max(stored, max(live?.thinkingCount ?? 0, bill?.thinkingCount ?? 0))
+        return total > 0 ? total : nil
     }
 
     private var toolCount: Int {
@@ -44,11 +47,19 @@ struct WorkBillView: View {
         failedOnly ? allRows.filter(\.failed) : allRows
     }
 
-    private var reasoning: String? {
-        guard reasoningStore.turn == turn,
-              !reasoningStore.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return nil }
-        return reasoningStore.text
+    private struct ThinkingItem: Identifiable {
+        let step: Int
+        let text: String
+        var id: Int { step }
+    }
+
+    /// 每个模型请求步一行（1...思考次数）；原文只在本次回复内存里，没有的步显示「没有原文」。
+    private var thinkingItems: [ThinkingItem] {
+        guard let count = thinkingCount, count > 0 else { return [] }
+        let texts = reasoningStore.turn == turn ? reasoningStore.steps : [:]
+        return (1...count).map { step in
+            ThinkingItem(step: step, text: texts[step] ?? "")
+        }
     }
 
     private var isRunning: Bool {
@@ -72,12 +83,6 @@ struct WorkBillView: View {
                 .padding(.top, 12)
                 .padding(.horizontal, 20)
 
-            if let reasoning {
-                reasoningBlock(reasoning)
-                    .padding(.top, 12)
-                    .padding(.horizontal, 20)
-            }
-
             filterBar
                 .padding(.top, 12)
                 .padding(.horizontal, 20)
@@ -87,6 +92,12 @@ struct WorkBillView: View {
 
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if !failedOnly, !thinkingItems.isEmpty {
+                        thinkingSection
+                        if !rows.isEmpty {
+                            Divider().overlay(ZTheme.lineSoft)
+                        }
+                    }
                     if rows.isEmpty {
                         Text(emptyText)
                             .font(ZTheme.sans(11))
@@ -168,30 +179,78 @@ struct WorkBillView: View {
             )
     }
 
-    private func reasoningBlock(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("思考原文 · 只在这次回复里看得到，不存档")
+    // MARK: - 思考（按步折叠行；点开才看原文）
+
+    private var thinkingSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("思考 · 点开看原文（不存档）")
                 .font(ZTheme.mono(9))
                 .foregroundStyle(ZTheme.muted)
-            ScrollView(.vertical) {
-                Text(text)
-                    .font(ZTheme.mono(10.5))
-                    .foregroundStyle(ZTheme.ink2)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+            ForEach(thinkingItems) { item in
+                thinkingRow(item)
             }
-            .frame(maxHeight: 140)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(hex: 0x14171E, opacity: 0.035))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(ZTheme.lineSoft, lineWidth: 1)
-            )
+        }
+    }
+
+    private func thinkingRow(_ item: ThinkingItem) -> some View {
+        let hasText = !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isExpanded = expandedThinking.contains(item.step)
+        return VStack(alignment: .leading, spacing: 5) {
+            Button {
+                guard hasText else { return }
+                if isExpanded {
+                    expandedThinking.remove(item.step)
+                } else {
+                    expandedThinking.insert(item.step)
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if hasText {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 7, weight: .semibold))
+                            .foregroundStyle(ZTheme.muted.opacity(0.8))
+                            .frame(width: 9, alignment: .center)
+                    } else {
+                        Color.clear.frame(width: 9, height: 1)
+                    }
+                    Text(hasText ? "思考 \(item.step) · \(item.text.count) 字" : "思考 \(item.step) · 没有原文")
+                        .font(ZTheme.mono(11))
+                        .foregroundStyle(hasText ? ZTheme.ink2 : ZTheme.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasText)
+            .help(hasText ? "点开看这一步的思考原文" : "这一步没有返回思考原文")
+            .accessibilityLabel(hasText ? "思考 \(item.step)，\(item.text.count) 字" : "思考 \(item.step)，没有原文")
+
+            if isExpanded, hasText {
+                ScrollView(.vertical) {
+                    Text(item.text)
+                        .font(ZTheme.mono(10.5))
+                        .foregroundStyle(ZTheme.ink2)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                }
+                .frame(maxHeight: 160)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(hex: 0x14171E, opacity: 0.035))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(ZTheme.lineSoft, lineWidth: 1)
+                )
+                .padding(.leading, 15)
+                Text("只在这次回复里看得到，不存档")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+                    .padding(.leading, 15)
+            }
         }
     }
 

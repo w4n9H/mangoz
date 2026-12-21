@@ -12,46 +12,61 @@ struct LiveActivity: Equatable {
 }
 
 /// P3.8：当前（或刚结束）回合的思考原文——只在内存，不落账 / 不进快照 / 不写历史。
+/// 按「模型请求步」分行保存（`step` 从 1 起，对应 `思考 N 次` 的每一步）；全部改折叠行，手动点开才看全文。
 /// 单独做成 ObservableObject：只有「工作账单」窗观察它；思考增量不再触发 M 时间流重算。
 @MainActor
 final class LiveReasoningStore: ObservableObject {
     @Published private(set) var turn: String?
-    @Published private(set) var text: String = ""
+    /// 步号 → 该步思考原文（只存非空；没返回思考的步不在此表）
+    @Published private(set) var steps: [Int: String] = [:]
 
-    func append(turn: String, text piece: String) {
+    func append(turn: String, step: Int, text piece: String) {
         if self.turn != turn {
             self.turn = turn
-            text = ""
+            steps = [:]
         }
-        text += piece
+        steps[step, default: ""] += piece
     }
 
     func reset() {
-        guard turn != nil || !text.isEmpty else { return }
+        guard turn != nil || !steps.isEmpty else { return }
         turn = nil
-        text = ""
+        steps = [:]
     }
 }
 
-/// 把逐块到达的思考增量在后台合并（≤ 80 ms 一次），避免每个 token 都开一次主线程 Task。
+/// 把逐块到达的思考增量在后台按「回合 + 步号」合并（≤ 80 ms 一次），避免每个 token 都开一次主线程 Task。
 private final class ReasoningCoalescer: @unchecked Sendable {
     private let lock = NSLock()
     private var turn = ""
-    private var pending = ""
+    private var step = 0
+    private var pending: [Int: String] = [:]
     private var scheduled = false
-    private let deliver: @Sendable (String, String) -> Void
+    private let deliver: @Sendable (String, [Int: String]) -> Void
 
-    init(deliver: @escaping @Sendable (String, String) -> Void) {
+    init(deliver: @escaping @Sendable (String, [Int: String]) -> Void) {
         self.deliver = deliver
+    }
+
+    /// 每步模型请求开始时调用（在 reasoningDelta 之前，保证增量归到正确步号）。
+    func beginStep(turn: String, step: Int) {
+        lock.lock(); defer { lock.unlock() }
+        if self.turn != turn {
+            self.turn = turn
+            pending = [:]
+        }
+        self.step = step
     }
 
     func push(turn: String, text: String) {
         lock.lock()
         if self.turn != turn {
             self.turn = turn
-            pending = ""
+            pending = [:]
+            step = 0
         }
-        pending += text
+        let target = max(step, 1)
+        pending[target, default: ""] += text
         if scheduled {
             lock.unlock()
             return
@@ -62,15 +77,15 @@ private final class ReasoningCoalescer: @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 80_000_000)
             guard let self else { return }
             let drained = self.drain()
-            if !drained.text.isEmpty { self.deliver(drained.turn, drained.text) }
+            if !drained.steps.isEmpty { self.deliver(drained.turn, drained.steps) }
         }
     }
 
-    private func drain() -> (turn: String, text: String) {
+    private func drain() -> (turn: String, steps: [Int: String]) {
         lock.lock(); defer { lock.unlock() }
         let t = turn
         let p = pending
-        pending = ""
+        pending = [:]
         scheduled = false
         return (t, p)
     }
@@ -78,7 +93,8 @@ private final class ReasoningCoalescer: @unchecked Sendable {
     func reset() {
         lock.lock(); defer { lock.unlock() }
         turn = ""
-        pending = ""
+        step = 0
+        pending = [:]
     }
 }
 
@@ -233,9 +249,14 @@ final class AppModel: ObservableObject {
             )
             approvalCenter = center
             // P3.8 抖动修复：正文增量不落地（不为主线程造任务）；思考增量在后台合并后再送主线程
-            let coalescer = ReasoningCoalescer { [weak self] turn, text in
+            let coalescer = ReasoningCoalescer { [weak self] turn, steps in
                 Task { @MainActor [weak self] in
-                    self?.liveReasoningStore.append(turn: turn, text: text)
+                    guard let self else { return }
+                    for step in steps.keys.sorted() {
+                        self.liveReasoningStore.append(
+                            turn: turn, step: step, text: steps[step] ?? ""
+                        )
+                    }
                 }
             }
             reasoningCoalescer = coalescer
@@ -252,9 +273,14 @@ final class AppModel: ObservableObject {
                     case .textDelta:
                         // 正文不显示流式草稿，不为每个 chunk 往主线程丢 Task
                         return
+                    case .stepStarted(let turn, let step):
+                        coalescer.beginStep(turn: turn, step: step)
+                        Task { @MainActor [weak self] in
+                            self?.handleProgress(event)
+                        }
                     case .reasoningDelta(let turn, let text):
                         coalescer.push(turn: turn, text: text)
-                    case .stepStarted, .toolSettled, .finished:
+                    case .toolSettled, .finished:
                         Task { @MainActor [weak self] in
                             self?.handleProgress(event)
                         }
