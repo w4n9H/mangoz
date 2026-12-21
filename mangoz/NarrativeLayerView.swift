@@ -1569,7 +1569,7 @@ struct NarrativeLayerView: View {
                 Text(row.confidenceLabel)
                     .font(ZTheme.mono(8.5))
                     .foregroundStyle(ZTheme.muted)
-                tag(row.validityLabel, color: validityColor(row))
+                tag(userModelValidityText(row), color: validityColor(row))
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
@@ -1585,13 +1585,11 @@ struct NarrativeLayerView: View {
                     Button {
                         model.promoteFact(row.factID)
                     } label: {
-                        ghostButton(row.isInference ? "确认" : "提权", color: ZTheme.green)
+                        ghostButton(promoteButtonLabel(row), color: ZTheme.green)
                     }
                     .buttonStyle(.plain)
-                    .help(row.isInference
-                          ? "确认这条推断（写一条 correction，成为你说过的话，权重 1.0）"
-                          : "提权（写一条 correction，恢复权重 1.0）")
-                    .accessibilityLabel("\(row.isInference ? "确认推断" : "提权")：\(row.statement)")
+                    .help(promoteButtonHelp(row))
+                    .accessibilityLabel("\(promoteButtonLabel(row))：\(row.statement)")
                 }
                 Button {
                     confirmDialog = ZConfirmDialog(
@@ -1634,9 +1632,25 @@ struct NarrativeLayerView: View {
         )
     }
 
+    /// 推断条被降权后，有效期标签不能把 `inference` 来源吃掉（否则「确认」按钮来源不明）。
+    private func userModelValidityText(_ row: UserModelFactRow) -> String {
+        row.isInference && row.isDemoted ? "推断 · 已降权" : row.validityLabel
+    }
+
+    /// 按钮文案跟卡面显示一致：只有「推断 · 待确认」才叫「确认」；已降权 / 其它都叫「提权」。
+    private func promoteButtonLabel(_ row: UserModelFactRow) -> String {
+        row.isInference && !row.isDemoted ? "确认" : "提权"
+    }
+
+    private func promoteButtonHelp(_ row: UserModelFactRow) -> String {
+        row.isInference && !row.isDemoted
+            ? "确认这条推断（写一条 correction，成为你说过的话，权重 1.0）"
+            : "提权（写一条 correction：成为你说过的话，权重 1.0）"
+    }
+
     private func validityColor(_ row: UserModelFactRow) -> Color {
-        switch row.validityLabel {
-        case "已降权": return ZTheme.rose
+        switch userModelValidityText(row) {
+        case "已降权", "推断 · 已降权": return ZTheme.rose
         case "推断 · 待确认": return ZTheme.amber
         case "长期有效": return ZTheme.green
         default: return ZTheme.ink2
