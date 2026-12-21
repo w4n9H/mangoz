@@ -17,7 +17,7 @@
 
 **做**：仓库骨架（App + `MangoZKit` + `MangoZCore` + `scripts/gate.sh`）；事件信封与 15 类枚举（P1 只发 4 类）；`EventLog`（追加 / 读 / 坏尾行修复）；`LedgerWriter`；SQLite 投影 9 表 + FTS5 的 v1 DDL（P1 只折 `events` / `messages`）；`Projector` 与整库重建；最小 `AgentRuntime`（单回合、无工具、非流式）；`ContextAssembler`（占位稳定层 + 最近 10 轮 + 输入）；`ModelClient`（协议 + MiniMax M4 实现）；S 小窗 322 pt + M 面板 420 pt；启动流程（锁 → 修尾 → 取号 → 开库 → 追平 → UI）；最小设置窗（只放 MiniMax key）。
 
-**不做**：工具 / 闸门 / 审批（P3）；唤醒 / 心跳 / 三道门 / 侧账 ticks（P4）；叙事六层的数据写入（表先建空着，P2）；语音输入与图片（P2a，输入条麦克风 / 图片按钮不加）；夜间整理、回看叙事层、连接器、导出 / scrub（回看叙事层 / 导出 / scrub 已于 P5 落地；连接器 → P7）；SSE 流式（P3）；onboarding（P6，P1 用占位人格文本）。
+**不做**：工具 / 闸门 / 审批（P3）；唤醒 / 心跳 / 三道门 / 侧账 ticks（P4）；叙事六层的数据写入（表先建空着，P2）；语音输入与图片（P2a，输入条麦克风 / 图片按钮不加）；夜间整理、回看叙事层、连接器、导出 / scrub（回看叙事层 / 导出 / scrub 已于 P5 落地；连接器 → P7）；SSE 流式（P3）；onboarding（P6，设计见 `docs/P6-functional-design.md`；P1 用占位人格文本）。
 
 ## 3. 工程骨架
 

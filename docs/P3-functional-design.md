@@ -35,7 +35,7 @@
 - 文档：本文档、P0 口径同步（非目标 / D4 / D8 / Q7 / §4 P3 行 / §7 生图行）、README。
 
 **不做**：
-- `wake.schedule`（P4：没有 `WakeScheduler` 就写不了东西，不注册假工具）；`skill.load` 与 7 个修订工具（P6）；连接器 3（P7）；CU 2（v1 不上线）；`approve` 作为可调工具（见 §4）。
+- `wake.schedule`（P4：没有 `WakeScheduler` 就写不了东西，不注册假工具）；`skill.load` 与 7 个修订工具（P6；契约见 `docs/P6-functional-design.md` §5）；连接器 3（P7）；CU 2（v1 不上线）；`approve` 作为可调工具（见 §4）。
 - 连接器事件、webhook、`connector_event`（P7）；MCP；向量召回；技能系统。
 - 生图的尺寸 / 比例 / 多张 / 图生图 / 改图（只 1:1、1K / 默认、1 张）；跨会话同 prompt 缓存（不做——每次确认卡都真的出钱，要复用等 dogfood 后再议）。
 - 历史窗口回填工具结果全文（最近 10 轮只带摘要；原文在账本，P5 回看再展开）；`messages` 表不新增 tool 行。
@@ -102,7 +102,7 @@ MangoZCore/Tests/MangoZCoreTests/
 - 总数 33 = `[T]` 的 32 + `generate_image`（P0 Q7 改口）。每轮 `tools` 字段只放**已启用的常驻工具**：P3 **配了 DeepSeek key = 18 项**（16 固定 + `web.search` / `web.fetch`），**没配 = 16 项**（不含这两个 web 工具）。
 - **web 2 项是条件启用**：目录里仍登记为 enabled（`effect: read` / `auto`），但 `ToolRegistry.requestSpecs(webEnabled:)` / `requestNames(webEnabled:)` / `conventions(webEnabled:)` 按「DeepSeek key 是否存在」（`DeepSeekKeychain.readAPIKey() != nil`）决定是否列入；`webEnabled == false` 时请求 `tools` 没有它们、稳定层「工具约定」也不列这两行，模型调用它们走「没有这个工具」（`tool_invalid_args`）。key 在 / 不在设置窗切换后，**下一回合**的 tools + 约定 + `digest` 一起变（新快照；不写账本配置）。工具目录 `lint` / `assert()` 仍核 33 项全部合法（web 2 项按 enabled 计）。
 - 12 个按需（连接器 3 / CU 2 / 修订 7）不入 `tools`：只在稳定层「工具约定」列已启用者名字 + 一句话；P3 启用 0 个 → 约定块写「按需能力还没接入」。
-- 未启用的仍登记在目录里（`availability = .planned("P4" / "P6" / "P7" / "不上线")`；`approve` 是 `.mechanism`），`ToolRegistry.lint` / `assert()` 核「名字唯一、summary 非空、schema 是对象、effect 非空、gate 与 effect 相容、enabled 必须常驻、超时 > 0、禁名不存在」；启动在 `AppSession.open` 第一行（不合法不抢锁不写账）。
+- 未启用的仍登记在目录里（`availability = .planned("P4" / "P6" / "P7" / "不上线")`；`approve` 是 `.mechanism`），`ToolRegistry.lint` / `assert()` 核「名字唯一、summary 非空、schema 是对象、effect 非空、gate 与 effect 相容、enabled 必须常驻、超时 > 0、禁名不存在」；启动在 `AppSession.open` 第一行（不合法不抢锁不写账）。**P6 增量**：`lint` 放宽为「仅 7 个修订工具可 `!resident && .enabled`」，并加 `group == "自我修订"` 只许这 7 个、「第 8 个修订入口」反例与禁名断言（`docs/P6-functional-design.md` §5.1）。
 - 四个禁名 `constitution.update` / `seed.update` / `ledger.edit` / 外部内容 → persona **压根不在目录**（不是禁用）。
 
 | 分组 | 工具 | effect | gate | 超时 | P3 状态 |
@@ -126,13 +126,13 @@ MangoZCore/Tests/MangoZCoreTests/
 | | `narrative.project` | read | auto | 30 s | ✅ P3.3（只读投影：facts / people / prospects / episodes / procedures） |
 | | `pointer` | read（pin = 只追加） | auto | 30 s | ✅ P3.3（pin / verify；表 `pointers`；文件改了 / 没了 → `ok:false, changed:true`） |
 | 唤醒（1） | `wake.schedule` | self | auto（有预算） | — | ✅ P4.4（`WakeScheduler`；5 次/天、单目标 ≤3、退避 1×/3×/6×、第 6 次审批卡、醒来回合只读；P4.7 已接 App `WakeLoop`） |
-| 技能（1） | `skill.load` | read | auto | — | ⏳ P6 |
+| 技能（1） | `skill.load` | read | auto | — | ⬜ P6（契约见 `docs/P6-functional-design.md` §5.4） |
 | 连接器（按需 3） | `connector.list` / `connector.call` / `connector.subscribe` | read / external | — | — | ⏳ P7 |
 | CU（按需 2） | `screen.capture` / `screen.act` | read / external | — | — | ⏳ v1 不上线 |
-| 修订（按需 7） | `style.note` / `procedural.learn` / `question.ask` / `prospective.add` / `relationship.propose` / `user_model.propose` / `growth.freeze` | self | — | — | ⏳ P6 |
+| 修订（按需 7） | `style.note` / `procedural.learn` / `question.ask` / `prospective.add` / `relationship.propose` / `user_model.propose` / `growth.freeze` | self | — | — | ⬜ P6（契约见 `docs/P6-functional-design.md` §5.3） |
 | 生图（新 · 第 33） | `generate_image` | external | confirm（每张一张卡带预览） | 档位等待 + 20 s（fast 140 s / best 620 s） | ✅ P3.6（§8） |
 
-**「常驻 20」到齐的账**：文件读 3 + 文件写 3 + 执行 4 + Web 2 + 问询·审批 2 + 读自己 4 + 唤醒 1 + 技能 1 = 20（`approve` 是卡机制，不占可调名额）。P3 固定可调 **16 项**（文件读 3 + 文件写 3 + 执行 4 + 问询 1 `ask` + 读自己 4 + `generate_image` 1；`wake.schedule` / `skill.load` 分别 P4 / P6 点亮）+ **条件可调 2 项**（`web.search` / `web.fetch`，DeepSeek key 已配才进 `tools`）→ **18 项 / 未配 16 项**。
+**「常驻 20」到齐的账**：文件读 3 + 文件写 3 + 执行 4 + Web 2 + 问询·审批 2 + 读自己 4 + 唤醒 1 + 技能 1 = 20（`approve` 是卡机制，不占可调名额）。P3 固定可调 **16 项**（文件读 3 + 文件写 3 + 执行 4 + 问询 1 `ask` + 读自己 4 + `generate_image` 1；`wake.schedule` / `skill.load` 分别 P4 / P6 点亮）+ **条件可调 2 项**（`web.search` / `web.fetch`，DeepSeek key 已配才进 `tools`）→ **18 项 / 未配 16 项**。**P6 点亮后**：常驻可调 20 / 18（含 `skill.load`）+ 用户回合按需修订 7 → **27 / 25**（醒来回合仍只 20 / 18；`docs/P6-functional-design.md` §5.1）。
 
 ## 5. 四档 effect、工作区与闸门
 

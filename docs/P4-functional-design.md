@@ -33,9 +33,9 @@
 **不做**（明确划界）：
 - **真连接器**（日历 / 邮件 / 文件监控适配器）→ P7；P4 只把 `connector_event` 路径、优先级、去重与注入接口备好，用测试事件验证。
 - **「今天」可取消列表 UI / 折叠事流 / 承诺卡** → P5（P4 只落 `wakes` 投影与 `cancel` 能力；P5.7 已接叙事层「今天」折叠事流与承诺卡展示，承诺收口 / 改期写 `wake(cancel)`）。
-- **7 个修订工具 / 提案预算 / 漂移探针** → P6（夜间整理仍只产 P2 已定的提案；`style.note` 等不因 P4 提前启用）。
+- **7 个修订工具 / 提案预算 / 漂移探针** → P6（夜间整理仍只产 P2 已定的提案；`style.note` 等不因 P4 提前启用；设计已落盘 `docs/P6-functional-design.md` §5–§7）。
 - **系统通知 / 菜单栏角标 / 声音 / 点击气泡跳到对应行** → 不属 P4；主动消息只进 M / S（打开才看见）。
-- **专注模式 / 日历自动联动 / 自定义作息时间设置窗** → raw v0.3 以后；P4 固定默认值（心跳 08:00–23:00 / 30 min、静默 23:30–08:00、开口预算 3/天）。
+- **专注模式 / 日历自动联动 / 自定义作息时间设置窗** → raw v0.3 以后；P4 固定默认值（心跳 08:00–23:00 / 30 min、静默 23:30–08:00、开口预算 3/天）。**P6 增量（`docs/P6-functional-design.md` §4.5 / Q13）**：onboarding 关系初始偏好（静默起止、主动档位 安静 1 / 适度 3 / 积极 5 次/天，默认仍 = P4 常量）经 `RelationPreferences` 进 `WakeSchedule` / `WakeGate` / `WakeScheduler`；未做 onboarding 的旧数据逐例保持 P4 行为，心跳与清晨固定节律时刻不变。
 - 巡检网页轮询、后台常驻进程（App 关闭期间不工作；重开补账按 §6）；`wake.schedule` 跨设备；`connector_event` 真推送。
 - 不做「自己调用 `wake.schedule` 把间隔设得更短」的绕过：退避与每日次数是服务端式硬约束，工具调用与定时器都过同一 `WakeGate` / `WakeLimits`。
 
@@ -164,7 +164,7 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 - 必填：`because`（为什么醒，一句写给自己也给人看）、`check`（醒来检查什么）；
 - 二选一（都没有 → `tool_invalid_args`「无主」）：`prospective_id`（引用已有 open 前瞻）或 `title`（用户回合里新建一条前瞻；只允许用户回合，醒来回合传 `title` 直接拒 `no_owner`）；可再带 `due_at?`（默认 = 本次 `due_at`）与 `expire_at?`（默认 `now + 3h`）写进新前瞻；
 - `after` 与 `at` 二选一（都可缺省 = `after: "30m"`）；`expire_at?`、`max_fires?`（1…3，默认 3）、`on_ready?`（`speak` 默认 / `quiet`）。
-- **新建前瞻**：写 `prospect(op:"add", id:"p_…", kind:"promise", title, due_at, expire_at)`，`source_seq = 当前 user_message.seq`（谁的要求谁做主，不是她自己冒出来的）；紧接着写 `wake(schedule, prospective_id: 新 id)`。两步同一条调用链、同一 `turn`；任一步失败都不留 armed schedule。P2 §5 留下的 `prospect(add)` 写入者即此（`prospective.add` 修订工具仍是 P6 的自主提案入口，需确认卡，不在 P4）。
+- **新建前瞻**：写 `prospect(op:"add", id:"p_…", kind:"promise", title, due_at, expire_at)`，`source_seq = 当前 user_message.seq`（谁的要求谁做主，不是她自己冒出来的）；紧接着写 `wake(schedule, prospective_id: 新 id)`。两步同一条调用链、同一 `turn`；任一步失败都不留 armed schedule。P2 §5 留下的 `prospect(add)` 写入者即此（`prospective.add` 修订工具仍是 P6 的自主提案入口，需确认卡，不在 P4；P6 设计稿 §5.3：确认卡批准后 `growth(apply)` 折 `prospect(add)`）。
 
 - **时间解析**：`after` 支持 `30m` / `2h` / `90s`（5 s–24 h，最小 1 min 生效）；`at` 支持 ISO8601 或本地 `HH:MM`（下一次到来的该时刻）；都缺省 = 30 min；同时给两个 → `tool_invalid_args`。请求 `due_at >= expire_at` 或超过 `now + 24h` → `invalid_expire` / `too_far`。
 - **受理顺序**：① 归属校验：`prospective_id` 存在且 open，或（仅用户回合）`title` 非空且可建新前瞻；醒来回合只允许 `prospective_id == 本次醒来的 prospective_id`（不产生无主新唤醒，也不改挂到别的目标）；② 同一前瞻同时只允许 1 条 `armed`——新建即把旧 `armed` 标 `wake(cancel, reason:"superseded")`；③ 单目标连续 ≤ 3（已 fire 次数 + 已受理的 arm 计入）；④ 每日 5 次预算（`UsageMeter.tryConsume("self_wake")`；第 6 次不消耗、出审批卡；批准后创建且计入当日溢出）；⑤ 退避抬升；⑥ 需要时先写 `prospect(add)`，再写主账 `wake(op:"schedule", id:"wk_…", prospective_id, because, check, due_at, expire_at, max_fires, on_ready, base_interval)` + 投影 `wakes`。
