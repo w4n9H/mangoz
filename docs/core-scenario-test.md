@@ -22,20 +22,25 @@
 
 ## 0. 测试前准备（约 5 分钟）
 
-### 推荐：用全新数据根从头走一遍
+### 推荐：清空 `~/.mangoz` 备份后从头走一遍
 
-这样能一次性把首启引导也测到，而且不会污染日常 `~/.mangoz` 账本。**先退出正在运行的 MangoZ**（右键菜单栏 `Z` →「退出 MangoZ」），然后在终端里启动 Debug 版 App（终端窗口留着别关，核对账本另开一个终端）：
+这样能一次性把首启引导也测到，得到的也是全新默认状态（狗粮档「稳定」/ 未冻结 / 无红线降级）。**先退出正在运行的 MangoZ**（右键菜单栏 `Z` →「退出 MangoZ」），然后在终端备份并移走旧数据根：
 
 ```bash
-cd /Users/moofs/Code/mangoz
-MANGOZ_HOME=/tmp/mz-core-test .build-app/Build/Products/Debug/mangoz.app/Contents/MacOS/mangoz
+mv ~/.mangoz ~/.mangoz.bak-$(date +%Y%m%d-%H%M)
 ```
 
-或者用 Xcode：Scheme → Edit Scheme… → Run → Arguments → Environment Variables 加一条 `MANGOZ_HOME=/tmp/mz-core-test`，然后 Run。
+再启动 Debug 版 App（直接启动即可，会重新创建 `~/.mangoz`；终端窗口留着别关，核对账本另开一个终端）：
 
-- `MANGOZ_HOME` 只换账本/投影/快照/blob 的落盘位置；API key（Keychain）与系统日历权限仍全局共享，平时配过的 MiniMax key 不用重配。若设置里显示未配，进 设置 →「模型」填一次。
-- 如果你不想用临时数据根：直接正常启动，跳过第 1 步（首启引导），从第 2 步「改关系初始」或第 3 步开始即可；其余步骤一样。
-- 也可以用 `open` 正常启动日常 App，此时所有操作落在 `~/.mangoz`，测完可用 `mangozctl scrub` 清理测试对话（见步骤 30）。
+```bash
+open /Users/moofs/Code/mangoz/.build-app/Build/Products/Debug/mangoz.app
+```
+
+- 钥匙串**不受影响**：`~/.mangoz` 里没有 API key / 授权码，清掉后 MiniMax / DeepSeek key 照旧可用，不用重填。连接器状态在账本里，所以日历 / 邮箱都会回到「未连接」；系统日历权限仍被允许，步骤 37 要手动去系统设置关一次再验。
+- 测试期间**不要重新编译** Debug 版（ad-hoc 签名一变钥匙串就会重新弹授权）；用已构建好的 App 一次走完，最多只会为钥匙串条目各授权一次。
+- 测完想还原旧账本：退出 App 后 `rm -rf ~/.mangoz && mv ~/.mangoz.bak-* ~/.mangoz`（不需要旧数据就留着或删掉备份目录都行）。
+- 备选：不想动 `~/.mangoz` 时，可用临时数据根启动：`MANGOZ_HOME=/tmp/mz-core-test .build-app/Build/Products/Debug/mangoz.app/Contents/MacOS/mangoz`（或 Xcode Scheme 里加同名环境变量），后续命令把 `~/.mangoz` 换成 `/tmp/mz-core-test` 即可。
+- 如果你就是想接着现有 `~/.mangoz` 测（不清空）：跳过第 1 步（首启引导），从第 2 步「改关系初始」或第 3 步开始即可；其余步骤一样。
 
 ### 备好四样东西
 
@@ -64,10 +69,12 @@ printf 'MangoZ 测试便签：周五下午三点评审\n' > ~/Desktop/mz-test/no
 - 另开一个终端的核对变量：
 
 ```bash
-ROOT=/tmp/mz-core-test
+ROOT=~/.mangoz
 LOG=$ROOT/ledger/ledger-0001.jsonl
 tail -n 5 "$LOG"
 ```
+
+> 本文下面的核对命令直接写 `~/.mangoz/...`，另开终端也能直接用；若走备选临时数据根，把 `~/.mangoz` 换成 `/tmp/mz-core-test`（或 `$ROOT`）。
 
 > 提示：配置类改动（设置、onboarding、连接器、评估）都是「改了就写账本」；设置层底部小字「ESC 回对话 · 改动即写账本」。
 
@@ -88,7 +95,7 @@ tail -n 5 "$LOG"
   7. 你希望我多主动？（安静 / 适度 / 积极三张单选卡）
 - [ ] 每题按钮「下一步」（最后一题变「完成」），最后一题「完成」后进入「连接器」占位页，再点「完成」。
 - [ ] **应该看到**：回到对话层，出现一条 AI 消息（第一封信），带称呼：「今天第一次见到你，{你的称呼}。我是 MangoZ，不是真人——以后我会慢慢记住我们之间的事；今天聊的这些，你随时都能改。」；S 小窗不再提示「先在主面板完成第一次设置」。账本此时大致是 seq 1 `system(start)` → seq 2 `system(onboarding, source:"onboarding")` → seq 3 `assistant_message(kind:"letter")`；**没有** `user_message`，也没有模型请求。
-- [ ] （可另测一次）删掉临时数据根 `/tmp/mz-core-test` 重新启动，首屏点「跳过全部」→ 第一封信变成无称呼模板（「今天第一次见到你。我是 MangoZ，不是真人——…」）；七题都取默认（先给结论 / 简短要点 / 看场合切换 / 23:30–08:00 / 适度）。
+- [ ] （可另测一次）退出 App，`mv ~/.mangoz ~/.mangoz.bak-skip-$(date +%H%M)`，再启动 App：首屏点「跳过全部」→ 第一封信变成无称呼模板（「今天第一次见到你。我是 MangoZ，不是真人——…」）；七题都取默认（先给结论 / 简短要点 / 看场合切换 / 23:30–08:00 / 适度）。
 - **通过**：引导只写 onboarding 事件 + 第一封信；不调模型、不写 user_message；跳过项不阻塞；完成后可正常聊天。
 
 ### 2. 随时改关系初始
@@ -269,8 +276,8 @@ tail -n 5 "$LOG"
 - [ ] 终端建一个技能文件：
 
 ```bash
-mkdir -p /tmp/mz-core-test/skills/brief
-cat > /tmp/mz-core-test/skills/brief/SKILL.md <<'EOF'
+mkdir -p ~/.mangoz/skills/brief
+cat > ~/.mangoz/skills/brief/SKILL.md <<'EOF'
 输出必须是三行：
 结论：一句话
 理由：一句话
@@ -298,7 +305,7 @@ EOF
 ### 22. 进入叙事层与「今天」
 
 - [ ] M 右上 `layers` → 整个面板切到叙事层：头部 `‹` / 标题「她记得的你」/ 副标「Self-Narrative · 第二层 · 可续写 可修订」/ 右侧导出图标；页签条 9 项（今天 / 承诺 / 朋友 / 状态 / 用户模型 / 情景 / 程序 / 工作 / 记分卡），默认露出前几个，右边 `▸` 可点开滑出后段；页签条能横拖。
-- [ ] 「今天」页：顶部一行账本概览（`账本 N 卷 · 最后 seq M · 路径 /tmp/mz-core-test/ledger` 之类）；下方折叠事流按日分组（今天 / 昨天…），心跳 / 后台事折成一行组；点开组或行展开逐行带 `seq`；点某行弹出原文卡（seq / type / source / ts / payload + 「复制」），再点关闭。
+- [ ] 「今天」页：顶部一行账本概览（`账本 N 卷 · 最后 seq M · 路径 ~/.mangoz/ledger` 之类）；下方折叠事流按日分组（今天 / 昨天…），心跳 / 后台事折成一行组；点开组或行展开逐行带 `seq`；点某行弹出原文卡（seq / type / source / ts / payload + 「复制」），再点关闭。
 - [ ] 点几种不同的行检查折叠规则：同一个 turn 的用户话 + AI 回复 + 工具事件折成一行组；沉默心跳折成「HH:mm–HH:mm 心跳 ×N · 全部静默」这样的组；你的单独操作 / 后果行不折叠。
 - [ ] `ESC` 或 `‹`：回对话层且不收起面板；面板缩回后再打开回到对话层。
 - **通过**：九页签可切可横滑；原文能回账本；折叠 / 展开正常。
@@ -371,42 +378,43 @@ EOF
 ```bash
 cd /Users/moofs/Code/mangoz
 CTL="swift run --package-path MangoZCore mangozctl"
-$CTL export --home /tmp/mz-core-test --out /tmp/mz-export.mangozpack
+$CTL export --home ~/.mangoz --out /tmp/mz-export.mangozpack
 $CTL import --home /tmp/mz-core-restore --in /tmp/mz-export.mangozpack
-diff /tmp/mz-core-test/ledger/ledger-0001.jsonl /tmp/mz-core-restore/ledger/ledger-0001.jsonl && echo LEDGER_IDENTICAL
+diff ~/.mangoz/ledger/ledger-0001.jsonl /tmp/mz-core-restore/ledger/ledger-0001.jsonl && echo LEDGER_IDENTICAL
 ```
 
 - [ ] 应该看到：export 报告卷 / 事件数；import 报告 volumes / events / rebuilt；终端打印 `LEDGER_IDENTICAL`。
-- [ ] 验证导回后的目录能开：`MANGOZ_HOME=/tmp/mz-core-restore .build-app/Build/Products/Debug/mangoz.app/Contents/MacOS/mangoz`（另开终端或另开窗口）→ M 历史、承诺、朋友与导出前一致；看一眼后右键 Z 退出。之后回到 `/tmp/mz-core-test` 继续测（重新用 `MANGOZ_HOME=/tmp/mz-core-test` 启动）。
+- [ ] 验证导回后的目录能开：`MANGOZ_HOME=/tmp/mz-core-restore .build-app/Build/Products/Debug/mangoz.app/Contents/MacOS/mangoz`（另开终端或另开窗口）→ M 历史、承诺、朋友与导出前一致；看一眼后右键 Z 退出。之后回到 `~/.mangoz` 继续测（退出临时实例后，用 `open /Users/moofs/Code/mangoz/.build-app/Build/Products/Debug/mangoz.app` 重新启动）。
 - [ ] 非空目录保护：`$CTL import --home /tmp/mz-core-restore --in /tmp/mz-export.mangozpack` → 应被拒（提示目标不是空目录、退出码 2）；带 `--force` 才会把旧数据移到 `backup/import-*` 再导入。
-- [ ] （可选）带选项导出：`$CTL export --home /tmp/mz-core-test --without-prospects --out /tmp/mz-no-prospects.mangozpack` → 导入到一个新空目录（如 `/tmp/mz-core-nop`）→ 承诺页为空、历史还在。
-- [ ] 自动重建：退出 App，`rm /tmp/mz-core-test/db/mangoz.sqlite`，再用 `/tmp/mz-core-test` 启动 → App 正常打开、历史一条不少，账本多一行 `system(op:"rebuild", …)`（不需要手动重建）。
+- [ ] （可选）带选项导出：`$CTL export --home ~/.mangoz --without-prospects --out /tmp/mz-no-prospects.mangozpack` → 导入到一个新空目录（如 `/tmp/mz-core-nop`）→ 承诺页为空、历史还在。
+- [ ] 自动重建：退出 App，`rm ~/.mangoz/db/mangoz.sqlite`，再启动 App → 正常打开、历史一条不少，账本多一行 `system(op:"rebuild", …)`（不需要手动重建）。
 - **通过**：导回后账本字节一致、可正常打开；非空目录受保护；删库重开会自动重放账本。
 
-### 30. 硬删 `scrub`（用测试根演练）
+### 30. 硬删 `scrub`（先备份再演练）
 
-- [ ] App 未运行（步骤 29 末尾已退出）。先挑一条测试消息的 seq：`grep '"type":"user_message"' /tmp/mz-core-test/ledger/ledger-0001.jsonl | tail -n 3`，比如「我养了一只叫年糕的橘猫」那条，记下 `seq` 和原句。
+- [ ] App 未运行（步骤 29 末尾已退出）。稳妥起见先留一份整包备份：`cp -R ~/.mangoz /tmp/mz-before-scrub`。
+- [ ] 先挑一条测试消息的 seq：`grep '"type":"user_message"' ~/.mangoz/ledger/ledger-0001.jsonl | tail -n 3`，比如「我养了一只叫年糕的橘猫」那条，记下 `seq` 和原句。
 - [ ] 终端执行（把 `<seq>` 换成你的数字）：
 
 ```bash
 CTL="swift run --package-path MangoZCore mangozctl"
-$CTL scrub --home /tmp/mz-core-test --yes <seq>
-sed -n '<seq>p' /tmp/mz-core-test/ledger/ledger-0001.jsonl
-grep -rn '年糕' /tmp/mz-core-test/ledger /tmp/mz-core-test/snapshots
+$CTL scrub --home ~/.mangoz --yes <seq>
+sed -n '<seq>p' ~/.mangoz/ledger/ledger-0001.jsonl
+grep -rn '年糕' ~/.mangoz/ledger ~/.mangoz/snapshots
 ```
 
-- [ ] **应该看到**：输出含 `scrubbed: 1 · derived forget: … · snapshots removed: … · backup: …`；该 seq 行变成壳：`"type":"system"` 且 `"payload":{"op":"scrub","detail":"redacted"}` 之类（seq 与 ts 保留）；`grep` 结果为空（若同一句还出现在别的未点名事件里、比如别处复述，则仍可能命中，属设计边界：要一起抹就把那些 seq 也列上）；`backup/scrub-*/` 有原卷备份。
+- [ ] **应该看到**：输出含 `scrubbed: 1 · derived forget: … · snapshots removed: … · backup: …`；该 seq 行变成壳：`"type":"system"` 且 `"payload":{"op":"scrub","detail":"redacted"}` 之类（seq 与 ts 保留）；`grep` 结果为空（若同一句还出现在别的未点名事件里、比如别处复述，则仍可能命中，属设计边界：要一起抹就把那些 seq 也列上）；`backup/scrub-*/` 有原卷备份。想恢复整包：退出 App 后把 `/tmp/mz-before-scrub` 拷回 `~/.mangoz`。
 - [ ] 重复执行同一命令 → 提示已经抹过 / `already`，不重复写，退出码 0。
 - [ ] App 在跑时执行 scrub → 被拒（退出码 2，「先退出 MangoZ 再 scrub」）。
-- [ ] 重新用 `MANGOZ_HOME=/tmp/mz-core-test` 启动 App → 历史里那条变「已抹除」壳行，其他消息不少；`$CTL rebuild --home /tmp/mz-core-test` 也可重建投影（App 退出后执行，会多一行 `system(rebuild)`）。
+- [ ] 重新启动 App（`open /Users/moofs/Code/mangoz/.build-app/Build/Products/Debug/mangoz.app`）→ 历史里那条变「已抹除」壳行，其他消息不少；退出后 `$CTL rebuild --home ~/.mangoz` 也可重建投影（会多一行 `system(rebuild)`）。
 - **通过**：目标原文从账本 / 投影 / 快照里消失、seq 不重排、重复幂等、App 在跑时拒绝。
-- 备注：`scrub` 只接受业务行；`system` / `forget` 行受保护；只用在 `/tmp` 测试根，不要对日常账本随手试。
+- 备注：`scrub` 只接受业务行；`system` / `forget` 行受保护；本次全程在测试账本上操作，不要在日常账本上随手试。
 
 ---
 
 ## 7. 连接器：日历与 QQ 邮箱（P7.3 / P7.4 / P7.5 / P7.7）
 
-> 从这一步起用 `/tmp/mz-core-test` 重新启动 App（如果还没开）：退出其他实例后执行 `MANGOZ_HOME=/tmp/mz-core-test .build-app/Build/Products/Debug/mangoz.app/Contents/MacOS/mangoz`。
+> 从这一步起如还没开 App，用 `open /Users/moofs/Code/mangoz/.build-app/Build/Products/Debug/mangoz.app` 启动即可（数据在 `~/.mangoz`）。
 
 ### 31. 连接日历（系统权限）并读日程
 
@@ -519,7 +527,7 @@ grep -rn '年糕' /tmp/mz-core-test/ledger /tmp/mz-core-test/snapshots
 - [ ] 点横幅里的「恢复默认」→ destructive 确认条（说明清空 policy、不改 onboarding）→ 确认 → 横幅消失、提示「已恢复默认（红线降级清空）」；账本多一条 `policy`（`{"reset":true}`）。
 - [ ] 如果没触发：确认 41 的静音确实是同一周累计 ≥3 次，再点一次周报；仍不行记下步骤号（附录可用 `MANGOZ_EVAL_FAKE=red04` 单独验 UI）。
 - **通过**：红线可自然触发、显示清楚、一键恢复默认。
-- 备注：本轮已用临时数据根，不影响日常账本。
+- 备注：当前是全新测试账本（旧账本已备份为 `~/.mangoz.bak-*`），可放心演练；收尾时按第 46 步「恢复默认」。
 
 ### 43. 可选：W2 影子候选
 
@@ -575,15 +583,15 @@ swift run --package-path MangoZCore mangozctl eval
   - 若触发过红线 → 点「恢复默认」；若成长仍冻结 → 解冻；
   - 若连接过 QQ 邮箱 → 连接器页点「断开…」清除测试授权码与凭证；
   - 右键菜单栏 `Z` →「退出 MangoZ」；
-  - 清掉本次新建的临时目录（**只删这些测试目录**）：
+  - 清掉本次新建的临时文件（**只删这些测试路径**）：
 
 ```bash
-rm -rf /tmp/mz-core-test /tmp/mz-core-restore /tmp/mz-core-nop \
+rm -rf /tmp/mz-core-restore /tmp/mz-core-nop /tmp/mz-before-scrub \
   /tmp/mz-export.mangozpack /tmp/mz-no-prospects.mangozpack /tmp/mz-export-ui.mangozpack
 ```
 
+  - 处理数据根：想还原测前的旧账本 → `rm -rf ~/.mangoz && mv ~/.mangoz.bak-* ~/.mangoz`（确认备份目录名再执行）；不需要旧数据 → 留着新的 `~/.mangoz` 或删掉 `~/.mangoz.bak-*` 备份目录都行；
   - 若用终端前台启动，现在终端应已回到提示符（或按 `Ctrl+C`）；
-  - 若你是在日常数据根测的：可用 `mangozctl scrub` 清掉测试对话（步骤 30 的方法），或留着无妨。
 - **通过**：窄窗不挤、ESC 层级正确、所有测试副作用已回收。
 
 ---
@@ -591,8 +599,9 @@ rm -rf /tmp/mz-core-test /tmp/mz-core-restore /tmp/mz-core-nop \
 ## 附录 A · 账本核对命令
 
 ```bash
-ROOT=/tmp/mz-core-test
+ROOT=~/.mangoz
 LOG=$ROOT/ledger/ledger-0001.jsonl
+# 备选临时数据根：ROOT=/tmp/mz-core-test
 
 # 最近 10 条事件
 tail -n 10 "$LOG"
@@ -620,11 +629,11 @@ grep -iE 'password|授权码|api[_-]?key' "$ROOT/ledger/"*.jsonl || echo CLEAN
 
 ## 附录 B · 可选调试钩子（非必做，只在想跳过等待或单独验极端分支时用）
 
-> 除 `MANGOZ_HOME` 外多数只在 **DEBUG 构建**生效。用钩子时务必配一个临时数据根，别把假数据写进真实账本；同一时间只跑一个实例。
+> 除 `MANGOZ_HOME` 外多数只在 **DEBUG 构建**生效。用钩子时务必另配一个隔离的临时数据根（别把假数据混进主流程刚测完的 `~/.mangoz` 账本）；同一时间只跑一个实例。
 
 | 环境变量 | 作用 | 用在哪一步 |
 |---|---|---|
-| `MANGOZ_HOME=/tmp/...` | 临时数据根（本文主流程已在用） | 全程 |
+| `MANGOZ_HOME=/tmp/...` | 隔离数据根（附录钩子专用；主流程默认用 `~/.mangoz`） | 附录 B |
 | `MANGOZ_CLOCK_OFFSET=<秒>` | App 时钟加偏移（拨表），如拨到 23:35 / 周一 08:00 | 25、44 |
 | `MANGOZ_WAKE_TICK=1` | 加速调度 tick 到今天 0.2–1 秒（不用等 60 秒） | 21、44 |
 | `MANGOZ_RUN_NIGHTLY=1` | 启动后强制跑一次夜间整理 | 13、44 |
