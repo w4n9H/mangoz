@@ -96,6 +96,10 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private let imageBaseURL: URL
     private let blobs: BlobStore
     private let wakeScheduler: (any WakeScheduling)?
+    /// P7.4：连接器状态中心（nil = 未接入：连接器工具返回 `connector_not_connected`）
+    private let connectors: ConnectorHub?
+    /// P7.4：能力档（工具箱 / 连接器读写 / 订阅的能力开关；缺省 `.steady`）
+    private let capabilities: CapabilityProfile
 
     public init(
         writer: LedgerWriter,
@@ -115,7 +119,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
         imageSession: URLSession = .shared,
         imageBaseURL: URL = ImageGenTool.defaultBaseURL,
         blobs: BlobStore? = nil,
-        wakeScheduler: (any WakeScheduling)? = nil
+        wakeScheduler: (any WakeScheduling)? = nil,
+        connectors: ConnectorHub? = nil,
+        capabilities: CapabilityProfile = .steady
     ) {
         self.writer = writer
         self.reader = reader
@@ -139,6 +145,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         self.imageBaseURL = imageBaseURL
         self.blobs = blobs ?? BlobStore(root: AppPaths.defaultRoot)
         self.wakeScheduler = wakeScheduler
+        self.connectors = connectors
+        self.capabilities = capabilities
     }
 
     // MARK: - 只读批判定（P3.4 loop）
@@ -303,6 +311,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
         try projector.apply(call)
 
+        // P7.4：这张被批准的卡是第几段确认 / 幂等键（`connector.call` 两段确认与写幂等用）
+        let storedApproval = (try? await approvals.payload(id: approvalID)) ?? nil
+        let approvalStage = storedApproval?.stage ?? 1
+        let approvalIdem = storedApproval?.idem
+
         let outcome: ToolOutcome
         if Task.isCancelled {
             var cancelled = Self.cancelledOutcome()
@@ -313,7 +326,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 let performed = try await perform(
                     tool: tool, spec: spec, args: arguments, effect: plan.effect,
                     plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key,
-                    approved: true, approvalID: approvalID, approvalSeq: approvalSeq
+                    approved: true, approvalID: approvalID, approvalSeq: approvalSeq,
+                    approvalStage: approvalStage, approvalIdem: approvalIdem
                 )
                 if Task.isCancelled,
                    performed.status != .cancelled,
@@ -338,10 +352,14 @@ public final class ToolExecutor: ToolRunning, Sendable {
             }
         }
         var final = outcome
-        final.approvalID = approvalID
-        final.receiptID = final.status == .cancelled ? nil : receipt
-        // 批准后的执行不该再出卡；即使走到这里也不重复写 approval(requested)
-        final.approval = nil
+        if final.status == .pendingApproval, final.approval != nil {
+            // P7.4：两段确认的第一段批准后不执行——出第二张卡（不回执，approvalID 取新卡 id）
+            final.receiptID = nil
+        } else {
+            final.approvalID = approvalID
+            final.receiptID = final.status == .cancelled ? nil : receipt
+            final.approval = nil
+        }
         return try await record(
             callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
             outcome: final
@@ -450,6 +468,20 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 // job.start 本身就是写动作：起后台任务永远先确认（包括只读命令）
                 return EffectPlan(effect: .write, gate: .confirm, shellVerdict: verdict)
             }
+        case "connector.call":
+            // P7.4：实际生效档位取 manifest 工具档位（未知工具按静态上限 external / confirm）
+            let effect = args.optionalString("connector")
+                .flatMap { ConnectorManifests.manifest(id: $0) }
+                .flatMap { manifest in args.optionalString("tool").flatMap { manifest.tool($0) } }?
+                .effect ?? .external
+            switch effect {
+            case .read:
+                return EffectPlan(effect: .read, gate: .auto, shellVerdict: nil)
+            case .write, .external:
+                return EffectPlan(effect: .external, gate: .confirm, shellVerdict: nil)
+            case .irreversible:
+                return EffectPlan(effect: .irreversible, gate: .doubleConfirm, shellVerdict: nil)
+            }
         default:
             return EffectPlan(effect: spec.effect, gate: spec.gate, shellVerdict: nil)
         }
@@ -469,7 +501,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
         key: String?,
         approved: Bool = false,
         approvalID: String? = nil,
-        approvalSeq: Int64? = nil
+        approvalSeq: Int64? = nil,
+        approvalStage: Int = 1,
+        approvalIdem: String? = nil
     ) async throws -> ToolOutcome {
         // P6.3 冻结门：除 growth.freeze 外的 6 个修订工具在冻结期一律拒绝（不校验、不落提案、不出卡）
         if GrowthGate.revisionToolNames.contains(tool), tool != "growth.freeze" {
@@ -548,6 +582,18 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args, callID: callID, callSeq: callSeq, turn: turn,
                 approved: approved, approvalID: approvalID, approvalSeq: approvalSeq
             )
+        case "connector.list":
+            return await performConnectorList()
+        case "connector.call":
+            return await performConnectorCall(
+                args, callID: callID, callSeq: callSeq,
+                approved: approved, approvalID: approvalID,
+                approvalStage: approvalStage, approvalIdem: approvalIdem
+            )
+        case "connector.subscribe":
+            return await performConnectorSubscribe(
+                args, callID: callID, callSeq: callSeq, approved: approved
+            )
         default:
             return ToolOutcome(status: .error, errorKind: .toolFailed, message: "工具 \(tool) 还没接入")
         }
@@ -585,6 +631,390 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args: args, preview: preview
             )
         }
+    }
+
+    // MARK: - 连接器（P7.4 connector.list / connector.call / connector.subscribe）
+
+    private var capabilityStageLabel: String {
+        capabilities.stage.rawValue.uppercased()
+    }
+
+    private func capabilityDisabledOutcome() -> ToolOutcome {
+        ToolOutcome(
+            status: .error, errorKind: .toolFailed,
+            message: "这一周这项还关着（狗粮阶段 \(capabilityStageLabel)）。",
+            meta: .object(["code": .string(ConnectorErrorCode.capabilityDisabled.rawValue)])
+        )
+    }
+
+    private func connectorErrorOutcome(
+        _ code: ConnectorErrorCode,
+        message: String? = nil,
+        connector: String? = nil,
+        tool: String? = nil
+    ) -> ToolOutcome {
+        var meta: [String: JSONValue] = ["code": .string(code.rawValue)]
+        if let connector { meta["connector"] = .string(connector) }
+        if let tool { meta["tool"] = .string(tool) }
+        return ToolOutcome(
+            status: .error,
+            errorKind: code == .connectorTimeout ? .timeout : .toolFailed,
+            message: message ?? code.message,
+            meta: .object(meta)
+        )
+    }
+
+    private func performConnectorList() async -> ToolOutcome {
+        guard capabilities.connectorRead else { return capabilityDisabledOutcome() }
+        guard connectors != nil else {
+            return connectorErrorOutcome(
+                .connectorNotConnected, message: "连接器还没接入。"
+            )
+        }
+        let states = (try? projector.connectorStates()) ?? [:]
+        var rows: [JSONValue] = []
+        for manifest in ConnectorManifests.all {
+            guard let state = states[manifest.id], state.status == .connected else { continue }
+            let scopes: [JSONValue] = manifest.scopes
+                .filter { state.hasScope($0.id) }
+                .map { scope in
+                    .object([
+                        "id": .string(scope.id),
+                        "title": .string(scope.title),
+                        "is_write": .bool(scope.isWrite),
+                    ])
+                }
+            let tools: [JSONValue] = manifest.tools
+                .filter { state.hasScope($0.scope) }
+                .map { spec in
+                    .object([
+                        "name": .string(spec.name),
+                        "title": .string(spec.title),
+                        "effect": .string(spec.effect.rawValue),
+                        "scope": .string(spec.scope),
+                    ])
+                }
+            rows.append(.object([
+                "id": .string(manifest.id),
+                "name": .string(manifest.name),
+                "scopes": .array(scopes),
+                "tools": .array(tools),
+            ]))
+        }
+        let text = (try? LedgerCodec.encodePayloadText(.object(["connectors": .array(rows)])))
+            ?? "{\"connectors\":[]}"
+        if rows.isEmpty {
+            return ToolOutcome(
+                status: .ok,
+                content: text + "\n还没连接任何连接器（日历 / 邮件）。",
+                summary: "还没连接任何连接器"
+            )
+        }
+        return ToolOutcome(status: .ok, content: text, summary: "已连接 \(rows.count) 个连接器")
+    }
+
+    private func upgradePreview(
+        manifest: ConnectorManifest, preview: ApprovalPreview, scope: String
+    ) -> ApprovalPreview {
+        let title = manifest.scope(scope)?.title ?? scope
+        return ApprovalPreview(
+            title: "允许写入并执行？",
+            lines: ["将申请写入权限：\(title)"] + preview.lines,
+            effect: preview.effect,
+            note: preview.note
+        )
+    }
+
+    private func connectorReadOutcome(
+        connector: String, tool: String, state: ConnectorState,
+        output: ConnectorAdapterOutput
+    ) -> ToolOutcome {
+        let read = ConnectorPlan.assembleRead(
+            connector: connector, tool: tool, content: output.content,
+            state: state, now: clock.now()
+        )
+        let stored = read.storedPointers
+        var json = read.json.objectValue ?? [:]
+        json["pointers"] = .array(stored)
+        let meta = JSONValue.object(json)
+        let content = (try? LedgerCodec.encodePayloadText(meta)) ?? read.text
+        return ToolOutcome(
+            status: .ok, content: content,
+            summary: output.summary.isEmpty ? "读了连接器（\(connector)）" : output.summary,
+            pointer: stored.first,
+            meta: meta,
+            untrustedSource: "connector:\(connector):\(tool)"
+        )
+    }
+
+    private func performConnectorCall(
+        _ args: JSONValue,
+        callID: String,
+        callSeq: Int64,
+        approved: Bool,
+        approvalID: String?,
+        approvalStage: Int,
+        approvalIdem: String?
+    ) async -> ToolOutcome {
+        let connector = args.string("connector")
+        let toolName = args.string("tool")
+        let callArgs: JSONValue = args["args"] ?? .object([:])
+        guard let manifest = ConnectorManifests.manifest(id: connector) else {
+            return connectorErrorOutcome(
+                .connectorUnknown,
+                message: "没有这个连接器：\(connector)（只支持日历 / 邮件）。",
+                connector: connector, tool: toolName
+            )
+        }
+        guard let spec = manifest.tool(toolName) else {
+            return connectorErrorOutcome(
+                .unknownTool, message: "\(manifest.name)没有这个动作：\(toolName)。",
+                connector: connector, tool: toolName
+            )
+        }
+        guard capabilities.connectorRead else { return capabilityDisabledOutcome() }
+        guard let hub = connectors else {
+            return connectorErrorOutcome(
+                .connectorNotConnected, message: "连接器还没接入。",
+                connector: connector, tool: toolName
+            )
+        }
+        let state = (try? await hub.state(for: connector)) ?? ConnectorState(id: connector)
+        switch state.status {
+        case .expired:
+            return connectorErrorOutcome(
+                .connectorExpired, connector: connector, tool: toolName
+            )
+        case .connected:
+            break
+        default:
+            return connectorErrorOutcome(
+                .connectorNotConnected, connector: connector, tool: toolName
+            )
+        }
+        let missingScope = ConnectorPlan.missingScope(
+            manifest: manifest, tool: toolName, state: state
+        )
+
+        // 读：自动执行（零审批卡），整段包 <untrusted source="connector:<id>:<tool>">
+        if spec.effect == .read {
+            if let missingScope {
+                return connectorErrorOutcome(
+                    .scopeDenied,
+                    message: "还没有这个操作的授权 scope（缺 \(missingScope)），先在设置 → 连接器页签里开启。",
+                    connector: connector, tool: toolName
+                )
+            }
+            let result = await hub.perform(
+                connector: connector, tool: toolName, args: callArgs, idempotencyKey: nil
+            )
+            switch result {
+            case .failure(let code, let message):
+                return connectorErrorOutcome(
+                    code, message: message, connector: connector, tool: toolName
+                )
+            case .success(let output):
+                return connectorReadOutcome(
+                    connector: connector, tool: toolName, state: state, output: output
+                )
+            }
+        }
+
+        // 写（external / irreversible）：能力档关 → 不写、不出卡
+        guard capabilities.connectorWrite else { return capabilityDisabledOutcome() }
+        guard let preview = ConnectorPlan.makePreview(
+            manifest: manifest, tool: toolName, args: callArgs
+        ) else {
+            return connectorErrorOutcome(
+                .argsInvalid,
+                message: "参数不对，没有执行：\(spec.title) 缺少必填字段或格式不对。",
+                connector: connector, tool: toolName
+            )
+        }
+
+        let idem = approvalIdem ?? ConnectorPlan.idempotencyKey(callSeq: callSeq)
+        // 未批准：出第一张卡（缺写 scope → 同一张卡兼授权：标题「允许写入并执行？」）
+        if !approved {
+            let card = missingScope.map {
+                upgradePreview(manifest: manifest, preview: preview, scope: $0)
+            } ?? preview
+            return await requestApproval(
+                callID: callID, callSeq: callSeq, tool: "connector.call", args: args,
+                preview: card, stage: 1, idem: ConnectorPlan.idempotencyKey(callSeq: callSeq)
+            )
+        }
+
+        // 两段确认：第一张卡（stage 1）批准后不执行 → 缺写 scope 先 grant，再出第二张卡（stage 2）
+        if spec.effect == .irreversible, approvalStage <= 1 {
+            if let missingScope {
+                _ = try? await hub.grant(connector: connector, scope: missingScope)
+            }
+            let second = ApprovalPreview(
+                title: preview.title,
+                lines: ["第二次确认：删掉就回不来了"] + preview.lines,
+                effect: preview.effect,
+                note: preview.note
+            )
+            return await requestApproval(
+                callID: callID, callSeq: callSeq, tool: "connector.call", args: args,
+                preview: second, stage: 2, idem: idem
+            )
+        }
+
+        // 批准回放执行：缺写 scope 先补 grant（external 的授权 + 确认同一张卡）
+        if let missingScope {
+            _ = try? await hub.grant(connector: connector, scope: missingScope)
+        }
+        let result = await hub.perform(
+            connector: connector, tool: toolName, args: callArgs,
+            idempotencyKey: spec.idempotent ? idem : nil
+        )
+        switch result {
+        case .failure(let code, let message):
+            return connectorErrorOutcome(
+                code, message: message, connector: connector, tool: toolName
+            )
+        case .success(let output):
+            return await connectorWriteOutcome(
+                connector: connector, tool: toolName, manifest: manifest, spec: spec,
+                args: callArgs, state: state, output: output, approvalID: approvalID
+            )
+        }
+    }
+
+    private func connectorWriteOutcome(
+        connector: String, tool: String, manifest: ConnectorManifest,
+        spec: ConnectorToolSpec, args: JSONValue, state: ConnectorState,
+        output: ConnectorAdapterOutput, approvalID: String?
+    ) async -> ToolOutcome {
+        var verifiedLabel: String
+        if let verified = output.verified, !verified.isEmpty {
+            verifiedLabel = verified
+        } else {
+            let ok = await connectors?.verifyAfterWrite(
+                connector: connector, tool: tool, args: args, output: output
+            ) ?? false
+            if !ok {
+                var meta: [String: JSONValue] = [
+                    "code": .string(ConnectorErrorCode.writeUnverified.rawValue),
+                    "connector": .string(connector),
+                    "tool": .string(tool),
+                ]
+                if let external = output.externalID, !external.isEmpty {
+                    meta["external_id"] = .string(external)
+                }
+                var resultObject: [String: JSONValue] = [:]
+                if let external = output.externalID, !external.isEmpty {
+                    resultObject["external_id"] = .string(external)
+                }
+                let content = (try? LedgerCodec.encodePayloadText(.object(resultObject))) ?? "{}"
+                return ToolOutcome(
+                    status: .error,
+                    content: content, summary: output.summary,
+                    errorKind: .toolFailed,
+                    message: ConnectorErrorCode.writeUnverified.message,
+                    approvalID: approvalID,
+                    meta: .object(meta),
+                    untrustedSource: "connector:\(connector):\(tool)"
+                )
+            }
+            verifiedLabel = spec.effect == .irreversible ? "gone" : "readback"
+        }
+
+        var result: [String: JSONValue] = [:]
+        if let external = output.externalID, !external.isEmpty {
+            result["external_id"] = .string(external)
+        }
+        if let etag = output.etag, !etag.isEmpty { result["etag"] = .string(etag) }
+        result["verified"] = .string(verifiedLabel)
+        var pointersJSON: [JSONValue] = []
+        if let external = output.externalID, !external.isEmpty,
+           let etag = output.etag, !etag.isEmpty {
+            let pointer = ConnectorPointer(
+                id: ConnectorPlan.pointerID(connector: connector, externalID: external),
+                connector: connector, etag: etag, epoch: state.epoch
+            )
+            pointersJSON.append(ConnectorPlan.storedPointerJSON(
+                pointer, at: Timestamp.string(from: clock.now())
+            ))
+        }
+        if !pointersJSON.isEmpty { result["pointers"] = .array(pointersJSON) }
+        var meta = result
+        meta["connector"] = .string(connector)
+        meta["tool"] = .string(tool)
+        let content = (try? LedgerCodec.encodePayloadText(.object(result))) ?? "{}"
+        return ToolOutcome(
+            status: .ok, content: content,
+            summary: output.summary.isEmpty ? "\(manifest.name)·\(spec.title)" : output.summary,
+            pointer: pointersJSON.first,
+            meta: .object(meta),
+            untrustedSource: "connector:\(connector):\(tool)"
+        )
+    }
+
+    private func performConnectorSubscribe(
+        _ args: JSONValue, callID: String, callSeq: Int64, approved: Bool
+    ) async -> ToolOutcome {
+        let connector = args.string("connector")
+        let eventID = args.string("event")
+        guard let manifest = ConnectorManifests.manifest(id: connector) else {
+            return connectorErrorOutcome(
+                .connectorUnknown,
+                message: "没有这个连接器：\(connector)（只支持日历 / 邮件）。",
+                connector: connector
+            )
+        }
+        guard let event = manifest.events.first(where: { $0.id == eventID }) else {
+            return connectorErrorOutcome(
+                .unknownTool, message: "\(manifest.name)没有这个事件：\(eventID)。",
+                connector: connector
+            )
+        }
+        guard capabilities.connectorRead, capabilities.connectorSubscribe else {
+            return capabilityDisabledOutcome()
+        }
+        guard let hub = connectors else {
+            return connectorErrorOutcome(
+                .connectorNotConnected, message: "连接器还没接入。", connector: connector
+            )
+        }
+        let state = (try? await hub.state(for: connector)) ?? ConnectorState(id: connector)
+        switch state.status {
+        case .expired:
+            return connectorErrorOutcome(
+                .connectorExpired, connector: connector, tool: eventID
+            )
+        case .connected:
+            break
+        default:
+            return connectorErrorOutcome(
+                .connectorNotConnected, connector: connector, tool: eventID
+            )
+        }
+        let doneSummary = connector == "mail" ? "订阅了新邮件" : "订阅了日历事件"
+        let doneContent = "已订阅：\(event.title)（\(manifest.name)）"
+        if approved {
+            if !state.subscribed.contains(eventID) {
+                _ = try? await hub.subscribe(connector: connector, event: eventID)
+            }
+            return ToolOutcome(status: .ok, content: doneContent, summary: doneSummary)
+        }
+        if state.subscribed.contains(eventID) {
+            return ToolOutcome(status: .ok, content: doneContent, summary: doneSummary)
+        }
+        let preview = ApprovalPreview(
+            title: connector == "mail" ? "订阅新邮件" : "订阅日历事件",
+            lines: [
+                "订阅\(event.title)：有新动静时叫醒我，只看不碰、不会擅自联系别人",
+                "每 \(event.pollMinutes) 分钟看一次；可随时在设置 → 连接器页签里关",
+            ],
+            effect: "有新动静时会叫醒我（只看不碰）",
+            note: "30 分钟内有效；批准后开始订阅"
+        )
+        return await requestApproval(
+            callID: callID, callSeq: callSeq, tool: "connector.subscribe",
+            args: args, preview: preview
+        )
     }
 
     // MARK: - 文件·读
@@ -802,7 +1232,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
         callSeq: Int64,
         tool: String,
         args: JSONValue,
-        preview: ApprovalPreview
+        preview: ApprovalPreview,
+        stage: Int = 1,
+        idem: String? = nil
     ) async -> ToolOutcome {
         if (try? await approvals.recentlyRejected(tool: tool, arguments: args)) == true {
             return ToolOutcome(
@@ -814,7 +1246,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         let expires = Timestamp.string(from: clock.now().addingTimeInterval(approvalTTL))
         let approval = ApprovalPayload(
             id: id, callID: callID, callSeq: callSeq, tool: tool,
-            preview: preview, status: .requested, expiresAt: expires
+            preview: preview, status: .requested, expiresAt: expires,
+            stage: stage, idem: idem
         )
         return ToolOutcome(
             status: .pendingApproval, content: "", summary: preview.title,

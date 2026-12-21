@@ -22,7 +22,7 @@ final class ToolFeedTests: XCTestCase {
         _ seq: Int64, _ callID: String, _ tool: String,
         status: ToolResultStatus, content: String = "", summary: String = "",
         message: String? = nil, blob: BlobRef? = nil, approval: String? = nil,
-        turn: String? = nil
+        receiptID: String? = nil, turn: String? = nil
     ) -> LedgerEvent {
         let origin = seq - 1
         return LedgerEvent(
@@ -30,7 +30,7 @@ final class ToolFeedTests: XCTestCase {
             payload: ToolResultPayload(
                 callID: callID, tool: tool, status: status,
                 content: content, summary: summary, message: message,
-                approval: approval, blob: blob
+                approval: approval, receiptID: receiptID, blob: blob
             ).json
         )
     }
@@ -373,5 +373,64 @@ final class ToolFeedTests: XCTestCase {
             result(2, "q1", "question.ask", status: .error, message: "这个问题已经问过了，不重问"),
         ]
         XCTAssertEqual(ToolFeed.rows(events: askError).first?.title, "这个问题已经问过了，不重问")
+    }
+
+    // MARK: - 连接器（P7.4 §9.6 固定行文案）
+
+    func testConnectorToolTitles() {
+        let calRead: JSONValue = .object([
+            "connector": .string("calendar"), "tool": .string("calendar.list_events"),
+        ])
+        let mailRead: JSONValue = .object([
+            "connector": .string("mail"), "tool": .string("mail.list_unread"),
+        ])
+        let createArgs: JSONValue = .object([
+            "connector": .string("calendar"), "tool": .string("calendar.create_event"),
+            "args": .object(["title": .string("评审")]),
+        ])
+        let sendArgs: JSONValue = .object([
+            "connector": .string("mail"), "tool": .string("mail.send"),
+        ])
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.list", args: .object([:]), summary: "已连接 1 个连接器", message: nil, status: .ok, meta: nil),
+            "看了连接器"
+        )
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.call", args: calRead, summary: "查了日历 · 2 条日程", message: nil, status: .ok, meta: nil),
+            "查了日历"
+        )
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.call", args: mailRead, summary: "未读 2 封", message: nil, status: .ok, meta: nil),
+            "查了邮件"
+        )
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.call", args: createArgs, summary: "改日历：新建日程 评审", message: nil, status: .ok, meta: nil, receiptID: "rcpt_appr_1"),
+            "改了日历（回执 rcpt_appr_1）"
+        )
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.call", args: sendArgs, summary: "发了邮件：周报", message: nil, status: .ok, meta: nil, receiptID: "rcpt_appr_2"),
+            "发了邮件（回执 rcpt_appr_2）"
+        )
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.call", args: calRead, summary: "", message: "连接器写失败，没有留下副作用。", status: .error, meta: nil),
+            "连接器：连接器写失败，没有留下副作用。"
+        )
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.subscribe", args: .object(["connector": .string("calendar"), "event": .string("calendar.event_near")]), summary: "订阅了日历事件", message: nil, status: .ok, meta: nil),
+            "订阅了日历事件"
+        )
+        XCTAssertEqual(
+            ToolFeed.title(tool: "connector.subscribe", args: .object(["connector": .string("mail"), "event": .string("mail.new_message")]), summary: "订阅了新邮件", message: nil, status: .ok, meta: nil),
+            "订阅了新邮件"
+        )
+
+        // rows 走同一口径（写回执从 payload.receipt_id 取）
+        let events = [
+            call(1, "c1", "connector.call", createArgs, effect: .external, gate: .confirm),
+            result(2, "c1", "connector.call", status: .ok, content: "{}", summary: "改日历：新建日程 评审", receiptID: "rcpt_a1"),
+        ]
+        let row = ToolFeed.rows(events: events)[0]
+        XCTAssertEqual(row.title, "改了日历（回执 rcpt_a1）")
+        XCTAssertEqual(row.status, .ok)
     }
 }

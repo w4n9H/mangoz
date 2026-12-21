@@ -74,6 +74,15 @@ public actor ApprovalCenter {
         try projector.approvals().first { $0.id == id }
     }
 
+    /// 账本里这张卡最早一条 `approval` payload（含 `stage` / `idem`，批准回放时读）。
+    public func payload(id approvalID: String) throws -> ApprovalPayload? {
+        for event in try reader.readAll() where event.type == .approval {
+            let payload = ApprovalPayload(json: event.payload)
+            if payload.id == approvalID { return payload }
+        }
+        return nil
+    }
+
     /// 未决卡（`requested`，按 `requested_seq` 升序）。
     public func pendingCards() throws -> [ProjectedApproval] {
         try projector.approvals().filter { $0.status == ApprovalStatus.requested.rawValue }
@@ -304,17 +313,21 @@ public actor ApprovalCenter {
 
     private func payload(for row: ProjectedApproval, status: ApprovalStatus) throws -> ApprovalPayload {
         var callID = ""
+        var stage = 1
+        var idem: String?
         for event in try reader.readAll() where event.type == .approval {
             let payload = ApprovalPayload(json: event.payload)
             if payload.id == row.id, !payload.callID.isEmpty {
                 callID = payload.callID
+                stage = payload.stage
+                idem = payload.idem
                 break
             }
         }
         return ApprovalPayload(
             id: row.id, callID: callID, callSeq: row.callSeq, tool: row.tool,
             preview: row.preview, status: status, expiresAt: row.expiresAt,
-            decidedSeq: nil, receiptID: row.receiptID
+            decidedSeq: nil, receiptID: row.receiptID, stage: stage, idem: idem
         )
     }
 

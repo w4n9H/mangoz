@@ -247,6 +247,51 @@ enum SelfTools {
                     summary: "指针不在了"
                 )
             }
+            // P7.4：连接器指针（`ref = connector:<id>:<epoch>:<pointerID>`）按连接器状态与 epoch 校验
+            if let cp = ConnectorPlan.storedConnectorPointer(
+                id: stored.id, ref: stored.ref, hash: stored.hash
+            ) {
+                let state = try projector.connectorStates()[cp.connector]
+                switch cp.verify(state: state, currentEtag: cp.etag) {
+                case .ok:
+                    let json: JSONValue = .object([
+                        "id": .string(id),
+                        "ok": .bool(true),
+                        "changed": .bool(false),
+                        "connector": .string(cp.connector),
+                        "etag": .string(cp.etag),
+                        "epoch": .int(Int64(cp.epoch)),
+                        "at": .string(Timestamp.string(from: clock.now())),
+                    ])
+                    return ToolOutcome(
+                        status: .ok, content: Self.encode(json), summary: "指针没变"
+                    )
+                case .stale:
+                    let json: JSONValue = .object([
+                        "id": .string(id),
+                        "ok": .bool(false),
+                        "changed": .bool(true),
+                        "reason": .string("stale"),
+                        "connector": .string(cp.connector),
+                        "pinned_etag": .string(cp.etag),
+                        "at": .string(Timestamp.string(from: clock.now())),
+                    ])
+                    return ToolOutcome(
+                        status: .ok, content: Self.encode(json), summary: "内容变了，重读"
+                    )
+                case .revoked:
+                    let json: JSONValue = .object([
+                        "id": .string(id),
+                        "ok": .bool(false),
+                        "changed": .bool(true),
+                        "reason": .string("revoked"),
+                        "connector": .string(cp.connector),
+                    ])
+                    return ToolOutcome(
+                        status: .ok, content: Self.encode(json), summary: "指针已作废"
+                    )
+                }
+            }
             do {
                 let current = try await hashRef(stored.ref, gate: gate, key: key, retry: retry)
                 let unchanged = current.hash == stored.hash

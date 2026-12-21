@@ -243,4 +243,60 @@ final class SelfToolsTests: XCTestCase {
         XCTAssertEqual(missing.errorKind, .toolFailed)
         XCTAssertTrue(try projector.pointers().isEmpty)
     }
+
+    // MARK: - pointer（P7.4 连接器指针）
+
+    func testPointerVerifyConnectorPointerRevokesOnEpochChange() async throws {
+        let connect = try await writer.appendConnector(
+            op: "connect", connector: "calendar",
+            value: .object([
+                "status": .string("connected"),
+                "scopes": .array([.string("calendar.read")]),
+                "epoch": .int(1),
+            ])
+        )
+        try appendAndApply(connect)
+        let cp = ConnectorPointer(id: "cp_abc123", connector: "calendar", etag: "100", epoch: 1)
+        let stored = ConnectorPlan.storedPointerJSON(cp, at: Timestamp.string(from: fixedDate))
+        let row = LedgerEvent(
+            seq: 999, ts: Timestamp.string(from: fixedDate), type: .toolResult, source: .tool,
+            payload: ToolResultPayload(
+                callID: "c_conn", tool: "connector.call", status: .ok, content: "{}",
+                pointer: stored
+            ).json
+        )
+        try appendAndApply(row)
+        XCTAssertEqual(try projector.pointers().count, 1)
+        XCTAssertEqual(try projector.pointers().first?.ref, "connector:calendar:1:cp_abc123")
+
+        let ok = try await execute(
+            "pointer", .object(["action": .string("verify"), "id": .string("cp_abc123")]), callID: "c_verify_ok"
+        )
+        XCTAssertEqual(ok.status, .ok)
+        XCTAssertEqual(ok.summary, "指针没变")
+        XCTAssertTrue(ok.content.contains("\"ok\":true"), ok.content)
+        XCTAssertTrue(ok.content.contains("\"connector\":\"calendar\""), ok.content)
+
+        // 撤销写权限 / 撤回 → epoch += 1 → 旧连接器指针作废
+        let revoke = try await writer.appendConnector(
+            op: "revoke_scope", connector: "calendar",
+            value: .object(["scope": .string("calendar.read")])
+        )
+        try appendAndApply(revoke)
+        let revoked = try await execute(
+            "pointer", .object(["action": .string("verify"), "id": .string("cp_abc123")]), callID: "c_verify_revoked"
+        )
+        XCTAssertEqual(revoked.status, .ok)
+        XCTAssertEqual(revoked.summary, "指针已作废")
+        XCTAssertTrue(revoked.content.contains("\"ok\":false"), revoked.content)
+        XCTAssertTrue(revoked.content.contains("\"reason\":\"revoked\""), revoked.content)
+
+        // 断开后同样 revoked
+        let disconnect = try await writer.appendConnector(op: "revoke", connector: "calendar", value: .object([:]))
+        try appendAndApply(disconnect)
+        let again = try await execute(
+            "pointer", .object(["action": .string("verify"), "id": .string("cp_abc123")]), callID: "c_verify_revoked2"
+        )
+        XCTAssertEqual(again.summary, "指针已作废")
+    }
 }

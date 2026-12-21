@@ -618,4 +618,61 @@ final class ApprovalTests: XCTestCase {
         XCTAssertTrue(try projector.people().isEmpty, "过期不落关系")
         XCTAssertEqual(try events().filter { $0.type == .growth }.count, 2, "propose + reject")
     }
+
+    // MARK: - P7.4 stage / idem
+
+    func testApprovalStageAndIdemJSONAndDecidedPreserved() async throws {
+        let preview = ApprovalPreview(title: "改日历：删除日程", lines: ["日程：评审"], effect: "删掉就回不来了（要确认两次）", note: "30 分钟内有效")
+        // 默认 stage = 1、idem 缺省：json 不写这两个键（旧行不变）
+        let plain = ApprovalPayload(
+            id: "appr_plain", callID: "c1", callSeq: 1, tool: "write",
+            preview: preview, status: .requested, expiresAt: "2026-12-21T10:30:00.000+08:00"
+        )
+        XCTAssertEqual(plain.stage, 1)
+        XCTAssertNil(plain.idem)
+        let plainRaw = try XCTUnwrap(plain.json.objectValue)
+        XCTAssertNil(plainRaw["stage"])
+        XCTAssertNil(plainRaw["idem"])
+        XCTAssertEqual(ApprovalPayload(json: plain.json), plain)
+
+        // stage 2 + idem：写键、round-trip
+        var paged = plain
+        paged.id = "appr_stage2"
+        paged.tool = "connector.call"
+        paged.stage = 2
+        paged.idem = "cc_7"
+        let raw = try XCTUnwrap(paged.json.objectValue)
+        XCTAssertEqual(raw["stage"]?.intValue, 2)
+        XCTAssertEqual(raw["idem"]?.stringValue, "cc_7")
+        XCTAssertEqual(ApprovalPayload(json: paged.json), paged)
+
+        // 经由 ApprovalCenter 批准 / 拒绝：决定事件保留 stage 与 idem
+        let requested = try await writer.appendApproval(paged, originSeq: nil)
+        try projector.apply(requested)
+        _ = try await center.approve("appr_stage2")
+        let approvedEvent = try XCTUnwrap(try events().last { event in
+            event.type == .approval && ApprovalPayload(json: event.payload).status == .approved
+        })
+        let approvedPayload = ApprovalPayload(json: approvedEvent.payload)
+        XCTAssertEqual(approvedPayload.stage, 2)
+        XCTAssertEqual(approvedPayload.idem, "cc_7")
+        let storedPayload = try await center.payload(id: "appr_stage2")
+        XCTAssertEqual(storedPayload?.stage, 2)
+        XCTAssertEqual(storedPayload?.idem, "cc_7")
+
+        var rejected = paged
+        rejected.id = "appr_rej"
+        rejected.status = .requested
+        rejected.stage = 1
+        rejected.idem = "cc_9"
+        let rejectedRequest = try await writer.appendApproval(rejected)
+        try projector.apply(rejectedRequest)
+        _ = try await center.reject("appr_rej")
+        let rejectedEvent = try XCTUnwrap(try events().last { event in
+            event.type == .approval && ApprovalPayload(json: event.payload).status == .rejected
+        })
+        let rejectedPayload = ApprovalPayload(json: rejectedEvent.payload)
+        XCTAssertEqual(rejectedPayload.stage, 1)
+        XCTAssertEqual(rejectedPayload.idem, "cc_9")
+    }
 }

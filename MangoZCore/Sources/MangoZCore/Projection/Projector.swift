@@ -1016,8 +1016,20 @@ public final class Projector: @unchecked Sendable {
                 [.text(receiptID), .text(approvalID)]
             )
         }
-        guard payload.status == .ok, let pointer = payload.pointer,
-              let object = pointer.objectValue,
+        guard payload.status == .ok else { return }
+        if let pointer = payload.pointer {
+            try upsertPointer(pointer, seq: event.seq)
+        }
+        // P7.4：连接器读的 `meta.pointers`（每条带 id/ref/hash/at）也入 `pointers` 表
+        if let pointers = payload.meta?["pointers"]?.arrayValue {
+            for pointer in pointers {
+                try upsertPointer(pointer, seq: event.seq)
+            }
+        }
+    }
+
+    private func upsertPointer(_ pointer: JSONValue, seq: Int64) throws {
+        guard let object = pointer.objectValue,
               let id = object["id"]?.stringValue, !id.isEmpty,
               let ref = object["ref"]?.stringValue,
               let hash = object["hash"]?.stringValue,
@@ -1034,7 +1046,7 @@ public final class Projector: @unchecked Sendable {
                 updated_seq = excluded.updated_seq;
             """, [
             .text(id), .text(ref), .text(hash), .text(at),
-            .int(existing ?? event.seq), .int(event.seq),
+            .int(existing ?? seq), .int(seq),
         ])
     }
 

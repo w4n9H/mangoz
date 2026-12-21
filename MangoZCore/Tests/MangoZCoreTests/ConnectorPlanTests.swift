@@ -143,4 +143,79 @@ final class ConnectorPlanTests: XCTestCase {
         newer.epoch = 3
         XCTAssertEqual(p.verify(state: newer, currentEtag: "e1"), .revoked)
     }
+
+    // MARK: - P7.4 读结果组装 / 指针落表
+
+    func testAssembleReadPointersAndStoredPointerJSON() {
+        let state = ConnectorState(
+            id: "calendar", status: .connected, scopes: ["calendar.read"], epoch: 3
+        )
+        let content = "{\"events\":[{\"event_id\":\"evt-1\",\"title\":\"评审\",\"etag\":\"e1\"},{\"event_id\":\"evt-2\",\"etag\":\"e2\",\"url\":\"https://cal/x\"},{\"title\":\"no-id\"}]}"
+        let result = ConnectorPlan.assembleRead(
+            connector: "calendar", tool: "calendar.list_events", content: content,
+            state: state, now: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        XCTAssertEqual(result.items.count, 3)
+        XCTAssertEqual(result.pointers.count, 2)
+        let p = result.pointers[0]
+        XCTAssertTrue(p.id.hasPrefix("cp_"), p.id)
+        XCTAssertEqual(p.id, ConnectorPlan.pointerID(connector: "calendar", externalID: "evt-1"))
+        XCTAssertEqual(p.connector, "calendar")
+        XCTAssertEqual(p.etag, "e1")
+        XCTAssertEqual(p.epoch, 3)
+        XCTAssertNil(p.url)
+        XCTAssertEqual(result.pointers[1].url, "https://cal/x")
+
+        let json = result.json
+        XCTAssertEqual(json["connector"]?.stringValue, "calendar")
+        XCTAssertEqual(json["tool"]?.stringValue, "calendar.list_events")
+        XCTAssertEqual(json["items"]?.arrayValue?.count, 3)
+        XCTAssertEqual(json["pointers"]?.arrayValue?.count, 2)
+        XCTAssertFalse(json["observed_at"]?.stringValue?.isEmpty ?? true)
+        XCTAssertTrue(result.text.contains("\"observed_at\""), result.text)
+
+        let stored = result.storedPointers[0]
+        let ref = try! XCTUnwrap(stored["ref"]?.stringValue)
+        XCTAssertEqual(ref, ConnectorPlan.pointerRef(connector: "calendar", epoch: 3, pointerID: p.id))
+        let parsed = try! XCTUnwrap(ConnectorPlan.parsePointerRef(ref))
+        XCTAssertEqual(parsed.connector, "calendar")
+        XCTAssertEqual(parsed.epoch, 3)
+        XCTAssertEqual(parsed.id, p.id)
+        let cp = try! XCTUnwrap(ConnectorPlan.storedConnectorPointer(
+            id: p.id, ref: ref, hash: try! XCTUnwrap(stored["hash"]?.stringValue)
+        ))
+        XCTAssertEqual(cp, p)
+        XCTAssertNil(ConnectorPlan.parsePointerRef("note.txt"))
+        XCTAssertNil(ConnectorPlan.parsePointerRef("connector::1:cp_1"))
+        XCTAssertNil(ConnectorPlan.storedConnectorPointer(id: "p_1", ref: "note.txt", hash: "h"))
+
+        let mail = ConnectorPlan.assembleRead(
+            connector: "mail", tool: "mail.list_unread",
+            content: "{\"messages\":[{\"id\":\"101\",\"message_id\":\"<m1@qq>\"}]}",
+            state: ConnectorState(id: "mail", status: .connected, scopes: ["mail.read"], epoch: 1),
+            now: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        XCTAssertEqual(mail.items.count, 1)
+        XCTAssertEqual(mail.pointers.count, 1)
+        XCTAssertEqual(mail.pointers[0].connector, "mail")
+        XCTAssertEqual(mail.pointers[0].etag, "<m1@qq>")
+
+        let single = ConnectorPlan.assembleRead(
+            connector: "mail", tool: "mail.read",
+            content: "{\"id\":\"101\",\"message_id\":\"<m1@qq>\",\"body\":\"hi\"}",
+            state: ConnectorState(id: "mail", status: .connected, scopes: ["mail.read"], epoch: 1),
+            now: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        XCTAssertEqual(single.items.count, 1)
+        XCTAssertEqual(single.pointers.count, 1)
+
+        let raw = ConnectorPlan.assembleRead(
+            connector: "mail", tool: "mail.read", content: "not-json",
+            state: ConnectorState(id: "mail", status: .connected, scopes: ["mail.read"], epoch: 1),
+            now: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        XCTAssertTrue(raw.items.isEmpty)
+        XCTAssertTrue(raw.pointers.isEmpty)
+        XCTAssertTrue(raw.storedPointers.isEmpty)
+    }
 }

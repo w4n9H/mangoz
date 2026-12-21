@@ -178,13 +178,13 @@ public enum ToolFeed {
     static func title(tool: String, args: JSONValue, payload: ToolResultPayload) -> String {
         title(
             tool: tool, args: args, summary: payload.summary, message: payload.message,
-            status: payload.status, meta: payload.meta
+            status: payload.status, meta: payload.meta, receiptID: payload.receiptID
         )
     }
 
     static func title(
         tool: String, args: JSONValue, summary rawSummary: String, message rawMessage: String?,
-        status: ToolResultStatus, meta: JSONValue?
+        status: ToolResultStatus, meta: JSONValue?, receiptID: String? = nil
     ) -> String {
         let summary = rawSummary.trimmingCharacters(in: .whitespacesAndNewlines)
         let message = rawMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -275,6 +275,29 @@ public enum ToolFeed {
             let height = meta?["height"]?.intValue.map(String.init) ?? ""
             if !width.isEmpty, !height.isEmpty { return "画好一张图 · \(width)×\(height)" }
             return "画好一张图"
+        case "connector.list":
+            return "看了连接器"
+        case "connector.call":
+            if status == .error || status == .denied || status == .timeout {
+                return message.isEmpty ? "连接器：调用失败" : "连接器：\(message)"
+            }
+            let connector = args.string("connector")
+            let action = args.string("tool")
+            if connector == "mail", action == "mail.send" {
+                if let receiptID, !receiptID.isEmpty { return "发了邮件（回执 \(receiptID)）" }
+                return "发了邮件"
+            }
+            if connector == "calendar", action == "calendar.create_event" || action == "calendar.delete_event" {
+                if let receiptID, !receiptID.isEmpty { return "改了日历（回执 \(receiptID)）" }
+                return "改了日历"
+            }
+            switch connector {
+            case "calendar": return "查了日历"
+            case "mail": return "查了邮件"
+            default: return summary.isEmpty ? "用了连接器" : summary
+            }
+        case "connector.subscribe":
+            return args.string("connector") == "mail" ? "订阅了新邮件" : "订阅了日历事件"
         default:
             if !summary.isEmpty { return summary }
             return message.isEmpty ? tool : message
@@ -313,7 +336,7 @@ public enum ToolFeed {
             } else {
                 let base = title(
                     tool: call.tool, args: call.args, summary: "", message: nil,
-                    status: .ok, meta: nil
+                    status: .ok, meta: nil, receiptID: nil
                 )
                 rows.append(ToolFeedRow(
                     seq: event.seq, tool: call.tool, title: base + " · 进行中",

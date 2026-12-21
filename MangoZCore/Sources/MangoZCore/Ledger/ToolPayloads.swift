@@ -186,11 +186,16 @@ public struct ApprovalPayload: Equatable, Sendable {
     public var expiresAt: String
     public var decidedSeq: Int64?
     public var receiptID: String?
+    /// P7.4：两段确认的段号（`connector.call` 删除类动作：1 = 第一张，2 = 第二次确认）；默认 1，json 非 1 才写键 `stage`
+    public var stage: Int
+    /// P7.4：幂等键（`connector.call` 写动作 `cc_<首次 callSeq>`；批准回放 / 第二次确认沿用同一键）；nil 不写键
+    public var idem: String?
 
     public init(
         id: String, callID: String, callSeq: Int64, tool: String,
         preview: ApprovalPreview, status: ApprovalStatus = .requested,
-        expiresAt: String, decidedSeq: Int64? = nil, receiptID: String? = nil
+        expiresAt: String, decidedSeq: Int64? = nil, receiptID: String? = nil,
+        stage: Int = 1, idem: String? = nil
     ) {
         self.id = id
         self.callID = callID
@@ -201,6 +206,8 @@ public struct ApprovalPayload: Equatable, Sendable {
         self.expiresAt = expiresAt
         self.decidedSeq = decidedSeq
         self.receiptID = receiptID
+        self.stage = stage
+        self.idem = idem
     }
 
     public init(json: JSONValue) {
@@ -213,6 +220,8 @@ public struct ApprovalPayload: Equatable, Sendable {
         expiresAt = json.string("expires_at")
         decidedSeq = json.optionalInt64("decided_seq")
         receiptID = json.optionalString("receipt_id")
+        stage = json.optionalInt("stage") ?? 1
+        idem = json.optionalString("idem")
     }
 
     public var json: JSONValue {
@@ -227,6 +236,8 @@ public struct ApprovalPayload: Equatable, Sendable {
         ]
         if let decidedSeq { object["decided_seq"] = .int(decidedSeq) }
         if let receiptID { object["receipt_id"] = .string(receiptID) }
+        if stage != 1 { object["stage"] = .int(Int64(stage)) }
+        if let idem { object["idem"] = .string(idem) }
         return .object(object)
     }
 }

@@ -60,7 +60,7 @@ public struct ConnectorEventSpec: Equatable, Sendable, Codable {
 }
 
 /// 错误码（`connector.call` 写回 `tool_result(error_kind: tool_failed, message)` 内用 JSON 码；文案稳定）。
-public enum ConnectorErrorCode: String, Equatable, Sendable, CaseIterable, Codable {
+public enum ConnectorErrorCode: String, Error, Equatable, Sendable, CaseIterable, Codable {
     case connectorUnknown = "connector_unknown"
     case connectorNotConnected = "connector_not_connected"
     case connectorExpired = "connector_expired"

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// P7.2 连接器计划纯函数：动态 effect / scope 检查 / 幂等键 / preview / 读回断言。
 public enum ConnectorPlan {
@@ -101,6 +102,144 @@ public enum ConnectorPlan {
         guard let raw = value.optionalString(key) else { return nil }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
+    }
+
+    // MARK: - 读结果组装（P7.4）
+
+    /// 适配器读内容（JSON 文本）→ `{connector, tool, items:[...], pointers:[...], observed_at}`。
+    /// `items`：JSON 数组原样 / 对象里的 `events` / `messages` 数组 / 单对象当一项 / 非 JSON → 空数组。
+    public static func readItems(from content: String) -> [JSONValue] {
+        guard let data = content.data(using: .utf8),
+              let parsed = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return [] }
+        if let array = parsed.arrayValue { return array }
+        if let object = parsed.objectValue {
+            if let events = object["events"]?.arrayValue { return events }
+            if let messages = object["messages"]?.arrayValue { return messages }
+            return [parsed]
+        }
+        return []
+    }
+
+    /// 每条带外部 id + 版本（`event_id` / `message_id` / `id` + `etag` / `message_id`）的项生成一个连接器指针。
+    public static func pointers(
+        connector: String, items: [JSONValue], epoch: Int
+    ) -> [ConnectorPointer] {
+        var out: [ConnectorPointer] = []
+        var seen = Set<String>()
+        for item in items {
+            let external = trimmed(item, "event_id") ?? trimmed(item, "message_id") ?? trimmed(item, "id")
+            let etag = trimmed(item, "etag") ?? trimmed(item, "message_id")
+            guard let external, let etag else { continue }
+            let id = pointerID(connector: connector, externalID: external)
+            guard !seen.contains(id) else { continue }
+            seen.insert(id)
+            out.append(ConnectorPointer(
+                id: id, connector: connector, etag: etag, epoch: epoch,
+                url: trimmed(item, "url")
+            ))
+        }
+        return out
+    }
+
+    /// 指针 id：`cp_` + sha256(`<connector>:<externalID>`) 前 12 位（稳定、≤40 字符）。
+    public static func pointerID(connector: String, externalID: String) -> String {
+        let digest = SHA256.hash(data: Data("\(connector):\(externalID)".utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "cp_" + hex.prefix(12)
+    }
+
+    /// 指针在 `pointers` 表里的 `ref`：`connector:<id>:<epoch>:<pointerID>`（不升 schema 也能存连接器 / epoch）。
+    public static func pointerRef(connector: String, epoch: Int, pointerID: String) -> String {
+        "connector:\(connector):\(epoch):\(pointerID)"
+    }
+
+    /// 解析 `pointerRef`。
+    public static func parsePointerRef(_ ref: String) -> (connector: String, epoch: Int, id: String)? {
+        let parts = ref.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4, parts[0] == "connector", !parts[1].isEmpty,
+              let epoch = Int(parts[2]), !parts[3].isEmpty
+        else { return nil }
+        return (parts[1], epoch, parts[3])
+    }
+
+    /// 存进 `tool_result.pointer` / `pointers` 表的连接器指针 JSON（含 `ref/hash/at` 供投影入库）。
+    public static func storedPointerJSON(_ pointer: ConnectorPointer, at: String) -> JSONValue {
+        var object: [String: JSONValue] = [
+            "id": .string(pointer.id),
+            "connector": .string(pointer.connector),
+            "etag": .string(pointer.etag),
+            "epoch": .int(Int64(pointer.epoch)),
+            "ref": .string(pointerRef(
+                connector: pointer.connector, epoch: pointer.epoch, pointerID: pointer.id
+            )),
+            "hash": .string(pointer.etag),
+            "at": .string(at),
+        ]
+        if let url = pointer.url { object["url"] = .string(url) }
+        return .object(object)
+    }
+
+    /// 从 `pointers` 表一行反解连接器指针（非连接器指针的 `ref` → nil）。
+    public static func storedConnectorPointer(id: String, ref: String, hash: String) -> ConnectorPointer? {
+        guard let parsed = parsePointerRef(ref) else { return nil }
+        return ConnectorPointer(
+            id: id, connector: parsed.connector, etag: hash, epoch: parsed.epoch
+        )
+    }
+}
+
+/// 一次连接器读的结构化结果（P7.4）：`{connector, tool, items, pointers, observed_at}`。
+public struct ConnectorReadResult: Equatable, Sendable {
+    public let connector: String
+    public let tool: String
+    public let items: [JSONValue]
+    public let pointers: [ConnectorPointer]
+    public let observedAt: String
+
+    public init(
+        connector: String, tool: String, items: [JSONValue],
+        pointers: [ConnectorPointer], observedAt: String
+    ) {
+        self.connector = connector
+        self.tool = tool
+        self.items = items
+        self.pointers = pointers
+        self.observedAt = observedAt
+    }
+
+    public var json: JSONValue {
+        .object([
+            "connector": .string(connector),
+            "tool": .string(tool),
+            "items": .array(items),
+            "pointers": .array(pointers.map(\.json)),
+            "observed_at": .string(observedAt),
+        ])
+    }
+
+    public var text: String {
+        (try? LedgerCodec.encodePayloadText(json)) ?? "{}"
+    }
+
+    /// 入库形态（带 `ref/hash/at`；供 `pointers` 表与 `pointer verify`）。
+    public var storedPointers: [JSONValue] {
+        pointers.map { ConnectorPlan.storedPointerJSON($0, at: observedAt) }
+    }
+}
+
+public extension ConnectorPlan {
+    /// `ConnectorAdapterOutput` → 读结果（`observed_at` 取当前时刻）。
+    static func assembleRead(
+        connector: String, tool: String, content: String,
+        state: ConnectorState, now: Date
+    ) -> ConnectorReadResult {
+        let items = readItems(from: content)
+        let pointers = pointers(connector: connector, items: items, epoch: state.epoch)
+        return ConnectorReadResult(
+            connector: connector, tool: tool, items: items,
+            pointers: pointers, observedAt: Timestamp.string(from: now)
+        )
     }
 }
 
