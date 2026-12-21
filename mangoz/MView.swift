@@ -49,30 +49,36 @@ struct MView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // P5.8：叙事层（第二层）对齐 raw 原型——不保留 M 自带顶栏（头像 / MangoZ / 在的 / 工具钮），
-            // 由叙事层自己的头部（‹ 返回 + 「她记得的你」+ 导出）占满顶部。
-            if !model.narrativeOpen {
-                header
-            }
-            // P5.7 性能：对话流常驻（叙事层打开时只盖在上面 / 关透明、不接事件），
-            // 切层不销毁重建长对话（保留滚动位置、已解码 Markdown 与图片），LazyVStack 本就只实例化可见行。
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    stream
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    composer
+            if model.showOnboarding {
+                // P6.6：首启引导 / 关系初始编辑态替换对话区与输入条（顶栏由 OnboardingView 自带）
+                OnboardingView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // P5.8：叙事层（第二层）对齐 raw 原型——不保留 M 自带顶栏（头像 / MangoZ / 在的 / 工具钮），
+                // 由叙事层自己的头部（‹ 返回 + 「她记得的你」+ 导出）占满顶部。
+                if !model.narrativeOpen {
+                    header
                 }
-                .opacity(model.narrativeOpen ? 0 : 1)
-                .allowsHitTesting(!model.narrativeOpen)
-                .accessibilityHidden(model.narrativeOpen)
+                // P5.7 性能：对话流常驻（叙事层打开时只盖在上面 / 关透明、不接事件），
+                // 切层不销毁重建长对话（保留滚动位置、已解码 Markdown 与图片），LazyVStack 本就只实例化可见行。
+                ZStack(alignment: .topLeading) {
+                    VStack(spacing: 0) {
+                        stream
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        composer
+                    }
+                    .opacity(model.narrativeOpen ? 0 : 1)
+                    .allowsHitTesting(!model.narrativeOpen)
+                    .accessibilityHidden(model.narrativeOpen)
 
-                if model.narrativeOpen {
-                    NarrativeLayerView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(ZTheme.paper)
+                    if model.narrativeOpen {
+                        NarrativeLayerView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(ZTheme.paper)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // 内容按面板左圆角裁剪：composer 自己的方角纸底（0.94）不能溢出到左下圆角外
@@ -119,6 +125,10 @@ struct MView: View {
         .onChange(of: model.narrativeOpen) { _, open in
             // 对话流常驻后，切进叙事层要让隐藏的输入框放弃第一响应者（否则键盘仍打进草稿）
             if open { composerBridge.blur() }
+        }
+        .onChange(of: model.showOnboarding) { _, show in
+            // P6.6：进入引导 / 编辑态同样让隐藏输入框失焦
+            if show { composerBridge.blur() }
         }
         .onChange(of: model.approvals) { _, _ in
             // 已决的卡不再挂在「回答这张卡」状态上

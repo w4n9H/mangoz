@@ -317,4 +317,61 @@ final class ToolFeedTests: XCTestCase {
         XCTAssertEqual(summary?.title, "写文件 · 工作区外")
         XCTAssertNil(ToolFeed.pendingSummary(from: [done]))
     }
+
+    // MARK: - P6.6 修订 / 技能工具行文案
+
+    func testRevisionToolTitles() {
+        let events = [
+            call(1, "c1", "style.note", .object(["trait": .string("说话直接")])),
+            result(2, "c1", "style.note", status: .ok, summary: "记下一条默契：说话直接"),
+            call(3, "c2", "procedural.learn", .object(["name": .string("周报先列结论")])),
+            result(4, "c2", "procedural.learn", status: .ok, summary: "学到一个做法：周报先列结论"),
+            call(5, "c3", "prospective.add", .object(["title": .string("周五交房租")])),
+            result(6, "c3", "prospective.add", status: .ok, summary: "记住承诺：周五交房租"),
+            call(7, "c4", "relationship.propose", .object(["name": .string("小王")])),
+            result(8, "c4", "relationship.propose", status: .ok, summary: "记住关系：小王"),
+            call(9, "c5", "user_model.propose", .object(["topic": .string("猫")])),
+            result(10, "c5", "user_model.propose", status: .ok, summary: "记下关于你：猫"),
+            call(11, "c6", "growth.freeze", .object(["frozen": .bool(true)])),
+            result(12, "c6", "growth.freeze", status: .ok, summary: "冻结成长"),
+            call(13, "c7", "growth.freeze", .object(["frozen": .bool(false)])),
+            result(14, "c7", "growth.freeze", status: .ok, summary: "解冻成长"),
+            call(15, "c8", "skill.load", .object(["name": .string("weekly")])),
+            result(16, "c8", "skill.load", status: .ok, summary: "读了技能 weekly"),
+            call(17, "c9", "growth.freeze", .object(["frozen": .bool(true)])),
+            result(18, "c9", "growth.freeze", status: .ok, summary: "成长已冻结"),
+            call(19, "c10", "style.note", .object(["trait": .string("说话直接")])),
+            result(
+                20, "c10", "style.note", status: .error,
+                message: "成长已冻结：先解冻才能修订（growth.freeze false）"
+            ),
+            call(21, "c11", "question.ask", .object(["question": .string("周末一般几点起？")])),
+            result(
+                22, "c11", "question.ask", status: .pendingAnswer,
+                summary: "周末一般几点起？", approval: "ask_1"
+            ),
+        ]
+        let rows = ToolFeed.rows(events: events)
+        XCTAssertEqual(rows.map(\.title), [
+            "记下默契：说话直接",
+            "学到一个做法：周报先列结论",
+            "记住承诺：周五交房租",
+            "记住关系：小王",
+            "记下关于你：猫",
+            "冻结成长",
+            "解冻成长",
+            "读了技能 weekly",
+            "成长已冻结",
+            "成长已冻结：先解冻才能修订（growth.freeze false）",
+            "周末一般几点起？",
+        ])
+        XCTAssertTrue(rows[9].failed)
+        XCTAssertTrue(rows[10].isPending)
+
+        let askError = [
+            call(1, "q1", "question.ask", .object(["question": .string("周末一般几点起？")])),
+            result(2, "q1", "question.ask", status: .error, message: "这个问题已经问过了，不重问"),
+        ]
+        XCTAssertEqual(ToolFeed.rows(events: askError).first?.title, "这个问题已经问过了，不重问")
+    }
 }

@@ -1099,6 +1099,7 @@ struct NarrativeLayerView: View {
                 ForEach(StatusPageKind.allCases, id: \.self) { kind in
                     statusCard(kind)
                 }
+                driftProbeCard
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -1106,6 +1107,83 @@ struct NarrativeLayerView: View {
         }
         .scrollContentBackground(.hidden)
         .background(ZTheme.paper)
+    }
+
+    private var driftProbeCard: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("最近一次漂移探针")
+                .font(ZTheme.serif(12, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            if let report = model.driftReport {
+                Text("\(report.week) · \(monthDayTime(report.ranAt))")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+                if report.failed >= 2 {
+                    Text(model.revisionBoard.isFrozen
+                         ? "探针挂了 \(report.failed) 条：成长已冻结"
+                         : "探针挂了 \(report.failed) 条：建议冻结成长")
+                        .font(ZTheme.mono(9, .semibold))
+                        .foregroundStyle(ZTheme.rose)
+                }
+                ForEach(report.results, id: \.probe) { result in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(driftMark(result.status))
+                            .font(ZTheme.mono(10, .semibold))
+                            .foregroundStyle(driftColor(result.status))
+                            .frame(width: 12, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(result.probe) \(result.name)")
+                                .font(ZTheme.sans(10.5, .medium))
+                                .foregroundStyle(ZTheme.ink)
+                            Text(result.detail)
+                                .font(ZTheme.mono(8.5))
+                                .foregroundStyle(ZTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            } else {
+                Text("还没跑过漂移探针（每周一清晨）")
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.muted)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func driftMark(_ status: String) -> String {
+        switch status {
+        case "green": return "✓"
+        case "red": return "✗"
+        default: return "–"
+        }
+    }
+
+    private func driftColor(_ status: String) -> Color {
+        switch status {
+        case "green": return ZTheme.green
+        case "red": return ZTheme.rose
+        default: return ZTheme.muted
+        }
+    }
+
+    private func monthDayTime(_ iso: String) -> String {
+        guard let date = Timestamp.parse(iso) else { return iso }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
     }
 
     private var statusContext: StatusPageContext {
@@ -1137,6 +1215,17 @@ struct NarrativeLayerView: View {
                 .font(ZTheme.mono(9))
                 .foregroundStyle(ZTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if kind == .growthFrozen, live {
+                Button {
+                    model.setGrowthFrozen(false)
+                } label: {
+                    primaryButton("解冻")
+                }
+                .buttonStyle(.plain)
+                .help("解冻成长：恢复自动修订与夜间提案")
+                .accessibilityLabel("解冻成长")
+                .padding(.top, 2)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1155,6 +1244,29 @@ struct NarrativeLayerView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 9) {
                 sectionHeader(UserModelBoard.heading, subtitle: UserModelBoard.subtitle)
+                if model.onboardingAnswers != nil {
+                    onboardingSummaryCard
+                }
+                if !model.revisionBoard.pending.isEmpty {
+                    sectionHeader("待审修订", subtitle: "她提的改动，你点头才生效")
+                    ForEach(model.revisionBoard.pending, id: \.id) { row in
+                        revisionPendingCard(row)
+                    }
+                }
+                sectionHeader("修订历史", subtitle: "只在叙事层给你看，不主动播报")
+                if model.revisionBoard.history.isEmpty {
+                    emptyState("还没有修订记录")
+                } else {
+                    ForEach(model.revisionBoard.history, id: \.id) { row in
+                        revisionHistoryRow(row)
+                    }
+                }
+                if !model.questionLedger.isEmpty {
+                    sectionHeader("她问过你的", subtitle: "问过的不重复问；答过就留着")
+                    ForEach(Array(model.questionLedger.suffix(5)), id: \.id) { row in
+                        questionLedgerRow(row)
+                    }
+                }
                 if model.userModelBoard.isEmpty {
                     emptyState(UserModelBoard.emptyNotice)
                 } else {
@@ -1170,6 +1282,280 @@ struct NarrativeLayerView: View {
         }
         .scrollContentBackground(.hidden)
         .background(ZTheme.paper)
+    }
+
+    // MARK: - 关系初始 / 待审修订 / 修订历史 / 提问台账（P6.6 §9.4）
+
+    private var onboardingSummaryCard: some View {
+        let answers = model.onboardingAnswers ?? OnboardingAnswers()
+        let skipped = Set(answers.skipped)
+        let allSkipped = OnboardingAnswers.allSkipFields.allSatisfy { skipped.contains($0) }
+        var summary = "称呼：\(answers.name ?? "未填")"
+        if let focus = answers.focus { summary += " · 在忙：\(focus)" }
+        summary += " · 主动：\(answers.proactive.label)"
+        var detailLines: [String] = []
+        if !skipped.contains("quiet_start"), !skipped.contains("quiet_end") {
+            detailLines.append("静默：\(answers.quietStart)–\(answers.quietEnd)")
+        }
+        if let ritual = answers.ritual { detailLines.append("仪式：\(ritual)") }
+        if let avoid = answers.avoid { detailLines.append("别碰：\(avoid)") }
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("关系初始")
+                    .font(ZTheme.serif(12.5, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                Spacer(minLength: 0)
+                Button {
+                    model.beginOnboardingEditing()
+                } label: {
+                    ghostButton("改…")
+                }
+                .buttonStyle(.plain)
+                .help("改关系初始答案（写一条新的 onboarding）")
+                .accessibilityLabel("改关系初始")
+            }
+            if let day = model.onboardingDayOne {
+                Text("Day 1 · \(day)")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+            }
+            Text(summary)
+                .font(ZTheme.sans(11.5))
+                .foregroundStyle(ZTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if allSkipped {
+                Text("都跳过了，随时可改")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+            } else {
+                ForEach(detailLines, id: \.self) { line in
+                    Text(line)
+                        .font(ZTheme.mono(9.5))
+                        .foregroundStyle(ZTheme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func evidenceLine(_ evidence: [Int64]) -> some View {
+        HStack(spacing: 4) {
+            Text("Evidence:")
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
+            if evidence.isEmpty {
+                Text("无")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+            } else {
+                ForEach(evidence, id: \.self) { seq in
+                    Button {
+                        rawSeq = rawSeq == seq ? nil : seq
+                    } label: {
+                        Text("seq \(seq)")
+                            .font(ZTheme.mono(8.5, .semibold))
+                            .foregroundStyle(rawSeq == seq ? ZTheme.green : ZTheme.ink2)
+                    }
+                    .buttonStyle(.plain)
+                    .help("看这条证据的原文")
+                    .accessibilityLabel("查看证据 seq \(seq)")
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func revisionPendingCard(_ row: RevisionProposalRow) -> some View {
+        let frozen = model.revisionBoard.isFrozen
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top, spacing: 6) {
+                tag(row.label, color: ZTheme.amber)
+                Text(row.summary)
+                    .font(ZTheme.sans(11.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+            }
+            evidenceLine(row.evidence)
+            Text("提出于 seq \(row.createdSeq)\(monthDaySuffix(row.createdAt))")
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
+            if let rawSeq, row.evidence.contains(rawSeq) {
+                rawCard(for: rawSeq)
+            }
+            if row.hasOpenCard {
+                Text("在对话里等你确认（30 分钟内有效）")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.amber)
+            } else {
+                HStack(spacing: 6) {
+                    Button {
+                        model.acceptProposal(row.id)
+                    } label: {
+                        primaryButton("接受")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(frozen)
+                    .opacity(frozen ? 0.45 : 1)
+                    .help("接受这条修订并生效")
+                    .accessibilityLabel("接受修订：\(row.summary)")
+                    Button {
+                        confirmDialog = ConfirmDialog(
+                            title: "拒绝这条修订？",
+                            message: "\(row.summary)\n拒绝后不会生效，记录留在修订历史里。",
+                            confirmTitle: "拒绝",
+                            action: { model.rejectProposal(row.id) }
+                        )
+                    } label: {
+                        ghostButton("拒绝")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(frozen)
+                    .opacity(frozen ? 0.45 : 1)
+                    .help("拒绝这条修订（写一条 growth(reject)）")
+                    .accessibilityLabel("拒绝修订：\(row.summary)")
+                    Spacer(minLength: 0)
+                }
+            }
+            if frozen {
+                Text("成长已冻结：先解冻再审")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.amber)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.amber.opacity(0.45), lineWidth: 1)
+        )
+    }
+
+    private func revisionHistoryRow(_ row: RevisionProposalRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 6) {
+                tag(row.label, color: ZTheme.ink2)
+                Text(row.summary)
+                    .font(ZTheme.sans(11.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                tag(historyStatusLabel(row.status), color: historyStatusColor(row.status))
+            }
+            HStack(spacing: 6) {
+                if let reason = historyReasonLabel(row.decidedReason) {
+                    Text(reason)
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.muted)
+                }
+                if let seq = row.decidedSeq {
+                    Text("决定于 seq \(seq)")
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            evidenceLine(row.evidence)
+            if let rawSeq, row.evidence.contains(rawSeq) {
+                rawCard(for: rawSeq)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func historyStatusLabel(_ status: String) -> String {
+        switch status {
+        case "accepted": return "已接受"
+        case "rejected": return "已拒绝"
+        case "expired": return "已过期"
+        default: return status
+        }
+    }
+
+    private func historyStatusColor(_ status: String) -> Color {
+        switch status {
+        case "accepted": return ZTheme.green
+        case "rejected": return ZTheme.muted
+        case "expired": return ZTheme.muted
+        default: return ZTheme.ink2
+        }
+    }
+
+    private func historyReasonLabel(_ reason: String?) -> String? {
+        guard let reason, !reason.isEmpty else { return nil }
+        switch reason {
+        case "budget": return "原因：超预算"
+        case "expired": return "原因：7 天无人处理"
+        case "user_rejected": return nil
+        default:
+            if reason.hasPrefix("drift_probe") { return "原因：漂移探针冻结" }
+            return "原因：\(reason)"
+        }
+    }
+
+    private func questionLedgerRow(_ row: QuestionLedgerRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 6) {
+                Text(row.question)
+                    .font(ZTheme.sans(11.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                tag(row.stateLabel, color: questionStateColor(row.state))
+            }
+            if let answer = row.answerSummary, !answer.isEmpty {
+                Text("你答：\(answer)")
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func questionStateColor(_ state: QuestionLedgerRow.State) -> Color {
+        switch state {
+        case .pending: return ZTheme.amber
+        case .answered: return ZTheme.green
+        case .expired: return ZTheme.muted
+        }
+    }
+
+    private func monthDaySuffix(_ iso: String?) -> String {
+        guard let iso, iso.count >= 10 else { return "" }
+        let chars = Array(iso)
+        return " · \(String(chars[5..<10]))"
     }
 
     private func userModelCard(_ row: UserModelFactRow) -> some View {

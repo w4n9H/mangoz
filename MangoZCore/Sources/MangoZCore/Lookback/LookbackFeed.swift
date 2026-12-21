@@ -112,7 +112,12 @@ public enum LookbackFeed {
         }
 
         // 2) 单独事件 / 周记 / 壳行
+        var sawOnboarding = false
         for event in sortedEvents where !foldedSeqs.contains(event.seq) {
+            let priorOnboarding = sawOnboarding
+            if event.type == .system, SystemPayload(json: event.payload).op == "onboarding" {
+                sawOnboarding = true
+            }
             let (day, date) = dayAndDate(of: event, timeZone: timeZone)
             let clock = eventClock(event.ts, timeZone: timeZone)
             if event.type == .assistantMessage,
@@ -156,7 +161,7 @@ public enum LookbackFeed {
                 continue
             }
             if isHiddenStandalone(event) { continue }
-            let headline = eventHeadline(event)
+            let headline = eventHeadline(event, priorOnboarding: priorOnboarding)
             let group = FeedGroup(
                 id: "ev-\(event.seq)",
                 kind: .event,
@@ -392,7 +397,7 @@ public enum LookbackFeed {
         }
     }
 
-    private static func eventHeadline(_ event: LedgerEvent) -> String {
+    private static func eventHeadline(_ event: LedgerEvent, priorOnboarding: Bool = false) -> String {
         switch event.type {
         case .userMessage:
             return "你 · \(displayText(UserMessagePayload(json: event.payload)))"
@@ -448,9 +453,7 @@ public enum LookbackFeed {
                 return "自定唤醒 · \(payload.op)"
             }
         case .growth:
-            let payload = GrowthPayload(json: event.payload)
-            let tool = payload.tool.isEmpty ? "" : "（\(payload.tool)）"
-            return "成长 · \(payload.op)\(tool)"
+            return growthHeadline(GrowthPayload(json: event.payload))
         case .correction:
             let payload = CorrectionPayload(json: event.payload)
             return "纠正记忆 · \(summarized(payload.statement))"
@@ -465,6 +468,18 @@ public enum LookbackFeed {
             return "夜间整理 · \(payload.status)（提案 \(payload.proposals) · 情景 \(payload.episodes)）"
         case .system:
             let payload = SystemPayload(json: event.payload)
+            if payload.op == "onboarding" {
+                return priorOnboarding ? "关系初始 · 改了答案" : "关系初始 · 已填写"
+            }
+            if payload.op == "drift" {
+                if let value = payload.value, let report = DriftProbeReport(json: value) {
+                    if report.failed > 0 {
+                        return "漂移探针 · 5 项中 \(report.failed) 项挂起"
+                    }
+                    return "漂移探针 · 5/5 通过"
+                }
+                return "漂移探针 · 已跑"
+            }
             if let key = payload.key, !key.isEmpty {
                 return "系统 · \(payload.op)（\(key)）"
             }
@@ -483,6 +498,41 @@ public enum LookbackFeed {
             return "判定 · \(payload.gate) · \(payload.passed ? "过" : "拦")"
         case .contextSnapshot:
             return "上下文快照"
+        }
+    }
+
+    /// P6 §9.6：growth 事件按 op / tool / args / reason 生成可读行（折叠结构不变）。
+    static func growthHeadline(_ payload: GrowthPayload) -> String {
+        switch payload.op {
+        case "propose":
+            return "提案 · \(RevisionBoard.summary(tool: payload.tool, args: payload.args))"
+        case "apply":
+            return "修订生效 · \(RevisionBoard.summary(tool: payload.tool, args: payload.args))"
+        case "reject":
+            var line = "拒绝修订 · \(RevisionBoard.summary(tool: payload.tool, args: payload.args))"
+            switch payload.reason ?? "" {
+            case "budget":
+                line += "（超预算）"
+            case "expired":
+                line += "（过期未处理）"
+            case let reason where reason.hasPrefix("drift_probe"):
+                line += " · 漂移探针"
+            default:
+                break
+            }
+            return line
+        case "freeze":
+            if let reason = payload.reason, reason.hasPrefix("drift_probe") {
+                let ids = reason.dropFirst("drift_probe:".count)
+                    .split(separator: ",")
+                    .filter { !$0.isEmpty }
+                if !ids.isEmpty { return "成长冻结 · 探针挂 \(ids.count) 条" }
+            }
+            return "成长冻结"
+        case "unfreeze":
+            return "成长解冻"
+        default:
+            return "成长 · \(payload.op)"
         }
     }
 

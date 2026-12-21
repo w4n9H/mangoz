@@ -30,6 +30,7 @@
 		A1000000000000000000003D /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003C /* MarkdownView.swift */; };
 		A1000000000000000000003F /* WakeLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003E /* WakeLoop.swift */; };
 		A10000000000000000000040 /* NarrativeLayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000041 /* NarrativeLayerView.swift */; };
+		A10000000000000000000043 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* OnboardingView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +56,7 @@
 		A1000000000000000000003C /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
 		A1000000000000000000003E /* WakeLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WakeLoop.swift; sourceTree = "<group>"; };
 		A10000000000000000000041 /* NarrativeLayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NarrativeLayerView.swift; sourceTree = "<group>"; };
+		A10000000000000000000042 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -106,6 +108,7 @@
 				A1000000000000000000002A /* SettingsWindow.swift */,
 				A10000000000000000000038 /* WorkBillView.swift */,
 				A10000000000000000000041 /* NarrativeLayerView.swift */,
+				A10000000000000000000042 /* OnboardingView.swift */,
 				A10000000000000000000039 /* WorkBillWindow.swift */,
 				A1000000000000000000003C /* MarkdownView.swift */,
 				A1000000000000000000003E /* WakeLoop.swift */,
@@ -212,6 +215,7 @@
 				A1000000000000000000003D /* MarkdownView.swift in Sources */,
 				A1000000000000000000003F /* WakeLoop.swift in Sources */,
 				A10000000000000000000040 /* NarrativeLayerView.swift in Sources */,
+				A10000000000000000000043 /* OnboardingView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

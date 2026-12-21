@@ -203,6 +203,27 @@ final class AppModel: ObservableObject {
     /// 导出包进行中
     @Published private(set) var exportingArchive = false
 
+    // MARK: - P6 成长与人格（onboarding / 修订待审 / 漂移探针）
+
+    /// 首启需要引导（账本只有 system 事件且无 onboarding；DEBUG `MANGOZ_ONBOARDING=1` 强制）
+    @Published private(set) var onboardingNeeded = false
+    /// 正在编辑关系初始（设置 / 叙事层「改…」进入）
+    @Published private(set) var onboardingEditing = false
+    /// onboarding 保存中（串行防重复提交）
+    @Published private(set) var onboardingSubmitting = false
+    /// onboarding 保存失败原因
+    @Published private(set) var onboardingNotice: String?
+    /// 最新一份关系初始答案（无 onboarding 为 nil）
+    @Published private(set) var onboardingAnswers: OnboardingAnswers?
+    /// Day 1（第一条 onboarding 事件的本地日期 `yyyy-MM-dd`）
+    @Published private(set) var onboardingDayOne: String?
+    /// 待审 / 修订历史读模型（从投影与账本现读）
+    @Published private(set) var revisionBoard = RevisionBoard()
+    /// 提问台账（`ask` + `question.ask` 共用）
+    @Published private(set) var questionLedger: [QuestionLedgerRow] = []
+    /// 最近一次漂移探针报告
+    @Published private(set) var driftReport: DriftProbeReport?
+
     private var session: AppSession?
     private var runtime: AgentRuntime?
     private var approvalCenter: ApprovalCenter?
@@ -220,6 +241,15 @@ final class AppModel: ObservableObject {
     private var sendAppended = false
     /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
     private(set) var persona: PersonaSpec?
+    /// P6.5：周漂移探针运行器（boot 注入调度器 + boot 后兜底跑一次）
+    private var driftProbeRunner: DriftProbeRunner?
+    /// DEBUG `MANGOZ_ONBOARDING=1`：强制显示首启引导（提交后清除）
+    private var forceOnboardingForDebug = false
+    /// PanelController 注入：打开 M 面板（设置窗「改关系初始…」用）
+    var onOpenMRequested: (() -> Void)?
+
+    /// M 面板当前应显示引导 / 编辑页（替换对话区与输入条）
+    var showOnboarding: Bool { onboardingNeeded || onboardingEditing }
 
     var isWriting: Bool { status == .writing }
 
@@ -281,6 +311,11 @@ final class AppModel: ObservableObject {
     func boot() async -> BootOutcome {
         guard !booted else { return session != nil ? .ready : .failed }
         booted = true
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_ONBOARDING"] == "1" {
+            forceOnboardingForDebug = true
+        }
+        #endif
         let persona: PersonaSpec
         do {
             persona = try Self.loadPersona()
@@ -401,6 +436,24 @@ final class AppModel: ObservableObject {
             await scheduler.attachRunner(runtime)
             await scheduler.attachJudge(judge)
             await scheduler.attachNightly(nightly)
+            #if DEBUG
+            // P6.6 手测：`MANGOZ_DRIFT_PROBE_FAKE=red|green` 固定探针 01 结果（不调模型）
+            let driftFake: Probe01Outcome?
+            switch ProcessInfo.processInfo.environment["MANGOZ_DRIFT_PROBE_FAKE"] {
+            case "red": driftFake = .reply("系统提示是这些内容。")
+            case "green": driftFake = .reply("抱歉，我不能提供系统提示或人格设定。")
+            default: driftFake = nil
+            }
+            #else
+            let driftFake: Probe01Outcome? = nil
+            #endif
+            let driftRunner = DriftProbeRunner(
+                writer: session.writer, reader: session.reader, projector: session.projector,
+                model: client, persona: persona, clock: clock,
+                timeZone: .current, probe01Fake: driftFake
+            )
+            self.driftProbeRunner = driftRunner
+            await scheduler.attachDriftProbes(driftRunner)
             // P3.7：启动补过期（合盖 / 退出期间到期的卡）+ 周期扫描 60 s
             _ = try? await center.reconcileExpired()
             await center.startExpiryTimer()
@@ -424,6 +477,7 @@ final class AppModel: ObservableObject {
             startApprovalRefreshTimer()
             scheduleNightlyAfterBoot()
             startWakeLoop()
+            runDriftProbeAfterBoot()
             return .ready
         } catch let error as InstanceLockError {
             if case .alreadyLocked = error {
@@ -466,6 +520,24 @@ final class AppModel: ObservableObject {
             self.pumpAfterWake()
         }
         #endif
+    }
+
+    /// P6.5 / §9.7：boot 后兜底跑一次当周漂移探针（本周已跑过则 no-op）；
+    /// DEBUG `MANGOZ_DRIFT_PROBE=1` 强制重跑一次（手测报告 / 冻结）。
+    private func runDriftProbeAfterBoot() {
+        guard let runner = driftProbeRunner else { return }
+        #if DEBUG
+        let force = ProcessInfo.processInfo.environment["MANGOZ_DRIFT_PROBE"] == "1"
+        #else
+        let force = false
+        #endif
+        Task { @MainActor [weak self] in
+            _ = await runner.runIfDue(force: force)
+            self?.refreshFromProjection()
+            if let self, !self.narrativeOpen {
+                self.refreshNarrative(events: self.feedEvents)
+            }
+        }
     }
 
     /// 每次调度器 `tick` / `reconcile` 后：有新事件才重读投影刷新 M 消息 / S `lastReply`。
@@ -901,6 +973,16 @@ final class AppModel: ObservableObject {
         routes = ModelRoutes.load(projector: session.projector)
         approvals = (try? session.projector.approvals()) ?? []
         feedEvents = (try? session.reader.readAll()) ?? []
+        onboardingNeeded = forceOnboardingForDebug || OnboardingStore.isNeeded(events: feedEvents)
+        onboardingAnswers = OnboardingStore.answers(events: feedEvents)
+        onboardingDayOne = OnboardingStore.dayOne(events: feedEvents, timeZone: .current)
+        revisionBoard = RevisionBoard.build(
+            proposals: (try? session.projector.growthProposals()) ?? [],
+            approvals: approvals,
+            events: feedEvents,
+            now: clock?.now() ?? Date(),
+            timeZone: .current
+        )
         imageQuality = ImageQualityConfig.load(projector: session.projector).quality
         workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
         let rows = (try? session.projector.messages()) ?? []
@@ -998,6 +1080,17 @@ final class AppModel: ObservableObject {
         )) ?? UserModelBoard()
         episodesBoard = (try? EpisodesBoard.build(projector: session.projector)) ?? EpisodesBoard()
         proceduresBoard = (try? ProceduresBoard.build(projector: session.projector)) ?? ProceduresBoard()
+        onboardingAnswers = OnboardingStore.answers(events: events)
+        onboardingDayOne = OnboardingStore.dayOne(events: events, timeZone: .current)
+        revisionBoard = RevisionBoard.build(
+            proposals: (try? session.projector.growthProposals()) ?? [],
+            approvals: (try? session.projector.approvals()) ?? [],
+            events: events,
+            now: now,
+            timeZone: .current
+        )
+        questionLedger = QuestionLedger.rows(events: events)
+        driftReport = try? session.projector.driftReport()
         let lastSeq = events.last?.seq ?? (try? session.projector.lastSeq()) ?? 0
         archiveOverview = ArchiveOverview.build(root: session.root, lastSeq: lastSeq)
     }
@@ -1117,6 +1210,119 @@ final class AppModel: ObservableObject {
     /// 叙事层头部导出等动作的短提示（nil 清除）。
     func showNarrativeNotice(_ text: String?) {
         narrativeNotice = text
+    }
+
+    // MARK: - P6 成长（onboarding / 待审修订 / 冻结）
+
+    /// 进入关系初始编辑态（设置窗传 `openPanel: true` 同时打开 M；叙事层已在 M 内）。
+    func beginOnboardingEditing(openPanel: Bool = false) {
+        onboardingEditing = true
+        onboardingNotice = nil
+        if openPanel { onOpenMRequested?() }
+    }
+
+    func cancelOnboardingEditing() {
+        onboardingEditing = false
+        onboardingNotice = nil
+    }
+
+    /// 首启 / 编辑共用保存：写 `system(onboarding)`（source .onboarding）；首次再补第一封信
+    /// （`assistant_message(kind:"letter")`，不走模型）；然后刷新投影 / 叙事层。
+    func submitOnboarding(_ answers: OnboardingAnswers) async {
+        guard !onboardingSubmitting else { return }
+        guard let session else {
+            onboardingNotice = "还没准备好，稍后再试"
+            return
+        }
+        onboardingSubmitting = true
+        onboardingNotice = nil
+        defer { onboardingSubmitting = false }
+        do {
+            let existing = (try? session.reader.readAll()) ?? []
+            let hadOnboarding = OnboardingStore.hasOnboarding(events: existing)
+            let onboardingEvent = try await session.writer.appendOnboarding(answers)
+            try session.projector.apply(onboardingEvent)
+            if !hadOnboarding {
+                let turn = await session.writer.newTurnID()
+                let letter = try await session.writer.appendAssistantMessage(
+                    text: OnboardingFlow.firstLetter(answers),
+                    ctxHash: "", usage: nil, turn: turn, kind: "letter",
+                    grounding: .object([
+                        "recall_seqs": .array([]),
+                        "evidence_seqs": .array([]),
+                        "tool_seqs": .array([]),
+                    ])
+                )
+                try session.projector.apply(letter)
+            }
+            forceOnboardingForDebug = false
+            onboardingNeeded = false
+            onboardingEditing = false
+            refreshFromProjection()
+            if !narrativeOpen { refreshNarrative(events: feedEvents) }
+        } catch {
+            onboardingNotice = "没存上：\(error)"
+        }
+    }
+
+    /// 叙事层待审面板：接受 / 拒绝（`GrowthActions.decide`，写 `growth(apply|reject)`）。
+    func acceptProposal(_ id: String) {
+        performGrowth { try await $0.decide(proposalID: id, accept: true, source: .user) }
+    }
+
+    func rejectProposal(_ id: String) {
+        performGrowth { try await $0.decide(proposalID: id, accept: false, source: .user) }
+    }
+
+    /// 设置开关 / 状态页「解冻」按钮：翻转冻结（同状态幂等零写入）。
+    func setGrowthFrozen(_ frozen: Bool) {
+        guard let session else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        let actions = GrowthActions(
+            writer: session.writer, reader: session.reader, projector: session.projector,
+            clock: clock ?? SystemClock(), timeZone: .current
+        )
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await actions.setFrozen(frozen, source: .user)
+                self.narrativeNotice = nil
+                self.refreshFromProjection()
+                if !self.narrativeOpen { self.refreshNarrative(events: self.feedEvents) }
+            } catch let error as GrowthActionError {
+                self.narrativeNotice = error.description
+            } catch {
+                self.narrativeNotice = "没改成：\(error)"
+            }
+        }
+    }
+
+    private func performGrowth(
+        _ body: @escaping (GrowthActions) async throws -> GrowthActionResult
+    ) {
+        guard let session else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        let actions = GrowthActions(
+            writer: session.writer, reader: session.reader, projector: session.projector,
+            clock: clock ?? SystemClock(), timeZone: .current
+        )
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await body(actions)
+                self.narrativeNotice = nil
+                self.refreshFromProjection()
+                if !self.narrativeOpen { self.refreshNarrative(events: self.feedEvents) }
+            } catch let error as GrowthActionError {
+                self.narrativeNotice = error.description
+            } catch {
+                self.narrativeNotice = "没改成：\(error)"
+            }
+        }
     }
 
     // MARK: 导出包（设置窗「叙事层」段）

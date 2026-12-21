@@ -193,7 +193,48 @@ public enum ToolFeed {
             if !summary.isEmpty { return summary }
             return tool
         }
+        // P6 §9.6：修订 / 技能工具的失败 / 冻结拦截行用 message（琥珀）
+        if status == .error || status == .denied || status == .timeout, !message.isEmpty {
+            switch tool {
+            case "style.note", "procedural.learn", "question.ask", "prospective.add",
+                 "relationship.propose", "user_model.propose", "growth.freeze", "skill.load":
+                return message
+            default:
+                break
+            }
+        }
         switch tool {
+        case "style.note":
+            let trait = args.string("trait", default: args.string("note"))
+            if !trait.isEmpty { return "记下默契：\(trait)" }
+            return summary.isEmpty ? "记下默契" : summary
+        case "procedural.learn":
+            let name = args.string("name")
+            if !name.isEmpty { return "学到一个做法：\(name)" }
+            return summary.isEmpty ? "学到一个做法" : summary
+        case "question.ask":
+            if !summary.isEmpty { return summary }
+            let question = args.string("question")
+            return question.isEmpty ? tool : question
+        case "prospective.add":
+            let title = args.string("title")
+            if !title.isEmpty { return "记住承诺：\(title)" }
+            return summary.isEmpty ? "记住承诺" : summary
+        case "relationship.propose":
+            let name = args.string("name")
+            if !name.isEmpty { return "记住关系：\(name)" }
+            return summary.isEmpty ? "记住关系" : summary
+        case "user_model.propose":
+            let topic = args.string("topic")
+            if !topic.isEmpty { return "记下关于你：\(topic)" }
+            return summary.isEmpty ? "记下关于你" : summary
+        case "growth.freeze":
+            if !summary.isEmpty { return summary }
+            return args.bool("frozen") ? "冻结成长" : "解冻成长"
+        case "skill.load":
+            let name = args.string("name")
+            if !name.isEmpty { return "读了技能 \(name)" }
+            return summary.isEmpty ? "读了技能" : summary
         case "read":
             let path = args.string("path")
             let stamp = stripPrefix(summary, "读了 ")

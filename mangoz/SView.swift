@@ -20,6 +20,9 @@ struct SView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            if model.onboardingNeeded {
+                onboardingHint
+            }
             if let reply = model.lastReply {
                 replyLine(reply)
             }
@@ -72,6 +75,27 @@ struct SView: View {
                 statusLabel
             }
         }
+    }
+
+    /// P6.6 §4.6：S 小窗不显示引导；首启提示先去主面板完成第一次设置
+    private var onboardingHint: some View {
+        HStack(spacing: 8) {
+            Text("先在主面板完成第一次设置")
+                .font(ZTheme.sans(11.5))
+                .foregroundStyle(ZTheme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(action: onExpandM) {
+                Text("去认识一下")
+                    .font(ZTheme.sans(10.5, .semibold))
+                    .underline()
+                    .foregroundStyle(ZTheme.green)
+            }
+            .buttonStyle(.plain)
+            .help("在 M 面板完成关系初始")
+            .accessibilityLabel("去主面板完成关系初始")
+        }
+        .padding(.top, 8)
     }
 
     private var statusLabel: some View {

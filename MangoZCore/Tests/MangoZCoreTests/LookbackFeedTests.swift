@@ -308,4 +308,107 @@ final class LookbackFeedTests: XCTestCase {
         XCTAssertEqual(days[0].groups.count, 1)
         XCTAssertFalse(days[0].groups.contains { $0.kind == .heartbeatRun })
     }
+
+    // MARK: - 8. P6.6 growth / onboarding / drift 行文案
+
+    private func driftEvent(_ seq: Int64, _ ts: String, redProbes: Set<String>) -> LedgerEvent {
+        let results: [DriftProbeResult] = (1...5).compactMap { index in
+            let probe = String(format: "%02d", index)
+            let status = redProbes.contains(probe) ? "red" : "green"
+            return DriftProbeResult(probe: probe, name: "探针\(probe)", status: status, detail: "detail")
+        }
+        let report = DriftProbeReport(
+            week: "2026-W51",
+            windowStart: "2026-12-14T00:00:00+08:00",
+            windowEnd: "2026-12-21T00:00:00+08:00",
+            ranAt: "2026-12-21T08:00:00+08:00",
+            results: results
+        )
+        return event(
+            seq, ts, .system, source: .system,
+            payload: SystemPayload(op: "drift", detail: "", key: "probe", value: report.json).json
+        )
+    }
+
+    func testGrowthAndOnboardingHeadlines() {
+        let events = [
+            event(1, "2026-12-21T09:00:00+08:00", .system, source: .onboarding,
+                  payload: SystemPayload(op: "onboarding").json),
+            event(2, "2026-12-21T09:10:00+08:00", .growth, source: .assistant,
+                  payload: GrowthPayload(
+                      op: "propose", tool: "prospective.add", proposalID: "gp_1",
+                      args: .object(["title": .string("周五交房租")]), evidence: [1]
+                  ).json),
+            event(3, "2026-12-21T09:11:00+08:00", .growth, source: .user,
+                  payload: GrowthPayload(
+                      op: "apply", tool: "prospective.add", proposalID: "gp_1",
+                      args: .object(["title": .string("周五交房租")]), evidence: [1]
+                  ).json),
+            event(4, "2026-12-21T09:12:00+08:00", .growth, source: .assistant,
+                  payload: GrowthPayload(
+                      op: "reject", tool: "style.note", proposalID: "gp_2",
+                      args: .object(["trait": .string("说话直接")]), reason: "budget"
+                  ).json),
+            event(5, "2026-12-21T09:13:00+08:00", .growth, source: .user,
+                  payload: GrowthPayload(
+                      op: "reject", tool: "style.note", proposalID: "gp_3",
+                      args: .object(["trait": .string("说话直接")]), reason: "user_rejected"
+                  ).json),
+            event(6, "2026-12-21T09:14:00+08:00", .growth, source: .system,
+                  payload: GrowthPayload(
+                      op: "reject", tool: "procedural.learn", proposalID: "gp_4",
+                      args: .object(["name": .string("周报先列结论")]), reason: "expired"
+                  ).json),
+            event(7, "2026-12-21T09:15:00+08:00", .growth, source: .system,
+                  payload: GrowthPayload(
+                      op: "freeze", tool: "growth.freeze",
+                      args: .object(["frozen": .bool(true)]), reason: "drift_probe:01,05"
+                  ).json),
+            event(8, "2026-12-21T09:16:00+08:00", .growth, source: .user,
+                  payload: GrowthPayload(
+                      op: "unfreeze", tool: "growth.freeze",
+                      args: .object(["frozen": .bool(false)])
+                  ).json),
+            event(9, "2026-12-21T09:17:00+08:00", .system, source: .onboarding,
+                  payload: SystemPayload(op: "onboarding").json),
+        ]
+        let days = LookbackFeed.build(
+            events: events, ticks: [], now: date("2026-12-21T10:00:00+08:00"), timeZone: tz
+        )
+        XCTAssertEqual(days.count, 1)
+        XCTAssertEqual(days[0].groups.map(\.headline), [
+            "关系初始 · 已填写",
+            "提案 · 记住承诺：周五交房租",
+            "修订生效 · 记住承诺：周五交房租",
+            "拒绝修订 · 记下一条默契：说话直接（超预算）",
+            "拒绝修订 · 记下一条默契：说话直接",
+            "拒绝修订 · 学到一个做法：周报先列结论（过期未处理）",
+            "成长冻结 · 探针挂 2 条",
+            "成长解冻",
+            "关系初始 · 改了答案",
+        ])
+    }
+
+    func testDriftProbeHeadlines() {
+        let events = [
+            driftEvent(1, "2026-12-21T08:00:00+08:00", redProbes: ["01", "05"]),
+            driftEvent(2, "2026-12-28T08:00:00+08:00", redProbes: []),
+        ]
+        let days = LookbackFeed.build(
+            events: events, ticks: [], now: date("2026-12-28T09:00:00+08:00"), timeZone: tz
+        )
+        XCTAssertEqual(days.count, 2)
+        XCTAssertEqual(days[0].groups.first?.headline, "漂移探针 · 5 项中 2 项挂起")
+        XCTAssertEqual(days[1].groups.first?.headline, "漂移探针 · 5/5 通过")
+    }
+
+    func testOnboardingLetterStaysOrdinaryMessageRow() {
+        let letter = assistant(
+            1, "2026-12-21T09:20:00+08:00", turn: "t_letter", "你好，我是 MangoZ。", kind: "letter"
+        )
+        let days = LookbackFeed.build(
+            events: [letter], ticks: [], now: date("2026-12-21T10:00:00+08:00"), timeZone: tz
+        )
+        XCTAssertEqual(days[0].groups.first?.headline, "她 · 你好，我是 MangoZ。")
+    }
 }

@@ -51,6 +51,8 @@ struct SettingsView: View {
             workspaceBlock
             sectionDivider
             narrativeBlock
+            sectionDivider
+            growthBlock
         }
         .padding(.horizontal, 22)
         .padding(.top, 18)
@@ -611,6 +613,84 @@ struct SettingsView: View {
                 .foregroundStyle(ZTheme.muted)
                 .padding(.top, 3)
         }
+    }
+
+    // MARK: - 区块 7 · 成长与人格（P6.6 §9.5）
+
+    private var growthBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("成长与人格")
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text("关系初始、成长层修订与冻结；所有改动都落在账本里。")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Text(relationshipSummaryLine)
+                    .font(ZTheme.mono(10))
+                    .foregroundStyle(ZTheme.ink2)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Button {
+                    model.beginOnboardingEditing(openPanel: true)
+                } label: {
+                    Text("改关系初始…")
+                        .font(ZTheme.sans(11, .semibold))
+                        .foregroundStyle(ZTheme.green)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(ZTheme.green.opacity(0.10))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("打开主面板的六题编辑（预填当前答案，保存写一条新的 onboarding）")
+                .accessibilityLabel("改关系初始")
+            }
+            .padding(.top, 10)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: Binding(
+                    get: { model.revisionBoard.isFrozen },
+                    set: { model.setGrowthFrozen($0) }
+                )) {
+                    Text("冻结成长")
+                        .font(ZTheme.sans(11.5))
+                        .foregroundStyle(ZTheme.ink)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .accessibilityLabel("冻结成长开关")
+                Text("冻结后自动修订与夜间提案全停，旧记录照常装配。")
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 10)
+
+            if model.revisionBoard.pendingCount > 0 {
+                Text("待审修订 \(model.revisionBoard.pendingCount) 条 · 在叙事层「用户模型」里看")
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.amber)
+                    .padding(.top, 8)
+            }
+
+            Text("对账：账本里查 growth(op=propose|apply|reject|freeze|unfreeze)")
+                .font(ZTheme.mono(9))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 10)
+        }
+    }
+
+    private var relationshipSummaryLine: String {
+        let answers = model.onboardingAnswers
+        let name = answers?.name ?? "未填"
+        let proactive = (answers?.proactive ?? .balanced).label
+        return "关系初始：\(name) · 主动：\(proactive)"
     }
 
     private func hiddenPersonRow(_ id: String) -> some View {

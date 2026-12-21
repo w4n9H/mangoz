@@ -48,9 +48,18 @@ final class PanelController: NSObject, NSWindowDelegate {
                 self?.relayoutSIfVisible()
             }
         }
+        // P6.6：设置窗 / 叙事层的「改关系初始…」→ 打开 M 进编辑态
+        model.onOpenMRequested = { [weak self] in self?.openM() }
         let panel = ensureEdgePanel()
         layoutEdge(panel)
         panel.orderFront(nil)
+        // P6.6 §4.6：首启（没有 onboarding 的干净账本）自动打开 M 显示引导
+        if model.onboardingNeeded {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.model.onboardingNeeded, !self.isMOpen else { return }
+                self.openM()
+            }
+        }
     }
 
     var isSOpen: Bool { sPanel?.isVisible == true }
@@ -330,8 +339,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.onCancel = { [weak self] in
             guard let self else { return }
-            // P5.7：叙事层里 ESC 先回对话层（不收起面板）；对话层里照旧缩回
-            if self.model.narrativeOpen {
+            // P6.6：编辑态 Esc 取消编辑（不收起面板，回原界面）；引导态 Esc 不跳过整段
+            if self.model.onboardingEditing {
+                self.model.cancelOnboardingEditing()
+            } else if self.model.onboardingNeeded {
+                return
+            } else if self.model.narrativeOpen {
+                // P5.7：叙事层里 ESC 先回对话层（不收起面板）；对话层里照旧缩回
                 self.model.closeNarrative()
                 self.model.requestInputFocus()
             } else {
@@ -385,7 +399,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func resetIdle() {
         idleWork?.cancel()
         idleWork = nil
-        guard isMOpen, !model.pinned else { return }
+        guard isMOpen, !model.pinned, !model.showOnboarding else { return }
         let work = DispatchWorkItem { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.isMOpen, !self.model.pinned else { return }
@@ -426,7 +440,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             hideS()
             lastSAutoHide = Date()
         } else if window === mPanel {
-            guard isMOpen, !model.pinned else { return }
+            guard isMOpen, !model.pinned, !model.showOnboarding else { return }
             if Date() < mOpenGraceUntil { return }
             closeM()
         }

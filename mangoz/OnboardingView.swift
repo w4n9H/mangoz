@@ -1,0 +1,604 @@
+import SwiftUI
+import MangoZCore
+
+/// P6.6：M 面板内的 onboarding 引导 / 关系初始编辑（替换对话区与输入条）。
+/// 暖纸底沿用 `ZTheme`；开场自介 → 6 题一次一题（进度 `n/6`）→ 连接器占位 → 完成
+/// 写 `system(onboarding)`（`source = .onboarding`）+ 第一封信；编辑态预填当前答案，保存 / 取消。
+struct OnboardingView: View {
+    @EnvironmentObject private var model: AppModel
+
+    private enum Step: Equatable {
+        case opening
+        case question(Int)
+        case connector
+    }
+
+    @State private var step: Step = .opening
+    @State private var answers = OnboardingAnswers()
+    @State private var didPrepare = false
+    @State private var showCancelConfirm = false
+
+    private var editing: Bool { model.onboardingEditing }
+    private var questions: [OnboardingQuestion] { OnboardingFlow.questions }
+    private var submitting: Bool { model.onboardingSubmitting }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if editing {
+                        editContent
+                    } else {
+                        switch step {
+                        case .opening:
+                            openingContent
+                        case .question(let index):
+                            questionPage(index)
+                        case .connector:
+                            connectorPage
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            footer
+        }
+        .background(ZTheme.paper)
+        .onAppear { prepareIfNeeded() }
+        .onChange(of: model.onboardingEditing) { _, editing in
+            if editing {
+                answers = model.onboardingAnswers ?? OnboardingAnswers()
+                didPrepare = true
+            } else {
+                answers = OnboardingAnswers()
+                step = .opening
+                didPrepare = false
+            }
+        }
+        .alert("取消编辑关系初始？", isPresented: $showCancelConfirm) {
+            Button("继续改", role: .cancel) {}
+            Button("不保存", role: .destructive) { model.cancelOnboardingEditing() }
+        } message: {
+            Text("这次改的不会写进账本。")
+        }
+    }
+
+    // MARK: - 顶栏
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                Circle().fill(ZTheme.green).frame(width: 26, height: 26)
+                Text("Z")
+                    .font(ZTheme.serif(12, .bold))
+                    .foregroundStyle(Color(hex: 0xF7FBF9))
+            }
+            Text(editing ? "关系初始" : "认识一下")
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Spacer(minLength: 0)
+            if editing {
+                Button {
+                    showCancelConfirm = true
+                } label: {
+                    ghostLabel("取消")
+                }
+                .buttonStyle(.plain)
+                .disabled(submitting)
+                .accessibilityLabel("取消编辑")
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+        }
+    }
+
+    // MARK: - 开场
+
+    private var openingContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 8) {
+                ZStack {
+                    Circle().fill(ZTheme.green).frame(width: 28, height: 28)
+                    Text("Z")
+                        .font(ZTheme.serif(12.5, .bold))
+                        .foregroundStyle(Color(hex: 0xF7FBF9))
+                }
+                Text(OnboardingFlow.opening)
+                    .font(ZTheme.sans(12.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(ZTheme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(ZTheme.line, lineWidth: 1)
+                    )
+            }
+            Text("约 2–3 分钟 · 全部可跳过 · 以后都能改")
+                .font(ZTheme.mono(9))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.leading, 36)
+
+            VStack(spacing: 8) {
+                Button {
+                    step = .question(0)
+                } label: {
+                    primaryLabel("开始")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+                .disabled(submitting)
+
+                Button {
+                    Task { await model.submitOnboarding(.allSkipped()) }
+                } label: {
+                    ghostLabel("跳过全部")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .disabled(submitting)
+            }
+            .padding(.top, 4)
+
+            if let notice = model.onboardingNotice {
+                noticeLine(notice)
+            }
+        }
+    }
+
+    // MARK: - 单题页（首启）
+
+    private func questionPage(_ index: Int) -> some View {
+        let question = questions[index]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("\(index + 1)/\(questions.count)")
+                .font(ZTheme.mono(9.5, .semibold))
+                .foregroundStyle(ZTheme.muted)
+            questionBlock(question, onSubmit: {
+                if canAdvance(question) { advance(from: index) }
+            })
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button {
+                    skipQuestion(question)
+                    advance(from: index)
+                } label: {
+                    ghostLabel("跳过")
+                }
+                .buttonStyle(.plain)
+                .disabled(submitting)
+
+                Button {
+                    advance(from: index)
+                } label: {
+                    primaryLabel(index == questions.count - 1 ? "完成" : "下一步")
+                }
+                .buttonStyle(.plain)
+                .disabled(!canAdvance(question) || submitting)
+                .opacity(canAdvance(question) ? 1 : 0.45)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 4)
+
+            if let notice = model.onboardingNotice {
+                noticeLine(notice)
+            }
+        }
+    }
+
+    // MARK: - 连接器占位
+
+    private var connectorPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("连接器")
+                .font(ZTheme.serif(16, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text(OnboardingFlow.connectorPlaceholder)
+                .font(ZTheme.sans(11.5))
+                .foregroundStyle(ZTheme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(ZTheme.line, lineWidth: 1)
+                )
+            Button {
+                submitCurrent()
+            } label: {
+                primaryLabel(submitting ? "保存中…" : "完成")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.plain)
+            .disabled(submitting)
+            .keyboardShortcut(.defaultAction)
+            if let notice = model.onboardingNotice {
+                noticeLine(notice)
+            }
+        }
+    }
+
+    // MARK: - 编辑态（预填全部六题）
+
+    private var editContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text("\(index + 1)/\(questions.count)")
+                            .font(ZTheme.mono(8.5, .semibold))
+                            .foregroundStyle(ZTheme.muted)
+                        Spacer(minLength: 0)
+                    }
+                    questionBlock(question, onSubmit: {
+                        if canSave { submitCurrent() }
+                    })
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(ZTheme.line, lineWidth: 1)
+                )
+            }
+            HStack(spacing: 8) {
+                Button {
+                    showCancelConfirm = true
+                } label: {
+                    ghostLabel("取消")
+                }
+                .buttonStyle(.plain)
+                .disabled(submitting)
+                Spacer(minLength: 0)
+                Button {
+                    submitCurrent()
+                } label: {
+                    primaryLabel(submitting ? "保存中…" : "保存")
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSave || submitting)
+                .opacity(canSave ? 1 : 0.45)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 2)
+            if let notice = model.onboardingNotice {
+                noticeLine(notice)
+            }
+        }
+    }
+
+    // MARK: - 题目控件
+
+    private func questionBlock(
+        _ question: OnboardingQuestion,
+        onSubmit: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(question.title)
+                .font(ZTheme.serif(16, .semibold))
+                .foregroundStyle(ZTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(question.hint)
+                .font(ZTheme.sans(11))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            questionControl(question, onSubmit: onSubmit)
+        }
+    }
+
+    @ViewBuilder
+    private func questionControl(
+        _ question: OnboardingQuestion,
+        onSubmit: @escaping () -> Void
+    ) -> some View {
+        switch question.kind {
+        case .singleLine(let maxLength):
+            singleLineField(for: question.id, maxLength: maxLength, onSubmit: onSubmit)
+        case .timeRange:
+            timeRangeFields(onSubmit: onSubmit)
+        case .proactiveChoice:
+            proactiveChoices
+        }
+    }
+
+    private func singleLineField(
+        for key: String, maxLength: Int, onSubmit: @escaping () -> Void
+    ) -> some View {
+        let binding = textBinding(for: key, maxLength: maxLength)
+        return TextField("写一句，或者跳过", text: binding)
+            .textFieldStyle(.plain)
+            .font(ZTheme.sans(12.5))
+            .foregroundStyle(ZTheme.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
+            .onSubmit(onSubmit)
+    }
+
+    private func timeRangeFields(onSubmit: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                timeField(label: "起", text: timeBinding(isStart: true))
+                Text("到")
+                    .font(ZTheme.sans(11))
+                    .foregroundStyle(ZTheme.muted)
+                timeField(label: "止", text: timeBinding(isStart: false))
+            }
+            if !quietValid {
+                Text("起止时间要写成 HH:mm，且不能相同")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.rose)
+            }
+        }
+        .onSubmit(onSubmit)
+    }
+
+    private func timeField(label: String, text: Binding<String>) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(ZTheme.mono(9.5, .semibold))
+                .foregroundStyle(ZTheme.muted)
+            TextField("HH:mm", text: text)
+                .textFieldStyle(.plain)
+                .font(ZTheme.mono(12.5, .medium))
+                .foregroundStyle(ZTheme.ink)
+                .frame(width: 64)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private var proactiveChoices: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(OnboardingProactive.allCases, id: \.self) { option in
+                let selected = answers.proactive == option
+                Button {
+                    answers.proactive = option
+                    answers.skipped.removeAll { $0 == "proactive" }
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(selected ? ZTheme.green : ZTheme.muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.label)
+                                .font(ZTheme.sans(12, .semibold))
+                                .foregroundStyle(ZTheme.ink)
+                            Text(proactiveDescription(option))
+                                .font(ZTheme.sans(10.5))
+                                .foregroundStyle(ZTheme.muted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(selected ? ZTheme.green.opacity(0.08) : ZTheme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                selected ? ZTheme.green.opacity(0.55) : ZTheme.line, lineWidth: 1
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("主动程度：\(option.label)")
+            }
+        }
+    }
+
+    private func proactiveDescription(_ option: OnboardingProactive) -> String {
+        switch option {
+        case .quiet: return "每天最多 1 次主动开口"
+        case .balanced: return "每天最多 3 次（默认）"
+        case .active: return "每天最多 5 次"
+        }
+    }
+
+    // MARK: - 底部小字
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+            Text("不想答就跳过；答案只存在本机账本，随时能在设置里改")
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+        }
+    }
+
+    private func noticeLine(_ text: String) -> some View {
+        Text(text)
+            .font(ZTheme.mono(9.5))
+            .foregroundStyle(ZTheme.rose)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: - 按钮外观
+
+    private func primaryLabel(_ title: String) -> some View {
+        Text(title)
+            .font(ZTheme.sans(12, .semibold))
+            .foregroundStyle(ZTheme.onGreen)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ZTheme.green)
+            )
+    }
+
+    private func ghostLabel(_ title: String) -> some View {
+        Text(title)
+            .font(ZTheme.sans(11.5, .medium))
+            .foregroundStyle(ZTheme.ink2)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
+    }
+
+    // MARK: - 绑定 / 校验 / 动作
+
+    private func prepareIfNeeded(force: Bool = false) {
+        guard force || !didPrepare else { return }
+        didPrepare = true
+        if editing {
+            answers = model.onboardingAnswers ?? OnboardingAnswers()
+        }
+    }
+
+    private var canSave: Bool {
+        quietValid
+    }
+
+    private var quietValid: Bool {
+        guard let start = RelationPreferences.parseMinuteOfDay(answers.quietStart),
+              let end = RelationPreferences.parseMinuteOfDay(answers.quietEnd)
+        else { return false }
+        return start != end
+    }
+
+    private func canAdvance(_ question: OnboardingQuestion) -> Bool {
+        switch question.kind {
+        case .singleLine: return true
+        case .timeRange: return quietValid
+        case .proactiveChoice: return true
+        }
+    }
+
+    private func advance(from index: Int) {
+        if index + 1 < questions.count {
+            step = .question(index + 1)
+        } else {
+            step = .connector
+        }
+    }
+
+    private func skipQuestion(_ question: OnboardingQuestion) {
+        switch question.kind {
+        case .singleLine:
+            for field in question.skipFields {
+                switch field {
+                case "name": answers.name = nil
+                case "focus": answers.focus = nil
+                case "avoid": answers.avoid = nil
+                case "ritual": answers.ritual = nil
+                default: break
+                }
+            }
+        case .timeRange:
+            answers.quietStart = OnboardingAnswers.defaultQuietStart
+            answers.quietEnd = OnboardingAnswers.defaultQuietEnd
+        case .proactiveChoice:
+            answers.proactive = .balanced
+        }
+        let merged = Set(answers.skipped).union(question.skipFields)
+        answers.skipped = merged.sorted()
+    }
+
+    private func textBinding(for key: String, maxLength: Int) -> Binding<String> {
+        Binding(
+            get: {
+                switch key {
+                case "name": return answers.name ?? ""
+                case "focus": return answers.focus ?? ""
+                case "avoid": return answers.avoid ?? ""
+                case "ritual": return answers.ritual ?? ""
+                default: return ""
+                }
+            },
+            set: { newValue in
+                let clipped = String(newValue.prefix(maxLength))
+                let trimmed = clipped.trimmingCharacters(in: .whitespacesAndNewlines)
+                let value: String? = trimmed.isEmpty ? nil : clipped
+                switch key {
+                case "name": answers.name = value
+                case "focus": answers.focus = value
+                case "avoid": answers.avoid = value
+                case "ritual": answers.ritual = value
+                default: break
+                }
+                answers.skipped.removeAll { $0 == key }
+            }
+        )
+    }
+
+    private func timeBinding(isStart: Bool) -> Binding<String> {
+        Binding(
+            get: { isStart ? answers.quietStart : answers.quietEnd },
+            set: { newValue in
+                let clipped = String(newValue.prefix(5))
+                if isStart {
+                    answers.quietStart = clipped
+                    answers.skipped.removeAll { $0 == "quiet_start" }
+                } else {
+                    answers.quietEnd = clipped
+                    answers.skipped.removeAll { $0 == "quiet_end" }
+                }
+            }
+        )
+    }
+
+    /// 提交前再走一遍 `OnboardingAnswers` 构造校验（裁剪 / 清洗 / 合法 skipped）。
+    private var normalizedAnswers: OnboardingAnswers {
+        OnboardingAnswers(
+            name: answers.name,
+            focus: answers.focus,
+            avoid: answers.avoid,
+            quietStart: answers.quietStart,
+            quietEnd: answers.quietEnd,
+            ritual: answers.ritual,
+            proactive: answers.proactive,
+            skipped: answers.skipped
+        )
+    }
+
+    private func submitCurrent() {
+        guard !submitting else { return }
+        let payload = normalizedAnswers
+        Task { await model.submitOnboarding(payload) }
+    }
+}
