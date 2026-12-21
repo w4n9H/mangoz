@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P6（成长与人格：onboarding / 7 修订工具 / 预算冻结 / 漂移探针）
 
-> 状态：设计草案 v1.0 · 2026-12-21 · **待开工（P6.1–P6.7）**（基线 `v0.0.6` / `865c620`：P1–P5 已完成；schema v4 / 15 类事件不变）
+> 状态：设计草案 v1.1 · 2026-12-21 · **进行中（P6.1 ✅；P6.2–P6.7 ⬜ 待开工）**（Q1–Q15 已拍板按建议值；基线 `v0.0.6` / `865c620`：P1–P5 已完成；schema v4 / 15 类事件不变）
 > 前置：`docs/P0-functional-design.md` v1.4（D5 人格四层 + 七修订工具 + 遗忘三档 + 漂移探针 / D9 工程纪律 / Q2 首笔账 / Q6 默认项）、`docs/P1-functional-design.md`（15 类事件信封、`messages`、`AppPaths`）、`docs/P2-functional-design.md`（`growth` / `prospect` / `forget` / `correction` payload；`growth(apply)` 效果表；`RevisionState`；`NightlyOrganizer` 六步与提案三闸；`Narrative.profile` 四节）、`docs/P3-functional-design.md`（33 项工具目录 / `requestSpecs` / `conventions` / `digest` / `lint` / `assert`；`ToolExecutor` 五问三道 effect；`ApprovalCenter` 30 min 卡；`UsageMeter`）、`docs/P4-functional-design.md`（`WakeSchedule` 静默时段 / `WakeGate` 三门 / `WakeLimits` / `WakeScheduler` / `ticks` / 主动开口预算）、`docs/P5-functional-design.md`（叙事层八页签 / `LookbackFeed` / `StatusPages` / 待审提案与解冻按钮「归 P6」/ `NarrativeDemoSeed`）。
 > 原始依据：`docs/raw/mangoz-persona-constitution-v0.2.html`（`[P]`：§00 四层、§01 宪法八条、§02 seed v0.2、§03 onboarding 6 题、§04 成长层 7 工具 + 禁名、§05 漂移探针 5 条、§06 已定口径）、`docs/raw/mangoz-memory-system-v0.1.html`（`[M]`：§05 提案状态机 / 预算表 / 查询 SQL、§09 7 天过期）、`docs/raw/mangoz-self-narrative-architecture-v0.2.html`（`[N]`：ALIGN 03 修订工具与预算、ALIGN 07 接受率与红线）、`docs/raw/mangoz-evals-dogfood-v0.1.html`（`[E]`：叙事记分卡、红线 05）、`docs/raw/mangoz-tools-v0.2.html`（`[T]`：按需 12 / 自修订 7 / `skill.load`）。出处别名同 P0 §7（`[S]`=存储、`[W]`=唤醒表、`[P]`=人格宪法、`[M]`=记忆、`[N]`=叙事架构、`[E]`=评估）。
 
@@ -13,7 +13,7 @@
 1. **onboarding 首启一次、全可跳过、随时可改**：新数据目录首次启动（账本里只有 `system` 事件且无 `system(onboarding)`）进 M 引导页；开场先自我介绍一句（「你好，我是 MangoZ。我是 AI，不是真人——我不会假装记得没记住的事。接下来我会问你几个问题，不想答就说跳过，以后都能改。」）；6 题一次一题（怎么称呼你 / 现在主要在忙什么 / 哪些话题别碰 / 什么时段别找你（默认 23:30–08:00）/ 我们的第一个仪式 / 你希望我多主动（安静 / 适度 / 积极））；每题可跳过，也可「全部跳过」；完成后写 `system(onboarding)`（答案 + 跳过项）与 `assistant_message(kind:"letter")` 第一封信（「今天第一次见到你……」）；关系状态标 Day 1；连接器步骤在 P7 前只显示「还没接入，先跳过」（不出现假授权、不写假同意）；之后在设置 / 叙事层可随时重改（追加新事件，最新有效值生效）。
 2. **L2 进上下文、也与唤醒表同一份**：`Narrative.profile()` 在 `system(onboarding)` 存在时最前多出 `## 关系初始` 一节（称呼 / 在忙 / 别碰的话题 / 静默时段 / 第一个仪式 / 主动程度；跳过项不渲染）；静默时段与主动档位直接生效——静默时段进入 `WakeSchedule` / `WakeGate` 的静默判定，主动程度决定每日主动开口上限（安静 1 / 适度 3 / 积极 5 次/天；跳过默认适度 = P4 原值 3）。改答案后下一回合上下文与下一次唤醒判定即按新值；未做 onboarding 的旧数据目录行为与 P4 完全一致。
 3. **7 个修订工具 + `skill.load` 真接入工具循环**：`style.note` / `procedural.learn` / `question.ask`（自动）；`prospective.add` / `relationship.propose` / `user_model.propose`（需确认卡）；`growth.freeze`（随时）。全部先写 `growth(propose)`（状态机 `proposed → accepted / rejected / expired`），自动工具同次写 `growth(apply)` 立即生效并落投影（沿用 P2 §5 效果表：fact / procedure / prospect / people）；确认工具批准后写 `growth(apply)`、拒绝 / 卡片过期写 `growth(reject)`；`growth.freeze` 写 `growth(freeze|unfreeze)`；`skill.load` 读本机 `skills/<name>/SKILL.md`（外部技能内容一律 `<untrusted source="skill:…">`，不因内容触发修订）。
-4. **证据硬门**：每条 `growth(propose)`（工具与夜间两条路同一道 `GrowthGate`）必须带 ≥1 个 `evidence` seq；seq 必须真实存在于账本且不能是她自己的话（`assistant_message`）或派生 / 管理事件（`growth` / `nightly` / `episode` / `decision` / `context_snapshot` / `system`）；无 evidence / 孤儿 seq / 只有自己的话 → 工具返回 `error`（或夜间候选被丢弃），**零 `growth(propose)` / `growth(apply)` 写入**，不落半条提案。确认工具没有 `evidence` 参数时（`prospective.add` / `relationship.propose` / `procedural.learn`）以本轮 `user_message` seq 自动作证据；`style.note` 另守「单次对话不生效（需重复或你明说）」。
+4. **证据硬门**：每条 `growth(propose)`（工具与夜间两条路同一道 `GrowthGate`）必须带 ≥1 个 `evidence` seq；seq 必须真实存在于账本且不能是她自己的话（`assistant_message` / `tool_call`）或派生 / 管理事件（`growth` / `nightly` / `episode` / `decision` / `context_snapshot` / `system`）；无 evidence / 孤儿 seq / 只有自己的话 → 工具返回 `error`（或夜间候选被丢弃），**零 `growth(propose)` / `growth(apply)` 写入**，不落半条提案。确认工具没有 `evidence` 参数时（`prospective.add` / `relationship.propose` / `procedural.learn`）以本轮 `user_message` seq 自动作证据；`style.note` 另守「单次对话不生效（需重复或你明说）」。
 5. **预算按周 / 天卡死、可对账**：`style.note` + `procedural.learn` 共用自动修订周预算 ≤ 3 条 / ISO 周（周一起）；`question.ask` 与 `ask` 共用提问预算 ≤ 2 次 / 天；`procedural.learn` 夜间提案仍随当晚提案总数 ≤ 3 条 / 晚（P2 `maxProposals` 已定）；确认工具无额外次数上限但每次一张 30 min 确认卡。用完自动工具写 `growth(reject, reason:"budget")` 并返回 `budget_exceeded`（零生效）；`UsageMeter` 与账本 / 投影查询（P2 §5 SQL 口径）结果一致，重启不重置。
 6. **冻结立即生效、可随时解冻**：`growth(freeze)` 或界面开关（设置 / 状态页 06 卡）写入后——6 个修订工具一律拒绝（`tool_result(error)` 说明已冻结，零 `growth` 提案 / 生效）；`NightlyOrganizer` 提案步跳过（情景 / 到期扫描照常，假模型验证 0 条提案、提案调用 0 次）；旧画像、旧 `facts` / `procedures` / `people` / `prospects` 照常装配；`growth(freeze false)` / 解冻按钮立即恢复，无冷却；冻结不删任何旧记录。
 7. **提案 7 天过期、待审只在叙事层看**：未决提案超过 7 天（自 `created_seq` 的 ts 起算）由过期扫描补写 `growth(reject, reason:"expired")` → 状态 `expired`，提案内容保留（回看仍看得到她那时想学什么）；确认卡 30 min 过期同样同步写 `growth(reject, reason:"expired")`；叙事层「用户模型」页列出待审提案（接受 / 拒绝）与修订历史（带工具 / 摘要 / 证据 seq / 决定 seq / 状态），修订不主动播报（不写 `assistant_message`）。
@@ -49,6 +49,7 @@ MangoZCore/Sources/MangoZCore/
                                      OnboardingFlow（开场白 / 6 题文案 / 第一封信固定模板）、
                                      OnboardingStore（isNeeded(events:) / 读取 meta / 写入事件）
     RelationPreferences.swift        从 answers 派生静默起止分钟 + 主动日上限；.default = P4 常量
+    ISOWeek.swift                    ISO 周键（YYYY-Www）/ 周窗口（周一起，本地时区）/ 上一完整周窗口
     GrowthGate.swift                 证据门 / 提案校验 / 冻结门 / 自动修订周预算 / proposalID 规则
     GrowthActions.swift              actor：propose/apply/reject/freeze/unfreeze/decide/sweepExpired
     RevisionBoard.swift              RevisionBoard / RevisionProposalRow / 待审 / 修订历史 / 接受率
@@ -138,7 +139,7 @@ Tests/MangoZCoreTests/
   }
   ```
 - 校验：`name/focus/avoid/ritual` 去首尾空白、空串视为 `nil`；`quiet_start/quiet_end` 须为合法 `HH:mm`（00:00–23:59）且不相等，否则回落默认（不抛错，引导 UI 当场拦非法输入）；`proactive` 非法回落 `.balanced`；数组 / 字符串长度上限见上表。
-- 跳过：`skipped` 记该题字段名；全跳过写 `skipped: ["name","focus","avoid","ritual"]`（时段与主动程度保留默认值，不列入 skipped 或列入亦可，实现固定：时段 / 主动跳过仍写默认值且进 `skipped` —— 测试锁一种）。
+- 跳过：`skipped` 记跳过题涉及的答案字段名（去重、字典序）。锁定实现：字段名集合 = `name` / `focus` / `avoid` / `quiet_start` / `quiet_end` / `ritual` / `proactive`（静默题跳过记 `quiet_start` + `quiet_end`；跳过题的值仍为默认 23:30 / 08:00 / 适度）；全跳过写 `skipped: ["avoid","focus","name","proactive","quiet_end","quiet_start","ritual"]`；未知 token 丢弃。
 - 主动档位映射（`OnboardingProactive.dailyProactiveLimit`）：安静 = 1、适度 = 3、积极 = 5 次 / 天（见 Q13）。
 
 ### 4.3 落账形状与第一封信
@@ -216,7 +217,7 @@ public struct GrowthEvidenceRule { /* 可测常量 */ }
 public enum GrowthGate {
     /// 证据：≥1 条；每条 seq 存在于 events；事件类型 ∈ 可用原始来源
     /// 可用：user_message / tool_result / correction / approval / prospect / wake / forget
-    /// 不可用：assistant_message（她自己的话）/ growth / episode / nightly / decision / context_snapshot / system
+    /// 不可用：assistant_message（她自己的话）/ tool_call / growth / episode / nightly / decision / context_snapshot / system
     static func validateEvidence(_ seqs: [Int64], events: [LedgerEvent]) -> GrowthGateError?
     /// 提案校验：tool ∈ 7 工具（不含 growth.freeze）；args 非空对象；evidence 过 validateEvidence；
     /// style.note 另守「单次对话不生效」；user_model.propose 只认 origin ∈ {user_said, inference}
@@ -282,7 +283,7 @@ public enum GrowthGate {
   - `applyConfirmed(proposalID:, callSeq:, source:)`（批准回放：校验 status=proposed、冻结 / 证据 /（自动类预算）→ apply）；
   - `rejectProposal(proposalID:, reason:, source:)`（拒绝 / 卡过期 / 过期扫描 / 超预算：reject）；
   - `decide(proposalID:, accept:, source:)`（叙事层待审面板）；`setFrozen(_:reason:source:)`；`sweepExpired(now:)`。
-- 待审面板数据（`RevisionBoard` 读模型）：`pending` = `growth_proposals.status == 'proposed'`（按 `created_seq ASC`），附 `tool` / 人类标签 / 摘要行 / `args` / `evidence` / `createdSeq` / `createdAt` / `ageDays` / `hasOpenCard`（若存在同 `tool` 且 `approval.callSeq` 对应 `gp_<callSeq>` 的 `requested` 批准卡 → `true`；此类行展示「在对话里等你确认」，面板不重复给接受 / 拒绝按钮）；`history` = `accepted / rejected / expired` 按 `decided_seq DESC`（最近 20 条，含 `status` / `decidedSeq` / `tool` / 摘要 / `evidence`）；`acceptanceRate`（`accepted / total`，`total > 0`）。
+- 待审面板数据（`RevisionBoard` 读模型）：`pending` = `growth_proposals.status == 'proposed'`（按 `created_seq ASC`），附 `tool` / 人类标签 / 摘要行 / `args` / `evidence` / `createdSeq` / `createdAt` / `ageDays` / `hasOpenCard`（若存在同 `tool` 且 `approval.callSeq` 对应 `gp_<callSeq>` 的 `requested` 批准卡 → `true`；此类行展示「在对话里等你确认」，面板不重复给接受 / 拒绝按钮）；`history` = `accepted / rejected / expired` 按 `decided_seq DESC`（最近 20 条，含 `status` / `decidedSeq` / `tool` / 摘要 / `evidence`）；`acceptanceRate`（`accepted / 已决（accepted + rejected + expired）`，无已决提案时 nil，待审不计入）。
 - 面板接受（`model.acceptProposal(id)` → `GrowthActions.decide(accept: true)`）：只允许 `proposed` 且 `!hasOpenCard`；冻结时拒绝（notice「成长已冻结」）；自动类工具先查周预算，超 → 写 `growth(reject, reason:"budget")` 并返回错误；通过 → `growth(apply, tool, proposal_id, args, evidence, source:.user)` → 投影效果同 §5.3；更新 UI。
 - 面板拒绝（`rejectProposal(id)`）：`growth(reject, tool, proposal_id, reason:"user_rejected", source:.user)`；幂等（已决定再点 → notice「已有结论」不重复写）。
 - 夜间提案（`NightlyOrganizer` 写 `growth(propose)`）没有确认卡，只能在此面板审；它们 7 天后自动过期。叙事层「今天」折叠流照 P5 显示 `growth(propose)` 行（文案更可读：`提案 · 想记住一个承诺：周五交房租` 等，见 §9.6）。
@@ -467,7 +468,7 @@ public enum GrowthGate {
 
 | 步 | 内容 | 状态 |
 |---|---|---|
-| P6.1 | 纯函数层：`Onboarding`（答案 / 流程 / 首启判定 / 第一封信 / 偏好派生 / 校验）、`GrowthGate`（证据 / 提案 / `conf` / `origin` / 冻结 / 周预算）、`RevisionSweep`（7 天过期）、`RevisionBoard` / `QuestionLedger` 读模型纯函数、`DriftProbes`（5 条评估 + 报告）；`OnboardingTests` / `GrowthGateTests` / `RevisionBoardTests` / `QuestionLedgerTests` / `DriftProbesTests`（先红后绿） | ⬜ 待开工 |
+| P6.1 | 纯函数层：`Onboarding`（答案 / 流程 / 首启判定 / 第一封信 / 偏好派生 / 校验）、`GrowthGate`（证据 / 提案 / `conf` / `origin` / 冻结 / 周预算）、`RevisionSweep`（7 天过期）、`RevisionBoard` / `QuestionLedger` 读模型纯函数、`DriftProbes`（5 条评估 + 报告）；`OnboardingTests` / `GrowthGateTests` / `RevisionBoardTests` / `QuestionLedgerTests` / `DriftProbesTests`（先红后绿；实落 65 例，Core 全量 638 例通过 / 1 例既有 skip；`GATE GREEN`） | ✅ 已完成 |
 | P6.2 | 存储与投影：`EventSource.onboarding`、`LedgerWriter.appendOnboarding / appendDriftReport`、`Projector` 折 `meta.onboarding` / `meta.drift` + `onboardingAnswers()` / `driftReport()` / `growthProposals()` / `growthProposal(id:)`、`applyGrowthEffect` 的 inference 0.4、`Narrative.profile` 的 `## 关系初始`；`LedgerCodecTests` / `ProjectionTests` / `GoldenNarrativeTests` / `NarrativeTests` | ⬜ 待开工 |
 | P6.3 | 工具层：`ToolRegistry` 点亮 `skill.load` + 修订 7、`userTurnSpecs`、`conventions` / `digest` / `lint` + 无第 8 个断言；`ToolExecutor` 的 `skill.load`、`style.note`、`procedural.learn`、`question.ask`、`prospective.add`、`relationship.propose`、`user_model.propose`、`growth.freeze` 与批准回放；`ApprovalCenter` 拒绝 / 过期写 `growth(reject)`；`UsageMeter` 自动修订策略 + 回填；`AgentRuntime` 用户回合 / 醒来回合工具表；`ToolRegistryTests` / `RevisionToolsTests` / `ApprovalTests` / `AskTests` / `UsageMeterTests`（先红后绿） | ⬜ 待开工 |
 | P6.4 | 冻结、夜间与过期：`GrowthActions`（含 `decide` / `setFrozen` / `sweepExpired`）、`NightlyOrganizer` 提案过共享门 + 收尾过期扫描、`RevisionSweep` 接线；`NightlyTests` 扩（无 evidence / 孤儿 / 自己话被丢、冻结 0 提案、7 天过期）、`RevisionToolsTests` 扩冻结后全拒（假模型可验） | ⬜ 待开工 |
@@ -505,9 +506,9 @@ public enum GrowthGate {
 11. `skill.load`：在 `~/.mangoz/skills/demo/SKILL.md` 放一段文本，对话里让她读 `demo`（或假模型）→ 工具行「读了技能 demo」；查看上下文 / 快照里内容被 `<untrusted source="skill:demo">` 包住；不存在的技能名报错不崩。
 12. 视觉 / 兼容：380×520–700 的 M 面板内引导 6 题不撑爆、长文本折行、按钮可点；设置窗「成长与人格」段不溢出；用户模型页新增区块间距 / 字阶沿用 P5；状态页解冻按钮与探针卡同壳；既有 `~/.mangoz`（含 `NarrativeDemoSeed` 数据）重启无引导、八页签数据照旧、旧投影不报错。
 
-## 12. 待拍板与已知风险
+## 12. 已拍板与已知风险
 
-**待拍板（草案先按以下默认写，否决改一处常量 / 规则）**：
+**已拍板（2026-12-21：Q1–Q15 全部按建议值 / 草案口径定；后续使用中逐步磨合调整，改动同步回本稿与代码常量）**：
 - **Q1 `EventSource` 是否新增 `onboarding`**：建议新增 `EventSource.onboarding = "onboarding"`（12 值；只用于 `system(onboarding)`；旧 11 值不变，`LedgerCodecTests` 计数 11 → 12）。若不想动枚举，可退回 `source = .user`（首启）/ `.system`（编辑），但账本上分不出首启来源。
 - **Q2 第一封信的 seq 编号**：新目录 `system(start)` 已占 seq 1（P1 口径），草案让第一封信是她的第一行（通常 seq 3，紧跟 `system(onboarding)`）；不为了「字面 seq 1」改启动写 `start` 的 P1 规则。若必须字面 seq 1，要另开调整 `AppSession.open` 顺序（不建议）。
 - **Q3 自动修订周预算**：草案 `style.note` + `procedural.learn` 共用 ≤ 3 / ISO 周（对齐 `[P §06]`「每周 ≤3 条自动修订」；`style.note` 单独也满足 ≤3/周）；`question.ask` 与 `ask` 共用 ≤ 2 次 / 天（同一张问询卡、同一份预算）。若你要 `style.note` 与 `procedural.learn` 各自独立 3/周、或 `question.ask` 独立 2/天再加 `ask` 2/天，改 `GrowthGate` / `UsageMeter` 一处常量。
