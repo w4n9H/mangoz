@@ -355,4 +355,63 @@ final class ContextAssemblerTests: XCTestCase {
             ChatMessage(role: "assistant", content: "那就早点睡。"),
         ])
     }
+
+    // MARK: - P4.5 醒来回合注入（并入 current 块；稳定层 / 七块名 / 用户路径字节不变）
+
+    func testWakeInjectionMergesIntoCurrentWithoutTouchingStableLayer() throws {
+        let persona = try TestFixtures.loadPersona()
+        let assembler = ContextAssembler(persona: persona)
+        let now = date(year: 2026, month: 12, day: 21, hour: 14, minute: 30)
+        let profile = emptyProfile()
+        let tools = ToolsContext(
+            conventions: ToolRegistry.conventions(webEnabled: false),
+            digest: ToolRegistry.digest(webEnabled: false)
+        )
+        let wake = WakeInjection(
+            path: .selfScheduled, wakeID: "wk_1", originSeq: 12, fireSeq: 20,
+            because: "看 CI", check: "CI 跑完没有", evidenceSeqs: [3], quietOnly: false
+        )
+        let ctx = assembler.build(
+            input: "", channel: "wake", history: [], profile: profile,
+            now: now, timeZone: timeZone, tools: tools, wake: wake
+        )
+        let baseline = assembler.build(
+            input: "", channel: "s", history: [], profile: profile,
+            now: now, timeZone: timeZone, tools: tools
+        )
+
+        XCTAssertEqual(ctx.system, baseline.system, "稳定层字节不变（prefix cache 命中）")
+        XCTAssertEqual(ctx.systemVersion, baseline.systemVersion)
+        XCTAssertEqual(ctx.blocks.map(\.name), ContextAssembler.blockNames)
+        XCTAssertEqual(
+            ctx.dynamic,
+            "【此刻】2026-12-21 14:30 · 渠道 WAKE\n\n"
+                + "【你为什么醒】self_scheduled · 账本 seq 12：看 CI\n"
+                + "【这次要做的】check: CI 跑完没有\n"
+                + "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake.schedule（同一 prospective_id）\n"
+                + "【门禁】可开口；有结果且说得出处才说"
+        )
+        XCTAssertFalse(ctx.dynamic.contains("【用户说】"), "醒来回合不拼用户消息段")
+        XCTAssertEqual(ctx.input, "")
+        XCTAssertEqual(ctx.messages.last?.role, "user")
+        XCTAssertEqual(ctx.messages.last?.content, ctx.dynamic)
+        XCTAssertNotEqual(ctx.hash, baseline.hash)
+
+        let implicit = assembler.build(
+            input: "", channel: "s", history: [], profile: profile,
+            now: now, timeZone: timeZone, tools: tools, wake: nil
+        )
+        XCTAssertEqual(implicit.hash, baseline.hash, "wake == nil 与 P3 字节一致")
+        XCTAssertEqual(implicit.dynamic, baseline.dynamic)
+
+        let quiet = WakeInjection(
+            path: .selfScheduled, wakeID: "wk_2", originSeq: 12,
+            because: "看 CI", check: "CI 跑完没有", quietOnly: true
+        )
+        let quietCtx = assembler.build(
+            input: "", channel: "wake", history: [], profile: profile,
+            now: now, timeZone: timeZone, wake: quiet
+        )
+        XCTAssertTrue(quietCtx.dynamic.contains("【门禁】静默时段只读检查，不写消息"))
+    }
 }

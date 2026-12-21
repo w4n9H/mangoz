@@ -54,7 +54,7 @@ public typealias AgentProgressHandler = @Sendable (AgentProgress) -> Void
 ///
 /// 取消（`cancelCurrentTurn`）：置取消标志 + 取消当前回合 Task；执行中的工具杀进程组并写 `tool_result(cancelled)`；
 /// 取消后账本无 assistant_message。
-public actor AgentRuntime {
+public actor AgentRuntime: WakeRunning {
     /// 回合步数上限（P3.4 拍板：200，不照旧文档的 12）。
     public static let defaultMaxSteps = 200
     /// 回合墙钟上限（秒）：10 分钟。
@@ -100,7 +100,14 @@ public actor AgentRuntime {
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var currentTurnTask: Task<TurnResult?, Error>?
+    private var currentWakeTask: Task<WakeRunOutcome, Error>?
     private var cancelRequested = false
+
+    /// 醒来回合跑完 loop 后的产物（带 gate 3 结论；普通 / 批准回合的 wake 为 nil）。
+    private struct LoopOutcome {
+        let turnResult: TurnResult
+        let wake: WakeRunOutcome?
+    }
 
     public init(
         root: URL,
@@ -205,6 +212,94 @@ public actor AgentRuntime {
     public func cancelCurrentTurn() {
         cancelRequested = true
         currentTurnTask?.cancel()
+        currentWakeTask?.cancel()
+    }
+
+    // MARK: - 醒来回合（P4.5 runWake）
+
+    /// 醒来回合（P4.5 §9.1）：不写 `user_message`；每轮层注入 `wake`；工具只放行 read 档 + `wake.schedule`；
+    /// 开口前过门 3，不过不写半条 `assistant_message`（写 `decision(gate:"evidence")`）。
+    public func runWake(_ request: WakeRunRequest) async throws -> WakeRunOutcome {
+        await acquire()
+        cancelRequested = false
+        let task = Task { try await self.performWake(request) }
+        currentWakeTask = task
+        do {
+            let value = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            currentWakeTask = nil
+            release()
+            return value
+        } catch {
+            currentWakeTask = nil
+            let requested = cancelRequested
+            release()
+            if error is CancellationError || requested {
+                throw AgentRuntimeError.cancelled
+            }
+            throw error
+        }
+    }
+
+    public func cancelWake() async {
+        cancelCurrentTurn()
+    }
+
+    private func performWake(_ request: WakeRunRequest) async throws -> WakeRunOutcome {
+        try Task.checkCancellation()
+        let startedAt = clock.now()
+        let turn = request.turn
+        let route = ModelRoutes.load(projector: projector).chat
+        let sampling = MiniMaxClient.defaultSampling
+        let wireParams = try ThinkingEncoding.wireParams(
+            requestID: route.model, thinking: route.thinking, sampling: sampling
+        )
+        let webEnabled = deepSeekKeyProvider() != nil
+        let toolWires = ToolRegistry.requestSpecs(webEnabled: webEnabled).map(\.wire)
+        let toolsContext = ToolsContext(
+            conventions: ToolRegistry.conventions(webEnabled: webEnabled),
+            digest: ToolRegistry.digest(webEnabled: webEnabled)
+        )
+        let profile = try narrative.profile()
+        let now = clock.now()
+        let prior = try projector.messages()
+        let history = historyContext(excludingTurn: turn, now: now)
+        let context = assembler.build(
+            input: "", channel: request.channel, history: prior, profile: profile,
+            recalled: [], image: nil, now: now, tools: toolsContext,
+            recent: history.recent, cards: history.cards,
+            wake: request.injection
+        )
+        let snapshotEvent = try await writer.appendContextSnapshot(
+            hash: context.hash, systemVersion: context.systemVersion,
+            blocks: context.blocks, turn: turn, originSeq: request.wakeSeq
+        )
+        try projector.apply(snapshotEvent)
+        _ = try snapshots.write(SnapshotDocument(
+            hash: context.hash, systemVersion: context.systemVersion,
+            model: route.model, messages: context.messages, blocks: context.blocks,
+            thinking: route.thinking.rawValue, requestParams: wireParams,
+            toolsDigest: toolsContext.digest
+        ))
+
+        let outgoingMessages = Self.materializeRequestMessages(
+            context.messages, outgoing: nil, blobs: blobs
+        )
+        let outcome = try await runLoop(
+            messages: outgoingMessages, toolWires: toolWires, route: route, sampling: sampling,
+            turn: turn, userSeq: request.wakeSeq, snapshotSeq: snapshotEvent.seq,
+            ctxHash: context.hash, recalled: [],
+            toolSeqs: [], toolChars: 0, usage: TokenUsage(),
+            lastSignature: nil, repeatCount: 0, startedAt: startedAt,
+            wakeRequest: request
+        )
+        guard let wake = outcome.wake else {
+            throw ModelClientError.invalidResponse("醒来回合缺少结果")
+        }
+        return wake
     }
 
     /// 批准后新回合（P3.5 `runApproved`）：按 `approvalID` 找已批准卡、重新校验参数 / 边界、执行并留回执，
@@ -335,13 +430,14 @@ public actor AgentRuntime {
             context.messages, outgoing: outgoing, blobs: blobs
         )
         do {
-            let result = try await runLoop(
+            let outcome = try await runLoop(
                 messages: outgoingMessages, toolWires: toolWires, route: route, sampling: sampling,
                 turn: turn, userSeq: userEvent.seq, snapshotSeq: snapshotEvent.seq,
                 ctxHash: context.hash, recalled: recalled,
                 toolSeqs: [], toolChars: 0, usage: TokenUsage(),
                 lastSignature: nil, repeatCount: 0, startedAt: clock.now()
             )
+            let result = outcome.turnResult
             onProgress?(.finished(
                 turn: turn, reply: result.reply, pendingApproval: result.pendingApprovalID != nil
             ))
@@ -352,7 +448,7 @@ public actor AgentRuntime {
         }
     }
 
-    /// 手写 loop 主体（`send` 与 `runApproved` 共用；调用前已完成装配 / 快照与首条消息准备）。
+    /// 手写 loop 主体（`send` / `runApproved` / `runWake` 共用；调用前已完成装配 / 快照与首条消息准备）。
     private func runLoop(
         messages initialMessages: [ChatMessage],
         toolWires: [JSONValue],
@@ -368,8 +464,9 @@ public actor AgentRuntime {
         usage initialUsage: TokenUsage,
         lastSignature initialLastSignature: String?,
         repeatCount initialRepeatCount: Int,
-        startedAt: Date
-    ) async throws -> TurnResult {
+        startedAt: Date,
+        wakeRequest: WakeRunRequest? = nil
+    ) async throws -> LoopOutcome {
         var messages = initialMessages
         var step = 0
         var usage = initialUsage
@@ -382,16 +479,18 @@ public actor AgentRuntime {
         while true {
             try Task.checkCancellation()
             if step >= maxSteps {
-                return try await finishTurn(
+                return try await finishReply(
                     reply: "这件事我绕了 \(maxSteps) 步还没做完，先停。",
+                    wakeRequest: wakeRequest,
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                     ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
                     thinkingSteps: step
                 )
             }
             if clock.now().timeIntervalSince(startedAt) >= turnTimeout {
-                return try await finishTurn(
+                return try await finishReply(
                     reply: "这件事超过 \(timeoutMinutes) 分钟了，先停。",
+                    wakeRequest: wakeRequest,
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                     ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
                     thinkingSteps: step
@@ -423,8 +522,8 @@ public actor AgentRuntime {
                 guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw ModelClientError.emptyReply
                 }
-                return try await finishTurn(
-                    reply: reply,
+                return try await finishReply(
+                    reply: reply, wakeRequest: wakeRequest,
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                     ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
                     thinkingSteps: step
@@ -441,6 +540,50 @@ public actor AgentRuntime {
             var index = 0
             while index < calls.count {
                 try Task.checkCancellation()
+
+                // 醒来回合（P4.5）：只放行 read 档 + wake.schedule，其余落 tool_result(error) 不执行；串行
+                if wakeRequest != nil {
+                    let call = calls[index]
+                    let args = Self.parseArguments(call.arguments)
+                    if let wrap = Self.noteCall(
+                        call, lastSignature: &lastSignature, repeatCount: &repeatCount
+                    ) {
+                        return try await finishReply(
+                            reply: wrap, wakeRequest: wakeRequest,
+                            turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                            ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+                            thinkingSteps: step
+                        )
+                    }
+                    let allowed = tools.isReadOnly(tool: call.name, arguments: args)
+                        || call.name == "wake.schedule"
+                    let execution: ToolExecution
+                    if allowed {
+                        execution = try await tools.execute(
+                            callID: call.id, tool: call.name, arguments: args, turn: turn
+                        )
+                    } else {
+                        execution = try await tools.rejectWakeTool(
+                            callID: call.id, tool: call.name, arguments: args, turn: turn
+                        )
+                    }
+                    try Task.checkCancellation()
+                    let pending = processExecution(
+                        execution, callID: call.id,
+                        toolSeqs: &toolSeqs, toolChars: &toolChars,
+                        messages: &messages
+                    )
+                    onProgress?(.toolSettled(turn: turn))
+                    if pending {
+                        return pendingCardOutcome(
+                            turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+                            ctxHash: ctxHash, usage: usage, approvalID: execution.approvalID,
+                            wakeRequest: wakeRequest, toolSeqs: toolSeqs
+                        )
+                    }
+                    index += 1
+                    continue
+                }
 
                 // 收集从 index 起连续的只读调用（同一批 ≤4 并发）；绕圈检测逐条来
                 var run: [(offset: Int, call: ModelToolCall, args: JSONValue)] = []
@@ -471,16 +614,17 @@ public actor AgentRuntime {
                         )
                         onProgress?(.toolSettled(turn: turn))
                         if pending {
-                            return pendingCardResult(
+                            return pendingCardOutcome(
                                 turn: turn, userSeq: userSeq,
                                 snapshotSeq: snapshotSeq, ctxHash: ctxHash,
-                                usage: usage, approvalID: execution.approvalID
+                                usage: usage, approvalID: execution.approvalID,
+                                wakeRequest: wakeRequest, toolSeqs: toolSeqs
                             )
                         }
                     }
                     if let wrapUp {
-                        return try await finishTurn(
-                            reply: wrapUp,
+                        return try await finishReply(
+                            reply: wrapUp, wakeRequest: wakeRequest,
                             turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                             ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
                             thinkingSteps: step
@@ -491,8 +635,8 @@ public actor AgentRuntime {
                     continue
                 }
                 if let wrapUp {
-                    return try await finishTurn(
-                        reply: wrapUp,
+                    return try await finishReply(
+                        reply: wrapUp, wakeRequest: wakeRequest,
                         turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                         ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
                         thinkingSteps: step
@@ -505,8 +649,8 @@ public actor AgentRuntime {
                 if let wrap = Self.noteCall(
                     call, lastSignature: &lastSignature, repeatCount: &repeatCount
                 ) {
-                    return try await finishTurn(
-                        reply: wrap,
+                    return try await finishReply(
+                        reply: wrap, wakeRequest: wakeRequest,
                         turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                         ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
                         thinkingSteps: step
@@ -523,10 +667,11 @@ public actor AgentRuntime {
                 )
                 onProgress?(.toolSettled(turn: turn))
                 if pending {
-                    return pendingCardResult(
+                    return pendingCardOutcome(
                         turn: turn, userSeq: userSeq,
                         snapshotSeq: snapshotSeq, ctxHash: ctxHash,
-                        usage: usage, approvalID: execution.approvalID
+                        usage: usage, approvalID: execution.approvalID,
+                        wakeRequest: wakeRequest, toolSeqs: toolSeqs
                     )
                 }
                 index += 1
@@ -631,13 +776,14 @@ public actor AgentRuntime {
         )
         messages.append(ChatMessage(role: "tool", content: fed, toolCallID: call.callID))
         do {
-            let result = try await runLoop(
+            let outcome = try await runLoop(
                 messages: messages, toolWires: toolWires, route: route, sampling: sampling,
                 turn: turn, userSeq: approvalSeq, snapshotSeq: snapshotEvent.seq,
                 ctxHash: context.hash, recalled: [],
                 toolSeqs: toolSeqs, toolChars: fed.count, usage: TokenUsage(),
                 lastSignature: nil, repeatCount: 0, startedAt: startedAt
             )
+            let result = outcome.turnResult
             onProgress?(.finished(
                 turn: turn, reply: result.reply, pendingApproval: result.pendingApprovalID != nil
             ))
@@ -795,6 +941,143 @@ public actor AgentRuntime {
             ctxHash: ctxHash,
             pendingApprovalID: approvalID
         )
+    }
+
+    // MARK: - 醒来回合收尾（P4.5：门 3）
+
+    /// 普通回合 → `finishTurn`；醒来回合 → `finishWake`（门 3 校验后决定是否写 `assistant_message`）。
+    private func finishReply(
+        reply: String,
+        wakeRequest: WakeRunRequest?,
+        turn: String,
+        userSeq: Int64,
+        snapshotSeq: Int64,
+        ctxHash: String,
+        usage: TokenUsage,
+        recalled: [RecallHit],
+        toolSeqs: [Int64],
+        thinkingSteps: Int
+    ) async throws -> LoopOutcome {
+        if let wakeRequest {
+            return try await finishWake(
+                reply: reply, request: wakeRequest, turn: turn,
+                snapshotSeq: snapshotSeq, ctxHash: ctxHash, usage: usage, toolSeqs: toolSeqs
+            )
+        }
+        let result = try await finishTurn(
+            reply: reply, turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+            ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
+            thinkingSteps: thinkingSteps
+        )
+        return LoopOutcome(turnResult: result, wake: nil)
+    }
+
+    /// 门 3：主动开口必须说得出处（evidence = 候选 + 本轮 tool_result seq，都在账本上）。
+    /// 不过 → 不写 `assistant_message`，写 `decision(gate:"evidence", passed:false, reason:"no_source")`。
+    /// `quietOnly` → 不写 `assistant_message`，结果文本交回调度器写 `wake(result)`。
+    private func finishWake(
+        reply: String,
+        request: WakeRunRequest,
+        turn: String,
+        snapshotSeq: Int64,
+        ctxHash: String,
+        usage: TokenUsage,
+        toolSeqs: [Int64]
+    ) async throws -> LoopOutcome {
+        try Task.checkCancellation()
+        let events = (try? reader.readAll()) ?? []
+        let existing = Set(events.map(\.seq))
+        // 只把成功的 tool_result 当证据（被拒 / 出错的不算「查到了」）
+        let okTools = Set(events.filter {
+            $0.type == .toolResult && ToolResultPayload(json: $0.payload).status == .ok
+        }.map(\.seq))
+        let successfulTools = toolSeqs.filter { okTools.contains($0) }
+        var evidence: [Int64] = []
+        for seq in request.injection.evidenceSeqs + successfulTools where !evidence.contains(seq) {
+            evidence.append(seq)
+        }
+        let allowed = Set(evidence.filter { existing.contains($0) })
+        let gate3 = WakeGate.evidence(evidenceSeqs: evidence, allowedSeqs: allowed)
+        let grounding: JSONValue = .object([
+            "recall_seqs": .array([]),
+            "evidence_seqs": .array(evidence.map { .int($0) }),
+            "tool_seqs": .array(successfulTools.map { .int($0) }),
+        ])
+
+        if !gate3.passed {
+            let decision = try await writer.appendDecision(
+                DecisionPayload(
+                    gate: "evidence", passed: false, reason: "no_source",
+                    wakeID: request.wakeID, evidence: evidence
+                ),
+                source: .assistant, turn: turn, originSeq: request.wakeSeq
+            )
+            try projector.apply(decision)
+            _ = try? snapshots.prune(now: clock.now())
+            let turnResult = TurnResult(
+                turn: turn, userSeq: request.wakeSeq, snapshotSeq: snapshotSeq,
+                assistantSeq: nil, reply: nil, usage: usage,
+                ctxHash: ctxHash, pendingApprovalID: nil
+            )
+            let wake = WakeRunOutcome(
+                turn: turn, snapshotSeq: snapshotSeq, ctxHash: ctxHash,
+                reply: reply, assistantSeq: nil, kind: nil, resultText: reply,
+                evidenceSeqs: evidence, toolSeqs: toolSeqs, usage: usage,
+                evidenceRejected: true, decisionSeq: decision.seq
+            )
+            return LoopOutcome(turnResult: turnResult, wake: wake)
+        }
+
+        var assistantSeq: Int64?
+        if !request.injection.quietOnly {
+            let event = try await writer.appendAssistantMessage(
+                text: reply, ctxHash: ctxHash, usage: usage, turn: turn,
+                originSeq: request.wakeSeq, kind: request.kind, grounding: grounding
+            )
+            try projector.apply(event)
+            assistantSeq = event.seq
+        }
+        _ = try? snapshots.prune(now: clock.now())
+        let turnResult = TurnResult(
+            turn: turn, userSeq: request.wakeSeq, snapshotSeq: snapshotSeq,
+            assistantSeq: assistantSeq,
+            reply: assistantSeq == nil ? nil : reply,
+            usage: usage, ctxHash: ctxHash, pendingApprovalID: nil
+        )
+        let wake = WakeRunOutcome(
+            turn: turn, snapshotSeq: snapshotSeq, ctxHash: ctxHash,
+            reply: reply, assistantSeq: assistantSeq,
+            kind: assistantSeq == nil ? nil : request.kind,
+            resultText: reply, evidenceSeqs: evidence, toolSeqs: toolSeqs, usage: usage
+        )
+        return LoopOutcome(turnResult: turnResult, wake: wake)
+    }
+
+    private func pendingCardOutcome(
+        turn: String,
+        userSeq: Int64,
+        snapshotSeq: Int64,
+        ctxHash: String,
+        usage: TokenUsage,
+        approvalID: String?,
+        wakeRequest: WakeRunRequest?,
+        toolSeqs: [Int64]
+    ) -> LoopOutcome {
+        let result = pendingCardResult(
+            turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
+            ctxHash: ctxHash, usage: usage, approvalID: approvalID
+        )
+        guard let wakeRequest else {
+            return LoopOutcome(turnResult: result, wake: nil)
+        }
+        let wake = WakeRunOutcome(
+            turn: turn, snapshotSeq: snapshotSeq, ctxHash: ctxHash,
+            reply: nil, assistantSeq: nil, kind: nil, resultText: nil,
+            evidenceSeqs: [], toolSeqs: toolSeqs, usage: usage,
+            pendingApprovalID: approvalID
+        )
+        _ = wakeRequest
+        return LoopOutcome(turnResult: result, wake: wake)
     }
 
     // MARK: - 每轮层的历史摘要（最近工具结果 / 挂着的卡）

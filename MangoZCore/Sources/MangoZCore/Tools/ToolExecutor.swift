@@ -346,6 +346,30 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
     }
 
+    // MARK: - 醒来回合只读闸（P4.5）
+
+    /// 醒来回合里除 `read` 档与 `wake.schedule` 外的调用：不执行，仍落 `tool_call` + `tool_result(error)`。
+    public func rejectWakeTool(
+        callID: String,
+        tool: String,
+        arguments: JSONValue,
+        turn: String?
+    ) async throws -> ToolExecution {
+        let started = clock.now()
+        let spec = ToolRegistry.spec(named: tool)
+        let plan = spec.map { planEffect(tool: tool, spec: $0, args: arguments) }
+        let call = try await writer.appendToolCall(
+            callID: callID, tool: tool, args: arguments,
+            effect: plan?.effect ?? .write, gate: plan?.gate ?? .confirm, turn: turn
+        )
+        try projector.apply(call)
+        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具和 wake.schedule"
+        return try await record(
+            callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
+            outcome: ToolOutcome(status: .error, errorKind: .toolFailed, message: message)
+        )
+    }
+
     // MARK: - 落账
 
     private func record(

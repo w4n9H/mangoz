@@ -113,6 +113,15 @@ public protocol ToolRunning: Sendable {
         turn: String?,
         approvalSeq: Int64?
     ) async throws -> ToolExecution
+
+    /// 醒来回合只读闸（P4.5）：写 / 外部 / 不可逆调用不执行，只落 `tool_call` +
+    /// `tool_result(error, "醒来回合只读…")`。默认实现给测试假执行器用（不落账）。
+    func rejectWakeTool(
+        callID: String,
+        tool: String,
+        arguments: JSONValue,
+        turn: String?
+    ) async throws -> ToolExecution
 }
 
 public extension ToolRunning {
@@ -129,6 +138,19 @@ public extension ToolRunning {
             status: .error, content: "", summary: "",
             message: "这个执行器不支持批准后执行", errorKind: .toolFailed,
             approvalID: approvalID
+        )
+    }
+
+    func rejectWakeTool(
+        callID: String,
+        tool: String,
+        arguments: JSONValue,
+        turn: String?
+    ) async throws -> ToolExecution {
+        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具和 wake.schedule"
+        return ToolExecution(
+            status: .error, content: "", summary: "",
+            message: message, errorKind: .toolFailed, modelContent: message
         )
     }
 }

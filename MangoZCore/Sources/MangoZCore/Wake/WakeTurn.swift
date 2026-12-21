@@ -1,0 +1,183 @@
+import Foundation
+
+/// 醒来回合的每轮层注入（P4 §9.1）：并入 `current` 块，不改稳定层与七块名。
+/// `user_message` 回合为 nil，上下文字节与 P3 完全一致。
+public struct WakeInjection: Equatable, Sendable {
+    public let path: WakePath
+    public let wakeID: String?
+    /// 触发源账本 seq：`self_scheduled` → `wake(schedule)` 事件 seq；`prospective_due` → 前瞻创建 seq。
+    public let originSeq: Int64?
+    /// 本次 `wake(fire)` 事件 seq（快照 `origin_seq` 用）。
+    public let fireSeq: Int64?
+    public let because: String
+    public let check: String
+    /// 门 3 允许的候选证据 seq（如前瞻 `source_seq`）；本轮工具结果 seq 由 runtime 追加。
+    public let evidenceSeqs: [Int64]
+    /// 静默时段 / `on_ready: quiet`：只读检查，不写 `assistant_message`。
+    public let quietOnly: Bool
+    /// 其它路径的补充说明（如到期前瞻标题 / connector 标题）。
+    public let detail: String
+
+    public init(
+        path: WakePath,
+        wakeID: String? = nil,
+        originSeq: Int64? = nil,
+        fireSeq: Int64? = nil,
+        because: String = "",
+        check: String = "",
+        evidenceSeqs: [Int64] = [],
+        quietOnly: Bool = false,
+        detail: String = ""
+    ) {
+        self.path = path
+        self.wakeID = wakeID
+        self.originSeq = originSeq
+        self.fireSeq = fireSeq
+        self.because = because
+        self.check = check
+        self.evidenceSeqs = evidenceSeqs
+        self.quietOnly = quietOnly
+        self.detail = detail
+    }
+
+    /// 注入 `current` 块的三～四行（设计 §6 的醒来模板）。
+    public var rendered: String {
+        var lines: [String] = []
+        var head = "【你为什么醒】\(path.rawValue)"
+        if let originSeq {
+            head += " · 账本 seq \(originSeq)"
+        }
+        let trimmedBecause = because.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedBecause.isEmpty {
+            head += "：\(trimmedBecause)"
+        }
+        lines.append(head)
+
+        let trimmedCheck = check.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDetail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedCheck.isEmpty {
+            lines.append("【这次要做的】check: \(trimmedCheck)")
+        } else if !trimmedDetail.isEmpty {
+            lines.append("【这次要做的】\(trimmedDetail)")
+        } else {
+            lines.append("【这次要做的】\(Self.defaultTask(path))")
+        }
+        lines.append("【约束】\(Self.constraint(path))")
+        lines.append(quietOnly
+            ? "【门禁】静默时段只读检查，不写消息"
+            : "【门禁】可开口；有结果且说得出处才说")
+        return lines.joined(separator: "\n")
+    }
+
+    private static func defaultTask(_ path: WakePath) -> String {
+        switch path {
+        case .userMessage: "按你刚说的话办事"
+        case .connectorEvent: "看这条连接器事件相不相关"
+        case .prospectiveDue: "把到期的事摆出来，确认该不该提醒"
+        case .selfScheduled: "按约好的 check 看一次"
+        case .heartbeat: "轻巡查：到期前瞻 / 未交付事件 / 说好今天问的"
+        case .dayRhythmMorning: "汇总今天：到期承诺、昨夜提案、待你确认的卡"
+        case .dayRhythmNight: "夜间整理（不开口）"
+        }
+    }
+
+    private static func constraint(_ path: WakePath) -> String {
+        switch path {
+        case .selfScheduled:
+            "只读检查；有结果才说；没结果且还要追，就再次调用 wake.schedule（同一 prospective_id）"
+        case .dayRhythmNight:
+            "只读 / 整理；永远不写 assistant_message"
+        case .userMessage:
+            "正常回复；说得出处"
+        default:
+            "只读检查；有结果才说；说不出一处就沉默"
+        }
+    }
+}
+
+/// 醒来回合请求（`AgentRuntime.runWake`，P4.5）。
+public struct WakeRunRequest: Equatable, Sendable {
+    public let turn: String
+    public let wakeID: String
+    /// 本次 `wake(fire)` 事件 seq。
+    public let wakeSeq: Int64
+    /// 主动消息 kind：`proactive` / `brief`（仅 speak 时写）。
+    public let kind: String
+    public let channel: String
+    public let injection: WakeInjection
+
+    public init(
+        turn: String,
+        wakeID: String,
+        wakeSeq: Int64,
+        kind: String = "proactive",
+        channel: String = "wake",
+        injection: WakeInjection
+    ) {
+        self.turn = turn
+        self.wakeID = wakeID
+        self.wakeSeq = wakeSeq
+        self.kind = kind
+        self.channel = channel
+        self.injection = injection
+    }
+}
+
+/// 醒来回合结果（P4.5）：`speak` 时已写 `assistant_message`；`quiet` 时只带结果文本。
+public struct WakeRunOutcome: Equatable, Sendable {
+    public let turn: String
+    public let snapshotSeq: Int64
+    public let ctxHash: String
+    public let reply: String?
+    public let assistantSeq: Int64?
+    public let kind: String?
+    public let resultText: String?
+    public let evidenceSeqs: [Int64]
+    public let toolSeqs: [Int64]
+    public let usage: TokenUsage
+    public let pendingApprovalID: String?
+    /// 门 3 未过（未写 `assistant_message`，已写 `decision(gate:"evidence", passed:false)`）。
+    public let evidenceRejected: Bool
+    public let decisionSeq: Int64?
+
+    public init(
+        turn: String,
+        snapshotSeq: Int64,
+        ctxHash: String,
+        reply: String? = nil,
+        assistantSeq: Int64? = nil,
+        kind: String? = nil,
+        resultText: String? = nil,
+        evidenceSeqs: [Int64] = [],
+        toolSeqs: [Int64] = [],
+        usage: TokenUsage = TokenUsage(),
+        pendingApprovalID: String? = nil,
+        evidenceRejected: Bool = false,
+        decisionSeq: Int64? = nil
+    ) {
+        self.turn = turn
+        self.snapshotSeq = snapshotSeq
+        self.ctxHash = ctxHash
+        self.reply = reply
+        self.assistantSeq = assistantSeq
+        self.kind = kind
+        self.resultText = resultText
+        self.evidenceSeqs = evidenceSeqs
+        self.toolSeqs = toolSeqs
+        self.usage = usage
+        self.pendingApprovalID = pendingApprovalID
+        self.evidenceRejected = evidenceRejected
+        self.decisionSeq = decisionSeq
+    }
+}
+
+/// 调度器调起醒来回合的窄口（`AgentRuntime` 实现；测试可注入假实现）。
+public protocol WakeRunning: Sendable {
+    func runWake(_ request: WakeRunRequest) async throws -> WakeRunOutcome
+    /// 用户插话抢占（P4.5）：取消正在跑的醒来回合（尚未写后果的取消，已写后果的收尾）。
+    func cancelWake() async
+}
+
+public extension WakeRunning {
+    func cancelWake() async {}
+}

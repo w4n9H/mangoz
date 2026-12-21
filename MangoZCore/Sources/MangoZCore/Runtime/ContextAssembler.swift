@@ -123,7 +123,8 @@ public struct ContextAssembler: Sendable {
         tools: ToolsContext? = nil,
         recent: [RecentToolResult] = [],
         cards: [OpenCardSummary] = [],
-        answeredAsk: AnsweredAsk? = nil
+        answeredAsk: AnsweredAsk? = nil,
+        wake: WakeInjection? = nil
     ) -> TurnContext {
         let recentTurns = Self.recentHistory(history, maxTurns: maxTurns)
         let historyMessages = recentTurns.map { message in
@@ -148,13 +149,18 @@ public struct ContextAssembler: Sendable {
         if !recallBlock.isEmpty {
             dynamic += "\n\n" + recallBlock
         }
-        if let answeredAsk {
-            dynamic += "\n\n" + Self.answeredBlock(answeredAsk)
+        if let wake {
+            // 醒来回合（P4 §9.1）：注入并入每轮层 current；不写【用户说】；稳定层与七块名不变
+            dynamic += "\n\n" + wake.rendered
+        } else {
+            if let answeredAsk {
+                dynamic += "\n\n" + Self.answeredBlock(answeredAsk)
+            }
+            let spoken = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && image != nil
+                ? "（只发了一张图）"
+                : input
+            dynamic += "\n\n【用户说】\(spoken)"
         }
-        let spoken = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && image != nil
-            ? "（只发了一张图）"
-            : input
-        dynamic += "\n\n【用户说】\(spoken)"
 
         var system = persona.stableText
         if !toolsBlock.isEmpty {

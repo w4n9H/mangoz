@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P4（唤醒与节律：WakeScheduler + 三道门）
 
-> 状态：设计草案 v1 · 2026-12-21 · **P4.1–P4.4 已完成；P4.5–P4.7 未开工**（基线 `v0.0.5` / `37af6a8`：P1–P3 已完成；本文只定规格，代码与测试按 §10 分步落）
+> 状态：设计草案 v1 · 2026-12-21 · **P4.1–P4.5 已完成；P4.6–P4.7 未开工**（基线 `v0.0.5` / `37af6a8`：P1–P3 已完成；本文只定规格，代码与测试按 §10 分步落）
 > 前置：`docs/P0-functional-design.md` v1.4（D1 账本 / D2 形态 / D3 三层上下文 / D6 七条路三道门 / D9 工程纪律）、`docs/P1-functional-design.md`（15 类事件已定、`wake` / `decision` 预留、`ledger/ticks.jsonl` 预留）、`docs/P2-functional-design.md`（`prospects` / `ProspectPayload` / `NightlySchedule` / `NightlyOrganizer` 六步）、`docs/P3-functional-design.md`（工具 loop / `ToolRegistry` 33 项目录 / `ApprovalCenter` / `UsageMeter` / `AgentRuntime` 流式与取消 / `ContextAssembler` 七块）。
 > 原始依据：`docs/raw/mangoz-wake-table-v0.2.html`（v0.2 · 2026-12-18 已拍板：七条唤醒路径、自定唤醒硬约束、三道门、主账 / 侧账、合盖补账）。出处别名同 P0 §7（`[W]` = 唤醒表、`[S]` = 存储、`[R]` = 运行时、`[M]` = 记忆、`[N]` = 自我叙事、`[T]` = 做事工具、`[E]` = 评估）。
 
@@ -290,7 +290,7 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 | P4.2 | 侧账 `TickLedger`（追加 / 读 / 7 天轮转 / 坏行容忍 / 写失败不致命）+ `TickLedgerTests` | ✅ 2026-12-21（`Wake/TickLedger.swift` + `AppPaths.ticksFile`；7 例） |
 | P4.3 | 事件与投影 v4：`WakePayloads`、`EventSource` 追加值、`Schema` v4 `wakes`、`Projector` 折叠、`ProjectedWake` / `armedWakes`；`WakeProjectionTests` + Golden / v3 迁移 / 重建相等 | ✅ 2026-12-21（`Wake/WakePayloads.swift`、`Schema` v4、`Projector.applyWake/wakes/armedWakes`、`appendWake/appendDecision`；9 例 + `LedgerCodecTests`/`ProjectionTests` 同步 v4） |
 | P4.4 | `wake.schedule` 工具点亮：`ToolRegistry` enabled（17 / 19、conventions）、`WakeScheduling` 协议 + `WakeScheduler` handler、5 次/天 + 单目标 3 + 退避 + expire、第 6 次审批卡、`WakeToolTests` | ✅ 2026-12-21（`Wake/WakeTime.swift` / `WakeScheduler.scheduleWake`、`UsageMeter` P4 默认策略 + `record`/`hydrate`、`ToolExecutor` 接线 + 批准幂等、`ToolRegistry` 点亮 19 / 13；6 例 `WakeToolTests`） |
-| P4.5 | 醒来回合：`AgentRuntime.runWake`（只读工具、speak / quiet、门 3 evidence、不写 user_message）、`ContextAssembler.wake` 注入、`WakeScheduler` 七路分派 + 门 1/2/3 接线 + 主动消息投影刷新；`WakeSchedulerTests` 主套件 | ⏳ 未开工 |
+| P4.5 | 醒来回合：`AgentRuntime.runWake`（只读工具、speak / quiet、门 3 evidence、不写 user_message）、`ContextAssembler.wake` 注入、`WakeScheduler` 七路分派 + 门 1/2/3 接线 + 主动消息投影刷新；`WakeSchedulerTests` 主套件 | ✅ 2026-12-21（`Wake/WakeTurn.swift`、`ContextAssembler.build(wake:)`、`AgentRuntime.runWake` + loop 醒来模式 + 门 3、`ToolRunning.rejectWakeTool`、`WakeScheduler.tick/nextFireDate/七路穷举分派/self_scheduled/prospective_due/过期/让位`；10 例 `WakeSchedulerTests` + `ContextAssemblerTests` 扩展） |
 | P4.6 | 节律与补账：心跳预筛 / 判定 / 退避 / 31 格、清晨简报、夜间整理接管、合盖补账（due 必补 / self 只追一次 / heartbeat 合并 / connector 重评 / nightly 幂等补跑）、连接器注入接口；`WakeSchedulerTests` 24h 模拟套件 | ⏳ 未开工 |
 | P4.7 | App 接线：`WakeLoop`、`AppModel` boot reconcile / noteUserActivity / pump、DEBUG 时钟偏移钩子、M / S 主动气泡验证；文档 README / P0 / P1 / P2 / P3 口径同步 + 手测清单；`./scripts/gate.sh` GREEN | ⏳ 未开工 |
 

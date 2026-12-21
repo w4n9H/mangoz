@@ -30,12 +30,18 @@ public actor WakeScheduler: WakeScheduling {
     private let idGen: IDGen
     private let timeZone: TimeZone
     private let usageMeter: UsageMeter
-    public let ticks: TickLedger
+    public nonisolated let ticks: TickLedger
 
     /// 醒来回合期间的非 nil 值：只允许沿用同一前瞻（不能新建 / 改挂）。
     private var activeWakeProspectiveID: String?
     /// 已按批准卡建过 schedule 的 approval id → 当时的回执（内存幂等；重启靠主账 origin_seq 再查）。
     private var processedApprovalResults: [String: WakeScheduleToolResult] = [:]
+    /// 醒来回合执行器（P4.5 attach / 注入；P4.4 的单测可为 nil）。
+    private var runner: (any WakeRunning)?
+    /// 用户在跑回合（P4.5 抢占）：门 2 `userBusy`，醒来回合让位。
+    private var userBusy = false
+    /// P4.6 心跳退避状态（用户一开口立刻回 30 min）。
+    private var consecutiveSilentHeartbeats = 0
 
     public init(
         root: URL,
@@ -46,7 +52,8 @@ public actor WakeScheduler: WakeScheduling {
         idGen: IDGen = IDGen(),
         timeZone: TimeZone = .current,
         usageMeter: UsageMeter? = nil,
-        tickLedger: TickLedger? = nil
+        tickLedger: TickLedger? = nil,
+        runner: (any WakeRunning)? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -56,7 +63,725 @@ public actor WakeScheduler: WakeScheduling {
         self.timeZone = timeZone
         self.usageMeter = usageMeter ?? UsageMeter(clock: clock, timeZone: timeZone)
         self.ticks = tickLedger ?? TickLedger(root: root, clock: clock, timeZone: timeZone)
+        self.runner = runner
     }
+
+    /// 接上醒来回合执行器（`AgentRuntime`；构造顺序有环：先建调度器 → 建 runtime → attach）。
+    public func attachRunner(_ runner: any WakeRunning) {
+        self.runner = runner
+    }
+
+    // MARK: - 用户优先 / 节律状态（P4.5）
+
+    /// 用户开始发消息 / 批准 / 回答：醒来回合让位，门 2 `userBusy`；正在跑的醒来回合取消。
+    public func yieldToUser() async {
+        userBusy = true
+        await runner?.cancelWake()
+    }
+
+    /// 用户回合结束：恢复可调度。
+    public func endUserTurn() {
+        userBusy = false
+    }
+
+    /// 用户一开口：心跳退避立刻回 30 min（P4.6 起用）。
+    public func noteUserActivity(now: Date? = nil) {
+        consecutiveSilentHeartbeats = 0
+        _ = now
+    }
+
+    // MARK: - 调度：tick / nextFireDate（P4.5）
+
+    /// 待处理触发（七路里除 `user_message` 外的调度触发）。
+    private enum PendingWake {
+        case connectorEvent(id: String)
+        case prospectiveDue(ProspectSnapshot)
+        case selfScheduled(ProjectedWake, due: Date)
+        case heartbeat(slot: Date)
+        case morning(now: Date)
+        case night(now: Date)
+
+        var path: WakePath {
+            switch self {
+            case .connectorEvent: .connectorEvent
+            case .prospectiveDue: .prospectiveDue
+            case .selfScheduled: .selfScheduled
+            case .heartbeat: .heartbeat
+            case .morning: .dayRhythmMorning
+            case .night: .dayRhythmNight
+            }
+        }
+    }
+
+    /// 醒来回合要处理的前瞻快照（`prospects` 行）。
+    private struct ProspectSnapshot: Equatable, Sendable {
+        let id: String
+        let status: String
+        let title: String
+        let kind: String
+        let dueAt: String?
+        let expireAt: String?
+        let sourceSeq: Int64
+        let remindCount: Int
+        let createdSeq: Int64
+    }
+
+    /// 下一次该醒来 / 执行节律的时刻（App `WakeLoop` 用它睡眠；Core 内无 Timer）。
+    public nonisolated func nextFireDate(after date: Date) -> Date? {
+        var candidates: [Date] = []
+        for wake in ((try? projector.armedWakes()) ?? []) {
+            if let due = Timestamp.parse(wake.dueAt), due > date {
+                candidates.append(due)
+            }
+        }
+        for prospect in openProspects() where prospect.remindCount == 0 {
+            if let raw = prospect.dueAt, let due = Timestamp.parse(raw), due > date {
+                candidates.append(due)
+            }
+        }
+        return candidates.min()
+    }
+
+    /// 调一次表（App 每隔 ≤ 60 s 调一次；Core 无 Timer）：按优先级处理当前到点的触发。
+    public func tick(now: Date? = nil) async {
+        let at = now ?? clock.now()
+        var pending: [PendingWake] = []
+
+        for wake in ((try? projector.armedWakes()) ?? []) {
+            guard let due = Timestamp.parse(wake.dueAt), due <= at else { continue }
+            pending.append(.selfScheduled(wake, due: due))
+        }
+        // 自定唤醒接管的前瞻不再走 prospective_due（避免同一件事两条路重复开口）
+        let managed = Set(((try? projector.wakes()) ?? []).map(\.prospectiveID))
+        for prospect in openProspects() where prospect.remindCount == 0 {
+            guard !managed.contains(prospect.id) else { continue }
+            guard let raw = prospect.dueAt, let due = Timestamp.parse(raw), due <= at else { continue }
+            pending.append(.prospectiveDue(prospect))
+        }
+        // 同一时刻多触发：按优先级（prospective_due 2 < self_scheduled 3；其余轮次 P4.6 接入）
+        pending.sort { lhs, rhs in
+            if lhs.path.priority != rhs.path.priority {
+                return lhs.path.priority < rhs.path.priority
+            }
+            switch (lhs, rhs) {
+            case (.selfScheduled(let l, let ld), .selfScheduled(let r, let rd)):
+                return ld != rd ? ld < rd : l.id < r.id
+            case (.prospectiveDue(let l), .prospectiveDue(let r)):
+                return (l.dueAt ?? "") != (r.dueAt ?? "")
+                    ? (l.dueAt ?? "") < (r.dueAt ?? "") : l.id < r.id
+            default:
+                return false
+            }
+        }
+        for item in pending {
+            await perform(item.path, item: item, now: at)
+        }
+    }
+
+    /// 七路穷举分派（没有第八条，不设 default）。`user_message` 走 `AgentRuntime.send`，调度器只让位。
+    private func perform(_ path: WakePath, item: PendingWake?, now: Date) async {
+        switch path {
+        case .userMessage:
+            return
+        case .connectorEvent:
+            if let item { await handleConnector(item, now: now) }
+        case .prospectiveDue:
+            if let item { await handleProspectiveDue(item, now: now) }
+        case .selfScheduled:
+            if let item { await handleSelfScheduled(item, now: now) }
+        case .heartbeat:
+            if let item { await handleHeartbeat(item, now: now) }
+        case .dayRhythmMorning:
+            if let item { await handleMorning(item, now: now) }
+        case .dayRhythmNight:
+            if let item { await handleNight(item, now: now) }
+        }
+    }
+
+    // MARK: - 七路处理（P4.5 落 self_scheduled / prospective_due；P4.6 补心跳 / 清晨 / 夜间 / connector）
+
+    private func handleConnector(_ item: PendingWake, now: Date) async {
+        _ = (item, now)
+    }
+
+    private func handleHeartbeat(_ item: PendingWake, now: Date) async {
+        _ = (item, now)
+    }
+
+    private func handleMorning(_ item: PendingWake, now: Date) async {
+        _ = (item, now)
+    }
+
+    private func handleNight(_ item: PendingWake, now: Date) async {
+        _ = (item, now)
+    }
+
+    // MARK: - 门 1 / 门 2 / 门 3 接线
+
+    private func budgetSnapshot(now: Date) async -> WakeBudgetSnapshot {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let messages = (try? projector.messages()) ?? []
+        var proactive = 0
+        var brief = 0
+        for message in messages where message.role == "assistant" {
+            guard message.kind == "proactive" || message.kind == "brief" else { continue }
+            guard let ts = Timestamp.parse(message.ts),
+                  calendar.isDate(ts, inSameDayAs: now)
+            else { continue }
+            proactive += 1
+            if message.kind == "brief" { brief += 1 }
+        }
+        let selfWakeUsed = await usageMeter.used("self_wake")
+        let urgentUsed = await usageMeter.used("urgent_reminder")
+        return WakeBudgetSnapshot(
+            proactiveSpeakUsed: proactive,
+            morningBriefUsed: brief,
+            urgentReminderUsed: urgentUsed,
+            selfWakeUsed: selfWakeUsed
+        )
+    }
+
+    private func lastChatAt() -> Date? {
+        let messages = (try? projector.messages()) ?? []
+        for message in messages.reversed()
+        where message.role == "user" || message.role == "assistant" {
+            if let ts = Timestamp.parse(message.ts) { return ts }
+        }
+        return nil
+    }
+
+    private nonisolated func openProspects() -> [ProspectSnapshot] {
+        let rows = (try? projector.readLocked { box in
+            try box.rows("""
+                SELECT id, status, title, kind, due_at, expire_at, source_seq, remind_count, created_seq
+                FROM prospects WHERE status = 'open' AND due_at IS NOT NULL
+                ORDER BY due_at ASC, id ASC;
+                """)
+        }) ?? []
+        return rows.compactMap { row in
+            guard let id = row[0].stringValue, let status = row[1].stringValue else { return nil }
+            return ProspectSnapshot(
+                id: id, status: status, title: row[2].stringValue ?? "",
+                kind: row[3].stringValue ?? "", dueAt: row[4].stringValue,
+                expireAt: row[5].stringValue,
+                sourceSeq: row[6].intValue ?? 0,
+                remindCount: Int(row[7].intValue ?? 0),
+                createdSeq: row[8].intValue ?? 0
+            )
+        }
+    }
+
+    private func prospectInfo(id: String) -> ProspectSnapshot? {
+        let rows = (try? projector.readLocked { box in
+            try box.rows("""
+                SELECT id, status, title, kind, due_at, expire_at, source_seq, remind_count, created_seq
+                FROM prospects WHERE id = ?;
+                """, [.text(id)])
+        }) ?? []
+        guard let row = rows.first, let id = row[0].stringValue,
+              let status = row[1].stringValue
+        else { return nil }
+        return ProspectSnapshot(
+            id: id, status: status, title: row[2].stringValue ?? "",
+            kind: row[3].stringValue ?? "", dueAt: row[4].stringValue,
+            expireAt: row[5].stringValue,
+            sourceSeq: row[6].intValue ?? 0,
+            remindCount: Int(row[7].intValue ?? 0),
+            createdSeq: row[8].intValue ?? 0
+        )
+    }
+
+    private func slotLabel(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    private func elapsedMS(since started: Date) -> Int {
+        max(0, Int(clock.now().timeIntervalSince(started) * 1000))
+    }
+
+    // MARK: - self_scheduled（P4.5）
+
+    private func handleSelfScheduled(_ item: PendingWake, now: Date) async {
+        guard case .selfScheduled(let wake, let due) = item else { return }
+        let started = clock.now()
+        let slot = slotLabel(due)
+
+        // 门 1（结构）：前瞻仍 open；否则不执行，取消这条武装唤醒
+        guard let prospect = prospectInfo(id: wake.prospectiveID), prospect.status == "open" else {
+            if let cancel = try? await writer.appendWake(
+                WakePayload(
+                    op: "cancel", id: wake.id, prospectiveID: wake.prospectiveID,
+                    source: "self_scheduled", reason: "prospective_closed"
+                ),
+                source: .selfScheduled, turn: nil, originSeq: wake.createdSeq
+            ) {
+                try? projector.apply(cancel)
+                ticks.append(
+                    kind: .selfScheduled, slot: slot, decision: .silent,
+                    why: "prospective_closed", ms: elapsedMS(since: started),
+                    wakeID: wake.id, ledgerSeq: cancel.seq
+                )
+            } else {
+                ticks.append(
+                    kind: .selfScheduled, slot: slot, decision: .silent,
+                    why: "prospective_closed", ms: elapsedMS(since: started), wakeID: wake.id
+                )
+            }
+            return
+        }
+
+        // 到期过期 → expired + prospect(expire)（超过 expire_at 不执行检查）
+        if let expireRaw = wake.expireAt, let expire = Timestamp.parse(expireRaw), expire <= now {
+            await expireSelfScheduled(wake, prospect: prospect, due: due, now: now, started: started)
+            return
+        }
+
+        // 门 2：静默时段允许只读检查（不开口）；刚聊过 / 预算 → 延后，不写主账
+        let budget = await budgetSnapshot(now: now)
+        let gate2 = WakeGate.canSpeak(
+            now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
+            budget: budget, userBusy: userBusy, isMorningBrief: false
+        )
+        var gateQuiet = false
+        switch gate2 {
+        case .pass:
+            break
+        case .deferred(.quiet, _):
+            gateQuiet = true
+        case .deferred(let reason, _):
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .deferred,
+                why: "gate.\(reason.rawValue)", wakeID: wake.id
+            )
+            return
+        case .silent(let reason):
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .silent,
+                why: "gate.\(reason.rawValue)", wakeID: wake.id
+            )
+            return
+        }
+        let quietOnly = gateQuiet || wake.onReady == "quiet"
+
+        guard let runner else {
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .silent,
+                why: "runner_missing", wakeID: wake.id
+            )
+            return
+        }
+
+        // 写 wake(fire) 后调起醒来回合
+        let turn = await writer.newTurnID()
+        let fireEvent: LedgerEvent
+        do {
+            fireEvent = try await writer.appendWake(
+                WakePayload(
+                    op: "fire", id: wake.id, prospectiveID: wake.prospectiveID,
+                    source: "self_scheduled", fires: wake.fires + 1
+                ),
+                source: .selfScheduled, turn: turn, originSeq: wake.createdSeq
+            )
+            try projector.apply(fireEvent)
+        } catch {
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .silent,
+                why: "write_failed", wakeID: wake.id
+            )
+            return
+        }
+
+        let gateQuietHolder = gateQuiet
+        let injection = WakeInjection(
+            path: .selfScheduled, wakeID: wake.id, originSeq: wake.createdSeq,
+            fireSeq: fireEvent.seq, because: wake.because, check: wake.check,
+            evidenceSeqs: prospect.sourceSeq > 0 ? [prospect.sourceSeq] : [],
+            quietOnly: quietOnly
+        )
+        let request = WakeRunRequest(
+            turn: turn, wakeID: wake.id, wakeSeq: fireEvent.seq,
+            kind: "proactive", channel: "wake", injection: injection
+        )
+
+        beginWakeTurn(prospectiveID: wake.prospectiveID)
+        let outcome: WakeRunOutcome
+        do {
+            outcome = try await runner.runWake(request)
+        } catch {
+            endWakeTurn()
+            await closeInterruptedWake(
+                wake, turn: turn, fireSeq: fireEvent.seq, slot: slot,
+                started: started, error: error
+            )
+            return
+        }
+        endWakeTurn()
+
+        await finishSelfScheduled(
+            wake, prospect: prospect, outcome: outcome, turn: turn,
+            fireSeq: fireEvent.seq, slot: slot, started: started,
+            gateQuiet: gateQuietHolder, quietOnly: quietOnly
+        )
+    }
+
+    private func expireSelfScheduled(
+        _ wake: ProjectedWake, prospect: ProspectSnapshot, due: Date, now: Date, started: Date
+    ) async {
+        let slot = slotLabel(due)
+        let turn = await writer.newTurnID()
+        guard let expired = try? await writer.appendWake(
+            WakePayload(
+                op: "expired", id: wake.id, prospectiveID: wake.prospectiveID,
+                source: "self_scheduled", result: "过期没追上", evidence: [wake.createdSeq]
+            ),
+            source: .selfScheduled, turn: turn, originSeq: wake.createdSeq
+        ) else {
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .expired,
+                why: "write_failed", wakeID: wake.id
+            )
+            return
+        }
+        try? projector.apply(expired)
+        var ledgerSeq = expired.seq
+        if prospect.status == "open",
+           let expireEvent = try? await writer.appendProspect(
+               op: "expire", id: wake.prospectiveID, source: .selfScheduled
+           ) {
+            try? projector.apply(expireEvent)
+        }
+
+        // `on_ready: speak` 且门 2 过 → 「没赶上，不追了」（evidence = schedule seq）
+        var spoke = false
+        if wake.onReady == "speak" {
+            let budget = await budgetSnapshot(now: now)
+            let gate2 = WakeGate.canSpeak(
+                now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
+                budget: budget, userBusy: userBusy, isMorningBrief: false
+            )
+            if gate2.passed {
+                let evidence = [wake.createdSeq]
+                let grounding: JSONValue = .object([
+                    "recall_seqs": .array([]),
+                    "evidence_seqs": .array(evidence.map { .int($0) }),
+                    "tool_seqs": .array([]),
+                ])
+                if let message = try? await writer.appendAssistantMessage(
+                    text: "没赶上，不追了",
+                    ctxHash: "", usage: nil, turn: turn, originSeq: expired.seq,
+                    kind: "proactive", grounding: grounding
+                ) {
+                    try? projector.apply(message)
+                    ledgerSeq = message.seq
+                    spoke = true
+                    await usageMeter.record("proactive_speak")
+                }
+            }
+        }
+        ticks.append(
+            kind: .selfScheduled, slot: slot,
+            decision: .expired, why: spoke ? "gate.all_pass" : "expired",
+            ms: elapsedMS(since: started), wakeID: wake.id, ledgerSeq: ledgerSeq
+        )
+    }
+
+    private func closeInterruptedWake(
+        _ wake: ProjectedWake, turn: String, fireSeq: Int64, slot: String,
+        started: Date, error: Error
+    ) async {
+        let message = (error as? AgentRuntimeError)?.description ?? error.localizedDescription
+        var closeSeq: Int64?
+        if let close = try? await writer.appendWake(
+            WakePayload(
+                op: "result", id: wake.id, prospectiveID: wake.prospectiveID,
+                source: "self_scheduled", result: "中断：\(message)", evidence: []
+            ),
+            source: .selfScheduled, turn: turn, originSeq: fireSeq
+        ) {
+            try? projector.apply(close)
+            closeSeq = close.seq
+        }
+        ticks.append(
+            kind: .selfScheduled, slot: slot, decision: .silent,
+            why: "error", ms: elapsedMS(since: started),
+            wakeID: wake.id, ledgerSeq: closeSeq
+        )
+    }
+
+    private func finishSelfScheduled(
+        _ wake: ProjectedWake, prospect: ProspectSnapshot, outcome: WakeRunOutcome,
+        turn: String, fireSeq: Int64, slot: String, started: Date,
+        gateQuiet: Bool, quietOnly: Bool
+    ) async {
+        // 醒来回合里再次调用 wake.schedule（改期）：旧 wake 收口为 done，前瞻不 done
+        let rescheduled = ((try? projector.wakes()) ?? []).contains {
+            $0.prospectiveID == wake.prospectiveID && $0.id != wake.id
+                && $0.status == "armed" && $0.createdSeq > wake.createdSeq
+        }
+
+        if outcome.pendingApprovalID != nil {
+            var closeSeq: Int64?
+            if let close = try? await writer.appendWake(
+                WakePayload(
+                    op: "done", id: wake.id, prospectiveID: wake.prospectiveID,
+                    source: "self_scheduled", result: "等你批准下一次唤醒",
+                    evidence: outcome.evidenceSeqs
+                ),
+                source: .selfScheduled, turn: turn, originSeq: fireSeq
+            ) {
+                try? projector.apply(close)
+                closeSeq = close.seq
+            }
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .acted,
+                why: "approval_pending", ms: elapsedMS(since: started),
+                wakeID: wake.id, ledgerSeq: closeSeq
+            )
+            return
+        }
+
+        if outcome.evidenceRejected {
+            var doneSeq: Int64?
+            if let done = try? await writer.appendWake(
+                WakePayload(
+                    op: "done", id: wake.id, prospectiveID: wake.prospectiveID,
+                    source: "self_scheduled", result: "没说出处，没开口",
+                    evidence: outcome.evidenceSeqs
+                ),
+                source: .selfScheduled, turn: turn, originSeq: fireSeq
+            ) {
+                try? projector.apply(done)
+                doneSeq = done.seq
+            }
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .silent,
+                why: "gate.no_source", ms: elapsedMS(since: started),
+                wakeID: wake.id, ledgerSeq: outcome.decisionSeq ?? doneSeq
+            )
+            return
+        }
+
+        if quietOnly {
+            var resultSeq: Int64?
+            if let result = try? await writer.appendWake(
+                WakePayload(
+                    op: "result", id: wake.id, prospectiveID: wake.prospectiveID,
+                    source: "self_scheduled", result: outcome.resultText ?? "",
+                    evidence: outcome.evidenceSeqs
+                ),
+                source: .selfScheduled, turn: turn, originSeq: fireSeq
+            ) {
+                try? projector.apply(result)
+                resultSeq = result.seq
+            }
+            if gateQuiet {
+                // 静默时段只读检查：前瞻保持 open（清晨按门重评）
+                ticks.append(
+                    kind: .selfScheduled, slot: slot, decision: .silent,
+                    why: "gate.quiet", ms: elapsedMS(since: started),
+                    wakeID: wake.id, ledgerSeq: resultSeq
+                )
+            } else {
+                if !rescheduled {
+                    await closeProspectDone(prospect.id, note: outcome.resultText ?? "", turn: turn, originSeq: fireSeq)
+                }
+                ticks.append(
+                    kind: .selfScheduled, slot: slot, decision: .silent,
+                    why: "gate.all_pass", ms: elapsedMS(since: started),
+                    wakeID: wake.id, ledgerSeq: resultSeq
+                )
+            }
+            return
+        }
+
+        // speak：runtime 已过门 3 并写 assistant_message
+        if let assistantSeq = outcome.assistantSeq {
+            await usageMeter.record("proactive_speak")
+            if outcome.kind == "brief" {
+                await usageMeter.record("morning_brief")
+            }
+            if let done = try? await writer.appendWake(
+                WakePayload(
+                    op: "done", id: wake.id, prospectiveID: wake.prospectiveID,
+                    source: "self_scheduled", result: outcome.resultText ?? "",
+                    evidence: outcome.evidenceSeqs
+                ),
+                source: .selfScheduled, turn: turn, originSeq: fireSeq
+            ) {
+                try? projector.apply(done)
+            }
+            if !rescheduled {
+                await closeProspectDone(
+                    prospect.id, note: outcome.resultText ?? "", turn: turn, originSeq: fireSeq
+                )
+            }
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .acted,
+                why: "gate.all_pass", ms: elapsedMS(since: started),
+                wakeID: wake.id, ledgerSeq: assistantSeq
+            )
+            return
+        }
+
+        // 兜底：门 3 过了但没写消息（例如 quiet 语义混入）→ 只留 result
+        var resultSeq: Int64?
+        if let result = try? await writer.appendWake(
+            WakePayload(
+                op: "result", id: wake.id, prospectiveID: wake.prospectiveID,
+                source: "self_scheduled", result: outcome.resultText ?? "",
+                evidence: outcome.evidenceSeqs
+            ),
+            source: .selfScheduled, turn: turn, originSeq: fireSeq
+        ) {
+            try? projector.apply(result)
+            resultSeq = result.seq
+        }
+        ticks.append(
+            kind: .selfScheduled, slot: slot, decision: .silent,
+            why: "gate.all_pass", ms: elapsedMS(since: started),
+            wakeID: wake.id, ledgerSeq: resultSeq
+        )
+    }
+
+    private func closeProspectDone(
+        _ id: String, note: String, turn: String, originSeq: Int64
+    ) async {
+        let payload = ProspectPayload(op: "done", id: id, note: note.isEmpty ? nil : note).json
+        if let event = try? await writer.append(
+            type: .prospect, source: .selfScheduled, turn: turn,
+            originSeq: originSeq, payload: payload
+        ) {
+            try? projector.apply(event)
+        }
+    }
+
+    // MARK: - prospective_due（P4.5 主路径；P4.6 补合盖补账 / 紧急例外）
+
+    private func handleProspectiveDue(_ item: PendingWake, now: Date) async {
+        guard case .prospectiveDue(let prospect) = item else { return }
+        let started = clock.now()
+        let due = prospect.dueAt.flatMap(Timestamp.parse) ?? now
+        let slot = slotLabel(due)
+
+        let budget = await budgetSnapshot(now: now)
+        let gate2 = WakeGate.canSpeak(
+            now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
+            budget: budget, userBusy: userBusy, isMorningBrief: false
+        )
+        var gateQuiet = false
+        switch gate2 {
+        case .pass:
+            break
+        case .deferred(.quiet, _):
+            gateQuiet = true
+        case .deferred(let reason, _):
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .deferred,
+                why: "gate.\(reason.rawValue)"
+            )
+            return
+        case .silent(let reason):
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .silent,
+                why: "gate.\(reason.rawValue)"
+            )
+            return
+        }
+        let quietOnly = gateQuiet
+
+        guard let runner else {
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .silent, why: "runner_missing"
+            )
+            return
+        }
+
+        let turn = await writer.newTurnID()
+        let wakeID = idGen.entityID(prefix: "wk_")
+        let fireEvent: LedgerEvent
+        do {
+            fireEvent = try await writer.appendWake(
+                WakePayload(
+                    op: "fire", id: wakeID, prospectiveID: prospect.id,
+                    source: "prospective_due", reason: "due"
+                ),
+                source: .prospectiveDue, turn: turn, originSeq: prospect.createdSeq
+            )
+            try projector.apply(fireEvent)
+        } catch {
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .silent, why: "write_failed"
+            )
+            return
+        }
+
+        let injection = WakeInjection(
+            path: .prospectiveDue, wakeID: wakeID, originSeq: prospect.createdSeq,
+            fireSeq: fireEvent.seq, because: prospect.title,
+            check: "", evidenceSeqs: prospect.sourceSeq > 0 ? [prospect.sourceSeq] : [],
+            quietOnly: quietOnly,
+            detail: "到期前瞻：\(prospect.title)"
+        )
+        let request = WakeRunRequest(
+            turn: turn, wakeID: wakeID, wakeSeq: fireEvent.seq,
+            kind: "proactive", channel: "wake", injection: injection
+        )
+        let outcome: WakeRunOutcome
+        do {
+            outcome = try await runner.runWake(request)
+        } catch {
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .silent, why: "error",
+                ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: fireEvent.seq
+            )
+            return
+        }
+
+        guard !outcome.evidenceRejected else {
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .silent, why: "gate.no_source",
+                ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: outcome.decisionSeq
+            )
+            return
+        }
+
+        // 交付：记 prospect(remind)（下个 tick 不再重复）；开口时另写 assistant_message（已由 runtime 写）
+        var remindSeq: Int64?
+        let payload = ProspectPayload(op: "remind", id: prospect.id).json
+        if let remind = try? await writer.append(
+            type: .prospect, source: .prospectiveDue, turn: turn,
+            originSeq: fireEvent.seq, payload: payload
+        ) {
+            try? projector.apply(remind)
+            remindSeq = remind.seq
+        }
+        if let assistantSeq = outcome.assistantSeq {
+            await usageMeter.record("proactive_speak")
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .acted,
+                why: "gate.all_pass", ms: elapsedMS(since: started),
+                wakeID: wakeID, ledgerSeq: assistantSeq
+            )
+        } else if gateQuiet {
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .silent, why: "gate.quiet",
+                ms: elapsedMS(since: started), wakeID: wakeID,
+                ledgerSeq: remindSeq ?? fireEvent.seq
+            )
+        } else {
+            ticks.append(
+                kind: .prospectiveDue, slot: slot, decision: .silent, why: "gate.all_pass",
+                ms: elapsedMS(since: started), wakeID: wakeID,
+                ledgerSeq: remindSeq ?? fireEvent.seq
+            )
+        }
+    }
+
+    // MARK: - 合盖补账（P4.6 接 catchUpPlan）
 
     // MARK: - 醒来回合范围（P4.5 用）
 
