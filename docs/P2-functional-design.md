@@ -23,7 +23,7 @@
 
 **不做**（归后面阶段，接口先留）：
 - 7 个修订工具的入口、确认卡、自动修订 `style.note` + `procedural.learn` 合计 ≤ 3 条 / ISO 周、`question.ask` 与 `ask` 合计 ≤ 2 次 / 天预算、7 天提案过期扫描、5 条漂移探针 → P6（设计已落盘：`docs/P6-functional-design.md` §5–§7；P2 只写 `growth(propose)`、只读 `freeze/unfreeze`、只折 `apply/reject` 的投影效果）。
-- `onboarding` 六题 / 关系初始 / 第一封信 → P6（设计见 `docs/P6-functional-design.md` §4；关系初始 L2 落缓变层 `Narrative.profile` 的 `## 关系初始`，P2 无 onboarding 时输出不变）。
+- `onboarding` 七题 / 关系初始 / 第一封信 → P6（设计见 `docs/P6-functional-design.md` §4；关系初始 L2 落缓变层 `Narrative.profile` 的 `## 关系初始`，P2 无 onboarding 时输出不变）。
 - `wake` / `decision` / 心跳 / `ticks.jsonl` 侧账 / 定时器 → P4（P2 的夜间触发是 boot + 回合后的时间判定，不是定时器；P4 接管后只换调用点）。
 - 工具 / 审批 / 三道门 → P3；回看 / 叙事层 UI / 朋友抽屉 / 承诺卡 / 状态页 / `mangozctl scrub` 硬删账本行 → P5（已全部落地）；SSE 流式 → P3；ASR / 图片 / `blobs/` / 多模态 content → P2a；按场景切模型 / 思考强度（设置窗，MiniMax 官方三只）→ P2b（`docs/P2b-functional-design.md`）。
 
@@ -311,7 +311,7 @@ public struct RecallHit {
 - **召回查询是 OR 不是整句短语**：对 `[S §04]` 示例的细化（见 §8.3）；单句里「什么」「我」这类高频 bigram 会带进噪音候选，靠 bm25 + weight + recency + top 8 兜；dogfood 第一周按真实问法调（必要时加停用 bigram 表）。
 - **默认值先按推荐落盘**（都可调，改就是新默认）：切段 2 小时 / 15 条、情景 1–5 条、提案 ≤ 3 条、recency 半衰 30 天、画像上限 20/5/10/10 与 2000 token、抽检 3 条、`nightly` 23:30。来源：`[M §09]` 的未定项本轮全部取默认。
 - **`growth(apply/reject)` 的投影效果在 P2 定死**，P6 的工具 / 确认卡 / 预算 / 7 天过期只负责产出事件（`reject(reason:"expired")` → status `expired`）；P6 已按此定稿（`docs/P6-functional-design.md` §5 / §8.3，payload 形状不变，仅工具 args 增可选 `conf` / `origin`）；若要改 args 形状，改 `Projector` 一处 + 测试，payload 只增不改。
-- **`people` 锚**：P2 只由 `growth(apply: relationship.propose)` 建；P6 的 `relationship.propose` 确认卡与 P5 朋友读模型接同一张表（onboarding 六题不含朋友；见 `docs/P6-functional-design.md` §4.2 / §5.3）。
+- **`people` 锚**：P2 只由 `growth(apply: relationship.propose)` 建；P6 的 `relationship.propose` 确认卡与 P5 朋友读模型接同一张表（onboarding 七题不含朋友；见 `docs/P6-functional-design.md` §4.2 / §5.3）。
 - **夜间触发不是定时器**：P2 只在 boot + 回合结束时用时间判定补跑/触发；P4.7 的 `day_rhythm·night` 已接管调用点（`WakeLoop` + boot `reconcile`），`NightlyOrganizer` 接口不动；`ticks` 轮转与侧账归 P4（已落）。
 - **抽检依赖快照**：`snapshots/` 30 天 / 200 份裁剪下当天快照一定在；若被手动删 → 计入 `snapshot_missing` 不失败整晚。判分本身用 Flash，失败按第 5 步失败走 `nightly(failed)`。
 - **`recall_fts` 不加列**：evidence / 状态靠回表推（`messages.role`、`facts.origin/status`），FTS 行不随状态删；孤儿行只增不减（除 delete/scrub），查询侧丢弃。

@@ -80,7 +80,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 ### D5 · 人格四层 + 自我叙事六层；成长只走 7 个修订工具
 
 - **结论**：
-  - 人格：L0 宪法（9 条，不可改；第 9 条「说人话：窄窗聊天，不是写文档」）/ L1 出厂人格（名字、底色、说话（像发消息、默认一两句）、脾气、禁语；不可改）/ L2 关系初始（onboarding 6 题，可跳过，随时可改）/ L3 成长层（只能走修订工具）。L0 / L1 是带版本的只读 spec 文件，启动校验 sha256，对不上不启动。`[P §00–§04]`
+  - 人格：L0 宪法（9 条，不可改；第 9 条「说人话：窄窗聊天，不是写文档」）/ L1 出厂人格（名字、底色、说话（像发消息、默认一两句）、脾气、禁语；不可改）/ L2 关系初始（onboarding 7 题，可跳过，随时可改）/ L3 成长层（只能走修订工具）。L0 / L1 是带版本的只读 spec 文件，启动校验 sha256，对不上不启动。`[P §00–§04]`
   - 叙事六层：用户模型 `facts(about='self')`、情景 `messages + episodes`、程序 `procedures`、前瞻 `prospects`、工作（只在内存，回合结束丢）、原始档案 `ledger-*.jsonl`。每条投影带 `source_type / source_ref(seq) / observed_at`；`inference` 权重 0.4 且标注、永不自动升格；**她自己说过的话不算证据**。`[M §00][N §05]`
   - 修订工具 7 个：自动——`style.note`（必带 evidence）、`procedural.learn`（两者合计 ≤ 3 条 / ISO 周）、`question.ask`（与 `ask` 合计 ≤ 2 次 / 天）；需你确认——`prospective.add`、`relationship.propose`、`user_model.propose`；你随时——`growth.freeze`。夜间整理每晚最多 3 条提案、每条 ≥ 1 个 evidence seq。`[P §04][M §05]`（契约与预算口径见 `docs/P6-functional-design.md` §5–§6）
   - 遗忘三档：降权（`weight = 0.3`）/ 失效（`status = 'expired'`）/ 硬删（scrub）。承诺不衰减、到期才触发；5 条漂移探针每周跑，挂 2 个 → 自动冻结成长（可随时解冻；`docs/P6-functional-design.md` §7）。`[M §06][P §05]`
@@ -137,7 +137,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图）+ `web.search` / `web.fetch` 走 DeepSeek 独立 API（可选 key，未配不发这两个 tools） | 让她查文件、跑只读命令；写先出卡、批准才做、留回执；说「画一张…」出确认卡（带单价）、批准后出图；配了 DeepSeek key 能搜网页、读网页正文 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复）；生图（两档请求体 / 两套错误体 / 不重试 / 落 blob 不留 base64）；WebToolsTests（DeepSeek 请求形状 / 未配 key 时 tools 16 项不含 web / 配了 18 项） |
 | **P4** | 唤醒与节律：WakeScheduler + 三道门 | 23:20 她自己醒来看 CI；白天有事才说；侧账一天 31 行 | 七条路全覆盖 + 负例（无主自唤醒被拒、第 6 次转确认卡）；模拟时钟走 24h：ticks 31 行、主账开口 ≤ 3、静默时段 0 开口 |
 | **P5** | 回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权 | 「今天」往下滚就是过去、点开回到 seq；承诺挂墙上；导出包带得走 | 折叠不改账（展开 = seq 原文）；scrub 单测（追加 forget + 重写卷换壳 + 清 FTS / snapshots，seq 空号保留）；导出 → 导回 roundtrip 一致；8 个状态页文案走查 |
-| **P6** | 成长与人格：onboarding + 7 修订工具 + 预算冻结 + 漂移探针 | 首启 6 题建关系（Day 1；全可跳过、随时可改）；她通过提案长出新习惯、你点头才生效（`docs/P6-functional-design.md` §1 十条验收） | 冻结后自动修订 / 夜间提案全停（假模型可验）；无 evidence 提案写不进；注册表 assert 无第 8 个修订入口；5 条探针各自能红、挂 2 自动冻结；7 天过期扫描 |
+| **P6** | 成长与人格：onboarding + 7 修订工具 + 预算冻结 + 漂移探针 | 首启 7 题建关系（Day 1；全可跳过、随时可改）；她通过提案长出新习惯、你点头才生效（`docs/P6-functional-design.md` §1 十条验收） | 冻结后自动修订 / 夜间提案全停（假模型可验）；无 evidence 提案写不进；注册表 assert 无第 8 个修订入口；5 条探针各自能红、挂 2 自动冻结；7 天过期扫描 |
 | **P7** | 对外与 dogfood：连接器（日历 + 邮件）+ 30 条回归集 + 四周闸门 | 日历 / 邮件读自动、写走审批卡 + 回执；五维周报；按 W1→W4 一周一闸门放能力 | W1 只读周（50 问、无源 0、有用 ≥60%）→ W2 影子周（误报 ≤1/天、夜间 0 打扰）→ W3 开口周（接受率 ≥80%、被静音 ≤1）→ W4 伸出去周（审批 ≥8/10、回执 100%、0 错误对外动作） |
 
 ### 排序理由（有立场）
@@ -179,7 +179,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | # | 问题 | 我的建议 | 影响 |
 |---|---|---|---|
 | Q1 | 32 工具的 `tools` 字段：每轮放满 32 `[R §00/§02]`，还是 20 常驻 + 12 按需 `[T §00]`？ | 按 T：每轮 20 个；12 个按需的只在 system「工具约定」里列名字 + 一句话，真要用时再取出进当次 tools。按需 12 个全是 external / irreversible / self 高风险，不常驻 schema 少误调 | P3 的形状（`ToolRegistry.specs` 返回什么） |
-| Q2 | onboarding 的第一笔账：`system(onboarding)` + 6 题答案，还是再加「第一封信」？ | 要：`system(onboarding)` 存答案，另以 `assistant_message(kind=letter)`「今天第一次见到你……」作她的第一行（新目录 `system(start)` 已占 seq 1，第一封信通常 seq 3；不为此改 P1 启动顺序——已按 `docs/P6-functional-design.md` Q2 收口）——她的 Day 1 得有一行属于自己 | P6 首启 |
+| Q2 | onboarding 的第一笔账：`system(onboarding)` + 7 题答案，还是再加「第一封信」？ | 要：`system(onboarding)` 存答案，另以 `assistant_message(kind=letter)`「今天第一次见到你……」作她的第一行（新目录 `system(start)` 已占 seq 1，第一封信通常 seq 3；不为此改 P1 启动顺序——已按 `docs/P6-functional-design.md` Q2 收口）——她的 Day 1 得有一行属于自己 | P6 首启 |
 | Q3 | 模型端点：raw 写 `api.minimax.io`，MangoX 的 `ProviderPresets.swift:88` 已是 `https://api.minimaxi.com/v1` | **基本关闭**：沿用 MangoX 的 `https://api.minimaxi.com/v1`（同站 key 已验证过 ASR / 生图）；只剩确认 MangoZ 用同一把 key | P1 真模型联调 |
 | Q4 | 最小系统版本？raw 未写 | macOS 14（跟 MangoY 一致） | P1 |
 | Q5 | 工程门禁沿用 MangoY P0 D8（`swift test` + `xcodebuild` + 手测，新断言先造红）？ | 直接沿用，加 `GoldenTests` | 全程 |

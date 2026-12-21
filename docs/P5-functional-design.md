@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P5（回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权）
 
-> 状态：设计草案 v1.1 · 2026-12-21 · **P5.1–P5.8 ✅（2026-12-21）**（基线 `v0.0.6` / `2427128`：P1–P4 已完成；P5.8 八页签改版文档与代码已对齐）；**2026-12-21：P6 设计草案落盘，P5「归 P6」口径按 `docs/P6-functional-design.md` 收口（解冻按钮 / 待审修订 / 确认卡 / `prospective.add` / `relationship.propose`；onboarding 六题不含朋友 / 承诺）**；**2026-12-21 手测修正：用户模型卡加「提权 / 确认」（最小方案复用 `correction`：推断 0.4 → `user_said` 1.0、已降权条恢复 1.0，无新事件 / 新 op）**
+> 状态：设计草案 v1.1 · 2026-12-21 · **P5.1–P5.8 ✅（2026-12-21）**（基线 `v0.0.6` / `2427128`：P1–P4 已完成；P5.8 八页签改版文档与代码已对齐）；**2026-12-21：P6 设计草案落盘，P5「归 P6」口径按 `docs/P6-functional-design.md` 收口（解冻按钮 / 待审修订 / 确认卡 / `prospective.add` / `relationship.propose`；onboarding 七题不含朋友 / 承诺）**；**2026-12-21 手测修正：用户模型卡加「提权 / 确认」（最小方案复用 `correction`：推断 0.4 → `user_said` 1.0、已降权条恢复 1.0，面板内二次确认 + 推断·已降权标签，无新事件 / 新 op）**
 > 前置：`docs/P0-functional-design.md` v1.4（D1 账本唯一真相 / D2 形态只留 S+M / D3 三层上下文 / D5 人格与叙事六层 / D6 七路三道门 / D9 工程纪律 / Q6 默认项）、`docs/P1-functional-design.md`（15 类事件信封、`messages` 投影、`AppPaths`）、`docs/P2-functional-design.md`（六层投影、`prospects` / `people` / `facts` / `episodes` / `procedures` / `forget` / `correction`、`NightlySchedule.lastFailed`）、`docs/P3-functional-design.md`（`ApprovalCenter` / `ToolFeed` / `MView` 卡壳 / 设置窗）、`docs/P4-functional-design.md`（`WakeScheduler` 七路 / `ticks.jsonl` / `wakes` 表 / `reconcile` / `WakeLoop`）。
 > 原始依据：`docs/raw/mangoz-lookback-relationship-v0.1.html`（v0.1 草案：回看三层折叠 / 承诺墙 4 规则 / 朋友抽屉 4 边界 / 8 个状态页 / 主权四件事）。出处别名同 P0 §7（`[L]` = 回看与关系层、`[N]` = 自我叙事、`[S]` = 存储、`[M]` = 记忆、`[W]` = 唤醒表、`[U]` = 原型）。
 
@@ -30,7 +30,7 @@
 
 **不做**（明确划界）：
 - **月报热力日历** → 不做（P0 Q6 默认，raw 自己也担心变成「她的业绩表」）；`LookbackFeed` 的日分组已留出以后加月视图的位置。
-- **朋友卡建档 / 从聊天自动提取人物 / 扫通讯录** → P6（`relationship.propose` 确认卡经 `growth(apply)` 新建 `people`；onboarding 六题不含朋友；P5 只读 `people` 表现有行）；「朋友卡本身是只读的」`[L §02]`。
+- **朋友卡建档 / 从聊天自动提取人物 / 扫通讯录** → P6（`relationship.propose` 确认卡经 `growth(apply)` 新建 `people`；onboarding 七题不含朋友；P5 只读 `people` 表现有行）；「朋友卡本身是只读的」`[L §02]`。
 - **新建承诺 / 修订提案确认卡**（`growth(propose)` 的 apply / reject UI）→ P6（`prospective.add` 等 6 个需确认工具 + 叙事层「用户模型」页待审面板；设计见 `docs/P6-functional-design.md` §5–§6、§9.4）；P5 只对已挂的前瞻做收口 / 改期 / 放弃；状态页「成长冻结」的解冻按钮也归 P6（`growth.freeze(false)` / 06 卡按钮；§6.2、§9.4），P5 只出文案与当前态。
 - **真连接器 / 授权过期真实来源** → P7；状态页 02 文案先定稿，触发态留占位（不放假按钮）。
 - **新窗口 / 新面板 / 系统通知 / 角标 / 声音**：叙事层是 M 的第二层（`layers` 按钮切换），不新开窗（设置里的 `NSSavePanel` 导出保存面板除外）。
@@ -136,12 +136,12 @@ public struct FeedRow: Equatable, Sendable {
 - `PeopleBoard.build(projector:config:)`：读 `people`（按 `created_seq` 升序）+ 每人 `facts WHERE about = person.id`（只 `status == 'active'`，按 `source_seq` 降序、`observed_at` 降序、`id` 升序）。
 - 人物卡：首字圆标、名字、`rel`、`privacy`（`private` →「私密」chip；`normal` 无）、`N 条`；操作「隐藏这个人」（`LookbackConfig.hidden_people += id`）。
 - 点开人物卡 = 他的「朋友圈」：关于他的 fact 时间线（`· 不吃辣（你说过 · seq 921 · 11-02）`）；`origin == inference` 行标「推断」且**不**标「你说过」；`tool_output` 标「查到」；空态「只知道名字，你还没细说」；每行可点开原文 `seq`；行尾菜单可「纠正… / 降权 / 失效 / 删除」（走 §7.2）。
-- 边界（`[L §02]`）：不主动加人（`people` 只由 P2 / P6 `relationship.propose` 批准后 `growth(apply)` 写——onboarding 六题不含朋友；P5 无新增入口，不扫通讯录）；不替你跟人说话（无 external 动作）；敏感默认私密（显示 `privacy`，不改）；推断不升格（只展示 `origin`，不改权重 / 状态）。
+- 边界（`[L §02]`）：不主动加人（`people` 只由 P2 / P6 `relationship.propose` 批准后 `growth(apply)` 写——onboarding 七题不含朋友；P5 无新增入口，不扫通讯录）；不替你跟人说话（无 external 动作）；敏感默认私密（显示 `privacy`，不改）；推断不升格（只展示 `origin`，不改权重 / 状态）。
 - 隐藏：`config.people_hidden == true` → 整个抽屉空态「朋友抽屉已隐藏」；`config.hidden_people` 内的人不显示（数据仍在、可恢复）；两者都不是删除。
 
 ### 5.3 朋友 / 承诺的边界
 
-- 承诺卡的新建（`prospective.add` 修订工具确认后经 `growth(apply)` 折出；P4 `wake.schedule` 顺手 `prospect(add)`）归 P6 / P4，onboarding 六题不含承诺；P5 只在承诺墙上完成 / 放弃 / 改期 / 批量放弃。
+- 承诺卡的新建（`prospective.add` 修订工具确认后经 `growth(apply)` 折出；P4 `wake.schedule` 顺手 `prospect(add)`）归 P6 / P4，onboarding 七题不含承诺；P5 只在承诺墙上完成 / 放弃 / 改期 / 批量放弃。
 - 人物本身不做改名 / 删卡 UI（P6 的 `relationship.propose` 确认卡管新建人与关系；不提供改名 / 改已有人的隐私入口）；人物事实可以走 §7.2 的纠正 / 降权 / 失效 / 删除。
 - `people` 表 `privacy` 列 P2 已建，P5 只读展示；P6 `relationship.propose` 可在新建时定 `privacy`（默认 `normal`），已有人的隐私修改不在 P6（7 工具已锁，无第 8 个入口）。
 
@@ -287,7 +287,7 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 - **状态**：保持 P5.6 8 张状态文案卡（标题 / 正文 / 下一步）+ 实时态右上「当前」chip（静默时段 / 成长冻结 / 24h 内拒绝 / 24h 内工具失败 / 本次启动合盖补账）；无自动态的不显示 chip。
 - **用户模型**（新；对齐原型）：小标题「她眼中的你」/ 副标「核心层 · 带来源 / 置信度」；数据 = `facts(about: "self")` 的 active 行，按 `source_seq DESC, observed_at DESC, id ASC`；卡面：
   - 正文 `statement`；meta 行 `来源 · MM-dd seq N` · `置信度 高 / 中 / 低` · 有效期标签；
-  - 置信度由 `weight` 推导：`≥ 0.9` 高、`≥ 0.5` 中、否则低；有效期标签由 `origin / weight` 推导：`weight < 0.5` →「已降权」、`inference` →「推断 · 待确认」、`user_said` 且高权重 →「长期有效」、其它 →「持续观察」；**不新增 schema 字段 / 不迁移**（schema 无 expires_at / confidence 列）；
+  - 置信度由 `weight` 推导：`≥ 0.9` 高、`≥ 0.5` 中、否则低；有效期标签由 `origin / weight` 推导：`weight < 0.5` →「已降权」、`inference` →「推断 · 待确认」、`user_said` 且高权重 →「长期有效」、其它 →「持续观察」；推断条被降权时显示「推断 · 已降权」（不丢 `inference` 来源）；**不新增 schema 字段 / 不迁移**（schema 无 expires_at / confidence 列）；
   - 操作直接铺在卡上：`纠正`（展开输入改 statement → `correction`）、`提权 / 确认`（`weight < 0.9 || origin != user_said` 时显示：仅「推断 · 待确认」条按钮叫「确认」，已降权 / 其它条叫「提权」，点击先出面板内确认卡（「确认这条推断？」/「提权这条记忆？」），确认后写同原文 `correction` → 新 fact `user_said` 1.0、旧条 `superseded`）、`降权`（确认 → `forget(demote)`）、`删除`（确认 → `forget(delete)`，文案说明只删记忆原文仍在账本）；复用 `LookbackActions` 与 `performLookback`；推断条被降权后标签显示「推断 · 已降权」（不把 `inference` 来源吃掉）；
   - 空态「还没形成关于你的画像」；页脚「每条都带来源、置信度、有效期；改的是叙事投影，原始档案只追加。」（数据要等 P6 确认 `growth(apply)` 才出现——`user_model.propose` 确认卡 / 夜间待审面板接受；P5 只读展示 + 动作；`docs/P6-functional-design.md` §5–§6）。
 - **情景**（新）：小标题「情景记忆」/ 副标「带时间 · 衰减快」；数据 = `Projector.episodes()`（`episodes` 表 `status='active'`，按 `created_seq DESC, id ASC`）；行 = 日期 `MM-dd` + 标题 `title` + meta `src seq from–to`（`from == to` 单个 seq）；点行展开 `body` 摘要；空态「还没有情景摘要（夜间整理后出现）」；页脚「事件原样留在原始档案；这里只放带时间、地点、人物的回忆。」（只读，当前无 UI 操作）。
@@ -376,7 +376,7 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 - **Q1 周记形态**：按 P0 Q6「周一单条」+ raw 建议走清晨通道——定成周一 08:00 的一条 `assistant_message(kind:"weekly")`，与清晨简报共用一次醒来（豁免本次 brief 冷却）；若你要「并进 brief 同一条」或「单独一个文案类型」，改 `handleMorning` 一处。
 - **Q2 周记要不要模型润色**：建议**不调模型**（纯读账模板，确定性、可单测、省成本、不编造）；要更像她说话可在 `WeeklyReport` 加一次 Flash 改写（须带 evidence）。
 - **Q3 月报热力**：建议 P5 不做（P0 Q6 默认）；`LookbackFeed` 日分组已为以后留位。
-- **Q4 朋友建档来源**：P5 只读现有 `people`（P2 / P6 `relationship.propose` 批准后 `growth(apply)` 建；onboarding 六题不含朋友）；建议不在 P5 做「聊到就自动建档」（raw 也建议留后面）。
+- **Q4 朋友建档来源**：P5 只读现有 `people`（P2 / P6 `relationship.propose` 批准后 `growth(apply)` 建；onboarding 七题不含朋友）；建议不在 P5 做「聊到就自动建档」（raw 也建议留后面）。
 - **Q5 硬删粒度**：建议只删点名 seq 的原行 + 其派生 fact / episode / procedure 的投影删除（不递归改派生事件 payload，避免多删）；要抹派生事件原文就把其 seq 也列上。若你要自动 `--cascade` 连带，另加开关。
 - **Q6 导出包格式**：建议单文件 gzip JSON `.mangozpack`（零依赖、明文、`gzip -dc` 可看）；不加密。要目录式 zip / 加密包再改。
 - **Q7 改期入口**：只给「1 小时后 / 今晚 21:00 / 明早 09:00 / 自定义 HH:mm」四个快捷 + 自定义；不对她说自然语言改期（P6 的 7 个修订工具已锁定、无改期入口，P6 只做新建 `prospective.add`；自然语言改期不在 P6，以后要再做需另开收口）。
