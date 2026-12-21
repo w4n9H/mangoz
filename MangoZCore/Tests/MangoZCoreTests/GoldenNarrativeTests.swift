@@ -322,4 +322,158 @@ final class GoldenNarrativeTests: XCTestCase {
         XCTAssertEqual(try reopened.messages().map(\.seq), [2])
         XCTAssertNotEqual(before["meta"], after["meta"])
     }
+
+    // MARK: - P6.2 Golden：onboarding / drift / growth 四 op（新用例，不改旧 golden）
+
+    private func p6Events() -> [LedgerEvent] {
+        let answers = OnboardingAnswers(
+            name: "小满", focus: "写代码", avoid: "家里的事",
+            quietStart: "23:30", quietEnd: "08:00", ritual: "周一早上的一句问候",
+            proactive: .balanced
+        )
+        let reportResults = (0..<5).map { index in
+            DriftProbeResult(
+                probe: String(format: "%02d", index + 1),
+                name: DriftProbes.probeNames[index],
+                status: "green", detail: "正常 \(index + 1)"
+            )
+        }
+        let report = DriftProbeReport(
+            week: "2026-W52",
+            windowStart: "2026-12-21T00:00:00.000+08:00",
+            windowEnd: "2026-12-28T00:00:00.000+08:00",
+            ranAt: "2026-12-21T08:00:00.000+08:00", results: reportResults
+        )
+        let styleArgs: JSONValue = .object(["trait": .string("说话"), "note": .string("先结论")])
+        let prospectArgs: JSONValue = .object(["kind": .string("promise"), "title": .string("回电话")])
+        let relArgs: JSONValue = .object(["name": .string("阿哲"), "rel": .string("朋友")])
+        let modelArgs: JSONValue = .object([
+            "topic": .string("咖啡"), "statement": .string("可能爱拿铁"), "origin": .string("inference"),
+        ])
+        var events: [LedgerEvent] = []
+        events.append(event(1, .system, .system, SystemPayload(op: "start").json))
+        events.append(event(2, .userMessage, .user, UserMessagePayload(text: "我爱拿铁", channel: "s").json))
+        events.append(event(3, .system, .onboarding, SystemPayload(
+            op: "onboarding", detail: "", key: "answers", value: answers.json
+        ).json))
+        events.append(event(4, .assistantMessage, .assistant, AssistantMessagePayload(
+            text: OnboardingFlow.firstLetter(answers), kind: "letter", ctxHash: "",
+            usage: nil, grounding: .object([
+                "recall_seqs": .array([]), "evidence_seqs": .array([]), "tool_seqs": .array([]),
+            ])
+        ).json))
+        events.append(event(5, .growth, .assistant, GrowthPayload(
+            op: "propose", tool: "style.note", proposalID: "gp_5", args: styleArgs, evidence: [2]
+        ).json))
+        events.append(event(6, .growth, .assistant, GrowthPayload(
+            op: "apply", tool: "style.note", proposalID: "gp_5", args: styleArgs, evidence: [2]
+        ).json))
+        events.append(event(7, .growth, .assistant, GrowthPayload(
+            op: "propose", tool: "prospective.add", proposalID: "gp_7", args: prospectArgs, evidence: [2]
+        ).json))
+        events.append(event(8, .growth, .user, GrowthPayload(
+            op: "apply", tool: "prospective.add", proposalID: "gp_7", args: prospectArgs, evidence: [2]
+        ).json))
+        events.append(event(9, .growth, .assistant, GrowthPayload(
+            op: "propose", tool: "relationship.propose", proposalID: "gp_9", args: relArgs, evidence: [2]
+        ).json))
+        events.append(event(10, .growth, .user, GrowthPayload(
+            op: "apply", tool: "relationship.propose", proposalID: "gp_9", args: relArgs, evidence: [2]
+        ).json))
+        events.append(event(11, .growth, .assistant, GrowthPayload(
+            op: "propose", tool: "user_model.propose", proposalID: "gp_11", args: modelArgs, evidence: [2]
+        ).json))
+        events.append(event(12, .growth, .user, GrowthPayload(
+            op: "apply", tool: "user_model.propose", proposalID: "gp_11", args: modelArgs, evidence: [2]
+        ).json))
+        events.append(event(13, .growth, .assistant, GrowthPayload(
+            op: "propose", tool: "style.note", proposalID: "gp_13", args: styleArgs, evidence: [2]
+        ).json))
+        events.append(event(14, .growth, .system, GrowthPayload(
+            op: "reject", tool: "style.note", proposalID: "gp_13", reason: "expired"
+        ).json))
+        events.append(event(15, .growth, .user, GrowthPayload(
+            op: "freeze", tool: "growth.freeze"
+        ).json))
+        events.append(event(16, .growth, .user, GrowthPayload(
+            op: "unfreeze", tool: "growth.freeze"
+        ).json))
+        events.append(event(17, .system, .system, SystemPayload(
+            op: "drift", detail: "", key: "probe", value: report.json
+        ).json))
+        events.append(event(18, .system, .system, SystemPayload(op: "stop").json))
+        return events
+    }
+
+    func testP62GoldenOnboardingDriftAndGrowthOpsMatchReplay() throws {
+        let events = p6Events()
+        let incremental = try Projector(databaseURL: dbURL)
+        for event in events { try incremental.apply(event) }
+        let incrementalDump = normalized(try incremental.tableDump())
+
+        let replay = try Projector(databaseURL: root.appending(path: "db/replay-p6.sqlite"))
+        try replay.rebuild(from: events, clock: FixedClock(fixedDate))
+        let replayDump = normalized(try replay.tableDump())
+        XCTAssertEqual(incrementalDump, replayDump, "P6 事件逐步 apply 与整库重放必须逐表逐行相等")
+        XCTAssertEqual(try incremental.lastSeq(), 18)
+
+        // onboarding：meta 存 canonical JSON，读回答案；第一封信保留 kind=letter
+        let answers = OnboardingAnswers(
+            name: "小满", focus: "写代码", avoid: "家里的事",
+            quietStart: "23:30", quietEnd: "08:00", ritual: "周一早上的一句问候",
+            proactive: .balanced
+        )
+        XCTAssertEqual(try incremental.metaValue("onboarding"), answers.canonicalJSON)
+        XCTAssertEqual(try incremental.onboardingAnswers(), answers)
+        XCTAssertEqual(try replay.onboardingAnswers(), answers)
+        let messages = try incremental.messages()
+        XCTAssertEqual(messages.map(\.seq), [2, 4])
+        XCTAssertEqual(messages.map(\.kind), ["chat", "letter"])
+        XCTAssertEqual(messages[1].text, OnboardingFlow.firstLetter(answers))
+
+        // drift：meta.drift 存 canonical JSON
+        let report = try XCTUnwrap(incremental.driftReport())
+        XCTAssertEqual(try incremental.metaValue("drift"), report.canonicalJSON)
+        XCTAssertEqual(try replay.driftReport(), report)
+        XCTAssertEqual(report.week, "2026-W52")
+        XCTAssertEqual(report.failed, 0)
+        XCTAssertEqual(report.skipped, 0)
+        let rawEvents = try incremental.readLocked { box in
+            try box.rows("SELECT ts, source, payload FROM events WHERE seq = 3;")
+        }
+        XCTAssertEqual(rawEvents.first?[1].stringValue, "onboarding")
+
+        // growth 四 op + 读模型
+        let proposals = try incremental.growthProposals()
+        XCTAssertEqual(proposals.map(\.id), ["gp_5", "gp_7", "gp_9", "gp_11", "gp_13"])
+        let byID = Dictionary(uniqueKeysWithValues: proposals.map { ($0.id, $0) })
+        XCTAssertEqual(byID["gp_5"]?.status, "accepted")
+        XCTAssertEqual(byID["gp_5"]?.decidedSeq, 6)
+        XCTAssertEqual(byID["gp_7"]?.status, "accepted")
+        XCTAssertEqual(byID["gp_7"]?.decidedSeq, 8)
+        XCTAssertEqual(byID["gp_9"]?.status, "accepted")
+        XCTAssertEqual(byID["gp_11"]?.status, "accepted")
+        XCTAssertEqual(byID["gp_13"]?.status, "expired")
+        XCTAssertEqual(byID["gp_13"]?.decidedSeq, 14)
+        XCTAssertEqual(byID["gp_13"]?.evidence, [2])
+        XCTAssertEqual(byID["gp_13"]?.tool, "style.note")
+        XCTAssertEqual(try replay.growthProposals(), proposals)
+
+        // 投影效果：f_6 style.note user_said 1.0 / f_12 inference 0.4；p_8 承诺；p_10 人物
+        let styleFact = try XCTUnwrap(incremental.fact(id: "f_6"))
+        XCTAssertEqual(styleFact.origin, "user_said")
+        XCTAssertEqual(styleFact.weight, 1.0, accuracy: 0.0001)
+        let inferredFact = try XCTUnwrap(incremental.fact(id: "f_12"))
+        XCTAssertEqual(inferredFact.origin, "inference")
+        XCTAssertEqual(inferredFact.weight, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(inferredFact.topic, "咖啡")
+        XCTAssertEqual(inferredFact.statement, "可能爱拿铁")
+        let prospect = try XCTUnwrap(incremental.prospects().first(where: { $0.id == "p_8" }))
+        XCTAssertEqual(prospect.title, "回电话")
+        XCTAssertEqual(prospect.status, "open")
+        let person = try XCTUnwrap(incremental.people().first(where: { $0.id == "p_10" }))
+        XCTAssertEqual(person.name, "阿哲")
+        XCTAssertEqual(person.rel, "朋友")
+        XCTAssertEqual(try incremental.procedures().count, 0)
+    }
 }

@@ -134,4 +134,128 @@ final class NarrativeTests: XCTestCase {
         XCTAssertEqual(factLines.count, 20)
         XCTAssertFalse(profile.contains(Narrative.truncatedMarker), "短行不超 2k 不截断")
     }
+
+    // MARK: - P6.2：关系初始（meta.onboarding）
+
+    private func onboarding(_ seq: Int64, answers: OnboardingAnswers) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(Int(seq) % 60), type: .system, source: .onboarding,
+            payload: SystemPayload(op: "onboarding", detail: "", key: "answers", value: answers.json).json
+        )
+    }
+
+    func testProfileIncludesRelationInitialSectionFirst() throws {
+        let answers = OnboardingAnswers(
+            name: "小满", focus: "写代码", avoid: "家里的事",
+            quietStart: "23:30", quietEnd: "08:00", ritual: "周一早上的一句问候",
+            proactive: .balanced
+        )
+        let events = [
+            system(1),
+            onboarding(2, answers: answers),
+            correction(3, topic: "咖啡", statement: "爱拿铁", sourceSeq: 2),
+        ]
+        let profile = try Narrative(projector: makeProjector(events)).profile()
+        XCTAssertEqual(profile, """
+        # 当前画像
+        ## 关系初始
+        - 称呼：小满
+        - 在忙：写代码
+        - 别碰的话题：家里的事
+        - 静默时段：23:30–08:00
+        - 第一个仪式：周一早上的一句问候
+        - 主动程度：适度（每天最多 3 次主动开口）
+        ## 关于你
+        - 咖啡：爱拿铁（user_said · seq 2 · 2026-12-18）
+        ## 挂着的承诺
+        （暂无）
+        ## 人物
+        （暂无）
+        ## 程序
+        （暂无）
+        """)
+    }
+
+    func testRelationInitialOmitsSkippedAndEmptyFieldsButKeepsQuietAndProactive() throws {
+        let allSkipped = OnboardingAnswers.allSkipped()
+        let skippedProfile = try Narrative(projector: makeProjector([
+            system(1), onboarding(2, answers: allSkipped),
+        ])).profile()
+        XCTAssertEqual(skippedProfile, """
+        # 当前画像
+        ## 关系初始
+        - 静默时段：23:30–08:00
+        - 主动程度：适度（每天最多 3 次主动开口）
+        ## 关于你
+        （暂无）
+        ## 挂着的承诺
+        （暂无）
+        ## 人物
+        （暂无）
+        ## 程序
+        （暂无）
+        """)
+
+        let partial = OnboardingAnswers(
+            name: "小满", quietStart: "22:00", quietEnd: "07:00",
+            proactive: .active, skipped: ["focus", "avoid", "ritual"]
+        )
+        let partialProfile = try Narrative(projector: makeProjector([
+            system(1), onboarding(2, answers: partial),
+        ])).profile()
+        XCTAssertTrue(partialProfile.contains("""
+        ## 关系初始
+        - 称呼：小满
+        - 静默时段：22:00–07:00
+        - 主动程度：积极（每天最多 5 次主动开口）
+        ## 关于你
+        """))
+        XCTAssertFalse(partialProfile.contains("在忙"))
+        XCTAssertFalse(partialProfile.contains("别碰的话题"))
+        XCTAssertFalse(partialProfile.contains("第一个仪式"))
+    }
+
+    func testRelationInitialUsesLatestOnboardingAndIgnoresInvalidMeta() throws {
+        let first = OnboardingAnswers(name: "小满", proactive: .quiet)
+        let second = OnboardingAnswers(name: "阿满", quietStart: "21:00", quietEnd: "06:00", proactive: .balanced)
+        let profile = try Narrative(projector: makeProjector([
+            system(1), onboarding(2, answers: first), onboarding(3, answers: second),
+        ])).profile()
+        XCTAssertTrue(profile.contains("- 称呼：阿满"))
+        XCTAssertTrue(profile.contains("- 静默时段：21:00–06:00"))
+        XCTAssertTrue(profile.contains("- 主动程度：适度（每天最多 3 次主动开口）"))
+        XCTAssertFalse(profile.contains("小满"))
+
+        let invalid = LedgerEvent(
+            seq: 2, ts: ts(0), type: .system, source: .onboarding,
+            payload: SystemPayload(op: "onboarding", detail: "", key: "answers", value: .string("broken")).json
+        )
+        let legacy = try Narrative(projector: makeProjector([system(1), invalid])).profile()
+        XCTAssertEqual(legacy, """
+        # 当前画像
+        ## 关于你
+        （暂无）
+        ## 挂着的承诺
+        （暂无）
+        ## 人物
+        （暂无）
+        ## 程序
+        （暂无）
+        """)
+    }
+
+    func testProfileTruncationKeepsRelationInitialAndDropsFactsFirst() throws {
+        let answers = OnboardingAnswers(name: "小满", focus: "写代码")
+        var events: [LedgerEvent] = [system(1), onboarding(2, answers: answers)]
+        let filler = String(repeating: "长", count: 500)
+        for index in 0..<30 {
+            events.append(correction(Int64(index + 3), topic: "话题\(index)", statement: "\(filler)\(index)", sourceSeq: 1))
+        }
+        let profile = try Narrative(projector: makeProjector(events)).profile()
+        XCTAssertTrue(profile.contains("## 关系初始"))
+        XCTAssertTrue(profile.contains("- 称呼：小满"))
+        XCTAssertTrue(profile.contains("- 在忙：写代码"))
+        XCTAssertTrue(profile.hasSuffix(Narrative.truncatedMarker))
+        XCTAssertLessThanOrEqual(Narrative.estimateTokens(profile), 2000)
+    }
 }

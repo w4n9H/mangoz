@@ -374,6 +374,26 @@ public final class Projector: @unchecked Sendable {
         return try box.scalar("SELECT value FROM meta WHERE key = ?;", [.text(key)]).stringValue
     }
 
+    /// 关系初始答案（读 `meta.onboarding`；缺失 / 损坏 → nil）。
+    public func onboardingAnswers() throws -> OnboardingAnswers? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let text = try box.scalar(
+            "SELECT value FROM meta WHERE key = 'onboarding';"
+        ).stringValue else { return nil }
+        return OnboardingAnswers.decode(canonicalJSON: text)
+    }
+
+    /// 最近一次漂移探针报告（读 `meta.drift`；缺失 / 损坏 → nil）。
+    public func driftReport() throws -> DriftProbeReport? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let text = try box.scalar(
+            "SELECT value FROM meta WHERE key = 'drift';"
+        ).stringValue else { return nil }
+        return DriftProbeReport.decode(canonicalJSON: text)
+    }
+
     /// 审批 / 问询卡（按 `requested_seq` 升序；UI / 测试只读它）。
     public func approvals() throws -> [ProjectedApproval] {
         lock.lock()
@@ -617,6 +637,41 @@ public final class Projector: @unchecked Sendable {
         }
     }
 
+    /// 成长提案表全量（按 `created_seq ASC`、`id ASC`；P6.2 读模型输入）。
+    public func growthProposals() throws -> [ProjectedGrowthProposal] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, tool, args, evidence, status, created_seq, decided_seq
+            FROM growth_proposals ORDER BY created_seq ASC, id ASC;
+            """).compactMap(Self.parseGrowthProposalRow)
+    }
+
+    /// 单条成长提案（按 id；找不到 nil）。
+    public func growthProposal(id: String) throws -> ProjectedGrowthProposal? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let row = try box.rows("""
+            SELECT id, tool, args, evidence, status, created_seq, decided_seq
+            FROM growth_proposals WHERE id = ?;
+            """, [.text(id)]).first else { return nil }
+        return Self.parseGrowthProposalRow(row)
+    }
+
+    private static func parseGrowthProposalRow(_ row: [SQLValue]) -> ProjectedGrowthProposal? {
+        guard let id = row[0].stringValue, let tool = row[1].stringValue,
+              let argsText = row[2].stringValue, let evidenceText = row[3].stringValue,
+              let status = row[4].stringValue, let createdSeq = row[5].intValue
+        else { return nil }
+        let decoder = JSONDecoder()
+        let args = (try? decoder.decode(JSONValue.self, from: Data(argsText.utf8))) ?? .object([:])
+        let evidence = (try? decoder.decode([Int64].self, from: Data(evidenceText.utf8))) ?? []
+        return ProjectedGrowthProposal(
+            id: id, tool: tool, args: args, evidence: evidence, status: status,
+            createdSeq: createdSeq, decidedSeq: row[6].intValue
+        )
+    }
+
     /// 事件表只读行（按 seq 升序；P5 卡片拿回执时间 / 放弃备注，不重读账本）。
     public func events() throws -> [ProjectedEvent] {
         lock.lock()
@@ -758,6 +813,14 @@ public final class Projector: @unchecked Sendable {
                 default:
                     break
                 }
+            } else if payload.op == "onboarding", payload.key == "answers",
+                      let value = payload.value, let answers = OnboardingAnswers(json: value) {
+                // P6：关系初始答案（非法值忽略、保留旧 meta；最新一条覆盖）
+                try setMetaLocked("onboarding", answers.canonicalJSON)
+            } else if payload.op == "drift", payload.key == "probe",
+                      let value = payload.value, let report = DriftProbeReport(json: value) {
+                // P6：漂移探针周报（非法值忽略、保留旧 meta）
+                try setMetaLocked("drift", report.canonicalJSON)
             }
         case .approval:
             try applyApproval(event)
@@ -924,9 +987,15 @@ public final class Projector: @unchecked Sendable {
                 statement = note.isEmpty ? topic : note
             }
             let id = "f_\(event.seq)"
+            // P6：`user_model.propose` 的 args.origin == "inference" → 低权重推断事实；
+            // 其余（style.note / user_said / 缺省 / 非法）沿用 P2 user_said 1.0。
+            let isInference = payload.tool == "user_model.propose"
+                && args["origin"]?.stringValue == "inference"
             try insertFact(
                 id: id, about: "self", topic: topic.isEmpty ? nil : topic,
-                statement: statement, origin: "user_said", weight: 1.0,
+                statement: statement,
+                origin: isInference ? "inference" : "user_said",
+                weight: isInference ? 0.4 : 1.0,
                 sourceSeq: sourceSeq ?? event.seq, observedAt: event.ts, updatedSeq: event.seq
             )
             try replaceFTS(

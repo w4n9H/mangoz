@@ -46,10 +46,11 @@ final class LedgerCodecTests: XCTestCase {
             "tool_call", "tool_result", "approval", "prospect", "growth", "correction",
             "forget", "episode", "nightly", "system",
         ])
-        XCTAssertEqual(EventSource.allCases.count, 11)
+        XCTAssertEqual(EventSource.allCases.count, 12)
         XCTAssertEqual(Set(EventSource.allCases.map(\.rawValue)), [
             "user", "assistant", "tool", "timer", "connector", "heartbeat",
             "rhythm", "nightly", "system", "prospective_due", "self_scheduled",
+            "onboarding",
         ])
         for (offset, type) in EventType.allCases.enumerated() {
             let event = LedgerEvent(
@@ -74,6 +75,27 @@ final class LedgerCodecTests: XCTestCase {
             XCTAssertThrowsError(try LedgerCodec.decodeLine(Data(line.utf8)), line)
             XCTAssertFalse(LedgerCodec.isValidLine(Data(line.utf8)), line)
         }
+    }
+
+    func testOnboardingSourceEventRoundTrip() throws {
+        let answers = OnboardingAnswers(
+            name: "小满", focus: "写代码", quietStart: "23:30", quietEnd: "08:00",
+            proactive: .balanced
+        )
+        let event = LedgerEvent(
+            seq: 2, ts: sampleTS, turn: nil, type: .system, source: .onboarding,
+            payload: SystemPayload(op: "onboarding", detail: "", key: "answers", value: answers.json).json
+        )
+        let line = try LedgerCodec.encodeLine(event)
+        let raw = try JSONSerialization.jsonObject(with: line) as? [String: Any]
+        XCTAssertEqual(raw?["source"] as? String, "onboarding")
+        XCTAssertEqual(raw?["type"] as? String, "system")
+        XCTAssertEqual(try LedgerCodec.decodeLine(line), event)
+        let decodedPayload = SystemPayload(json: try LedgerCodec.decodeLine(line).payload)
+        XCTAssertEqual(decodedPayload.op, "onboarding")
+        XCTAssertEqual(decodedPayload.detail, "")
+        XCTAssertEqual(decodedPayload.key, "answers")
+        XCTAssertEqual(decodedPayload.value.flatMap { OnboardingAnswers(json: $0) }, answers)
     }
 
     func testSystemPayloadLenientDecode() {

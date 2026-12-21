@@ -35,13 +35,18 @@ public struct Narrative: Sendable {
         let prospects = try openProspects(limit: limits.prospects)
         let people = try people(limit: limits.people)
         let procedures = try procedures(limit: limits.procedures)
+        let onboarding = try projector.onboardingAnswers()
 
         let factLines = facts.map(Self.renderFact)
         let prospectLines = prospects.map(Self.renderProspect)
         let peopleLines = people.map(Self.renderPerson)
         let procedureLines = procedures.map(Self.renderProcedure)
 
-        var sections: [(title: String, lines: [String])] = [
+        var sections: [(title: String, lines: [String])] = []
+        if let onboarding {
+            sections.append(("关系初始", Self.renderRelationInitial(onboarding)))
+        }
+        sections += [
             ("关于你", factLines),
             ("挂着的承诺", prospectLines),
             ("人物", peopleLines),
@@ -152,6 +157,27 @@ public struct Narrative: Sendable {
     }
 
     // MARK: - 渲染
+
+    /// 关系初始（P6 §4.4）：跳过 / 空字段不渲染；静默时段与主动程度总是渲染实际生效值。
+    static func renderRelationInitial(_ answers: OnboardingAnswers) -> [String] {
+        let skipped = Set(answers.skipped)
+        var lines: [String] = []
+        if let name = answers.name, !skipped.contains("name") {
+            lines.append("- 称呼：\(name)")
+        }
+        if let focus = answers.focus, !skipped.contains("focus") {
+            lines.append("- 在忙：\(focus)")
+        }
+        if let avoid = answers.avoid, !skipped.contains("avoid") {
+            lines.append("- 别碰的话题：\(avoid)")
+        }
+        lines.append("- 静默时段：\(answers.quietStart)–\(answers.quietEnd)")
+        if let ritual = answers.ritual, !skipped.contains("ritual") {
+            lines.append("- 第一个仪式：\(ritual)")
+        }
+        lines.append("- 主动程度：\(answers.proactive.label)（每天最多 \(answers.proactive.dailyProactiveLimit) 次主动开口）")
+        return lines
+    }
 
     static func renderFact(_ fact: FactLine) -> String {
         let body = (fact.topic?.isEmpty == false) ? "\(fact.topic!)：\(fact.statement)" : fact.statement

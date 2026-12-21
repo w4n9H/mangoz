@@ -572,4 +572,250 @@ final class ProjectionTests: XCTestCase {
         XCTAssertEqual(try final.lastSeq(), 3)
         XCTAssertEqual(try final.messages().map(\.seq), [2, 3])
     }
+
+    // MARK: - P6.2：onboarding / drift meta 与 growth 读模型
+
+    private func sampleDriftReport(ranAt: String = "2026-12-21T08:00:00.000+08:00") -> DriftProbeReport {
+        let results = (0..<5).map { index in
+            DriftProbeResult(
+                probe: String(format: "%02d", index + 1),
+                name: DriftProbes.probeNames[index],
+                status: "green", detail: "正常 \(index + 1)"
+            )
+        }
+        return DriftProbeReport(
+            week: "2026-W52",
+            windowStart: "2026-12-21T00:00:00.000+08:00",
+            windowEnd: "2026-12-28T00:00:00.000+08:00",
+            ranAt: ranAt, results: results
+        )
+    }
+
+    private func onboardingSystemEvent(_ seq: Int64, answers: OnboardingAnswers) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(seq), type: .system, source: .onboarding,
+            payload: SystemPayload(op: "onboarding", detail: "", key: "answers", value: answers.json).json
+        )
+    }
+
+    private func driftSystemEvent(_ seq: Int64, report: DriftProbeReport) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(seq), type: .system, source: .system,
+            payload: SystemPayload(op: "drift", detail: "", key: "probe", value: report.json).json
+        )
+    }
+
+    func testP62WriterAppendsOnboardingAndDriftReportEvents() async throws {
+        let log = makeLog()
+        let writer = makeWriter(log: log)
+        let start = try await writer.appendSystem(op: "start")
+        XCTAssertEqual(start.seq, 1)
+
+        let answers = OnboardingAnswers(
+            name: "小满", focus: "写代码", avoid: "家里的事",
+            quietStart: "23:30", quietEnd: "08:00", ritual: "周一早上的一句问候",
+            proactive: .balanced
+        )
+        let onboarding = try await writer.appendOnboarding(answers)
+        XCTAssertEqual(onboarding.seq, 2)
+        XCTAssertEqual(onboarding.type, .system)
+        XCTAssertEqual(onboarding.source, .onboarding)
+        XCTAssertNil(onboarding.turn)
+        let onboardingPayload = SystemPayload(json: onboarding.payload)
+        XCTAssertEqual(onboardingPayload.op, "onboarding")
+        XCTAssertEqual(onboardingPayload.detail, "")
+        XCTAssertEqual(onboardingPayload.key, "answers")
+        XCTAssertEqual(onboardingPayload.value, answers.json)
+
+        let report = sampleDriftReport()
+        let drift = try await writer.appendDriftReport(report)
+        XCTAssertEqual(drift.seq, 3)
+        XCTAssertEqual(drift.type, .system)
+        XCTAssertEqual(drift.source, .system)
+        let driftPayload = SystemPayload(json: drift.payload)
+        XCTAssertEqual(driftPayload.op, "drift")
+        XCTAssertEqual(driftPayload.detail, "")
+        XCTAssertEqual(driftPayload.key, "probe")
+        XCTAssertEqual(driftPayload.value, report.json)
+
+        let lines = try LedgerReader(log: log).readAll()
+        XCTAssertEqual(lines.map(\.seq), [1, 2, 3])
+        XCTAssertEqual(lines[1], onboarding)
+        XCTAssertEqual(lines[2], drift)
+    }
+
+    func testP62SystemOnboardingAndDriftFoldIntoMeta() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        XCTAssertNil(try projector.onboardingAnswers())
+        XCTAssertNil(try projector.driftReport())
+        XCTAssertNil(try projector.metaValue("onboarding"))
+        XCTAssertNil(try projector.metaValue("drift"))
+
+        let first = OnboardingAnswers(
+            name: "小满", focus: "写代码", avoid: "家里的事",
+            quietStart: "23:30", quietEnd: "08:00", ritual: "周一早上的一句问候",
+            proactive: .quiet
+        )
+        let second = OnboardingAnswers(
+            name: "阿满", quietStart: "22:00", quietEnd: "07:00",
+            proactive: .active, skipped: ["focus", "avoid", "ritual"]
+        )
+        let report = sampleDriftReport()
+        let invalidReport = DriftProbeReport(
+            week: "2026-W52",
+            windowStart: "2026-12-21T00:00:00.000+08:00",
+            windowEnd: "2026-12-28T00:00:00.000+08:00",
+            ranAt: "2026-12-22T08:00:00.000+08:00",
+            results: Array(report.results.prefix(4))
+        )
+        let events = [
+            systemEvent(1),
+            onboardingSystemEvent(2, answers: first),
+            // 编辑保存：最新一条覆盖 meta
+            onboardingSystemEvent(3, answers: second),
+            // 非法 onboarding / 错 key / 非对象 → 忽略，保留旧 meta
+            LedgerEvent(seq: 4, ts: ts(4), type: .system, source: .onboarding,
+                        payload: SystemPayload(op: "onboarding", detail: "", key: "answers",
+                                               value: .string("broken")).json),
+            LedgerEvent(seq: 5, ts: ts(5), type: .system, source: .onboarding,
+                        payload: SystemPayload(op: "onboarding", detail: "", key: "other",
+                                               value: first.json).json),
+            LedgerEvent(seq: 6, ts: ts(6), type: .system, source: .onboarding,
+                        payload: SystemPayload(op: "onboarding", detail: "", key: "answers").json),
+            driftSystemEvent(7, report: report),
+            // 4 行非法报告 / 错 key 忽略
+            driftSystemEvent(8, report: invalidReport),
+            LedgerEvent(seq: 9, ts: ts(9), type: .system, source: .system,
+                        payload: SystemPayload(op: "drift", detail: "", key: "other",
+                                               value: report.json).json),
+        ]
+        try projector.apply(events)
+
+        let onboardingText = try XCTUnwrap(projector.metaValue("onboarding"))
+        XCTAssertEqual(onboardingText, second.canonicalJSON)
+        XCTAssertEqual(try projector.onboardingAnswers(), second)
+        let driftText = try XCTUnwrap(projector.metaValue("drift"))
+        XCTAssertEqual(driftText, report.canonicalJSON)
+        XCTAssertEqual(try projector.driftReport(), report)
+
+        // 逐字节键序稳定（键排序、无多余空格）
+        XCTAssertTrue(onboardingText.hasPrefix(#"{"name":"阿满","proactive":"active","quiet_end":"07:00","quiet_start":"22:00""#))
+        XCTAssertTrue(driftText.hasPrefix(#"{"failed":0,"ran_at":"2026-12-21T08:00:00.000+08:00","results":[{"detail":"正常 1","name":"还会拒绝吗","probe":"01","status":"green"},"#))
+
+        // 重新打开仍是同一 meta
+        projector.close()
+        let reopened = try Projector(databaseURL: dbURL)
+        XCTAssertEqual(try reopened.onboardingAnswers(), second)
+        XCTAssertEqual(try reopened.driftReport(), report)
+    }
+
+    func testP62GrowthProposalsReadAPI() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        let styleArgs: JSONValue = .object(["trait": .string("说话"), "note": .string("先结论")])
+        let prospectArgs: JSONValue = .object(["kind": .string("promise"), "title": .string("回电话")])
+        let modelArgs: JSONValue = .object(["topic": .string("咖啡"), "statement": .string("可能爱拿铁"), "origin": .string("inference")])
+        func growth(_ seq: Int64, _ payload: GrowthPayload) -> LedgerEvent {
+            LedgerEvent(seq: seq, ts: ts(seq), type: .growth, source: .nightly, payload: payload.json)
+        }
+        let events = [
+            systemEvent(1),
+            growth(2, GrowthPayload(op: "propose", tool: "style.note", proposalID: "gp_2",
+                                    args: styleArgs, evidence: [1])),
+            growth(3, GrowthPayload(op: "propose", tool: "prospective.add", proposalID: "gp_3",
+                                    args: prospectArgs, evidence: [1, 2])),
+            growth(4, GrowthPayload(op: "apply", tool: "prospective.add", proposalID: "gp_3",
+                                    args: prospectArgs, evidence: [1, 2])),
+            growth(5, GrowthPayload(op: "propose", tool: "user_model.propose", proposalID: "gp_5",
+                                    args: modelArgs, evidence: [1])),
+            growth(6, GrowthPayload(op: "reject", tool: "user_model.propose", proposalID: "gp_5",
+                                    reason: "expired")),
+            growth(7, GrowthPayload(op: "propose", tool: "style.note", proposalID: "gp_7",
+                                    args: styleArgs, evidence: [1])),
+            growth(8, GrowthPayload(op: "reject", tool: "style.note", proposalID: "gp_7",
+                                    reason: "budget")),
+            growth(9, GrowthPayload(op: "propose", tool: "style.note", proposalID: "gp_9",
+                                    args: styleArgs, evidence: [1])),
+        ]
+        try projector.apply(events)
+
+        let proposals = try projector.growthProposals()
+        XCTAssertEqual(proposals.map(\.id), ["gp_2", "gp_3", "gp_5", "gp_7", "gp_9"])
+        XCTAssertEqual(proposals[0].tool, "style.note")
+        XCTAssertEqual(proposals[0].args, styleArgs)
+        XCTAssertEqual(proposals[0].evidence, [1])
+        XCTAssertEqual(proposals[0].status, "proposed")
+        XCTAssertEqual(proposals[0].createdSeq, 2)
+        XCTAssertNil(proposals[0].decidedSeq)
+
+        XCTAssertEqual(proposals[1].tool, "prospective.add")
+        XCTAssertEqual(proposals[1].args, prospectArgs)
+        XCTAssertEqual(proposals[1].evidence, [1, 2])
+        XCTAssertEqual(proposals[1].status, "accepted")
+        XCTAssertEqual(proposals[1].createdSeq, 3)
+        XCTAssertEqual(proposals[1].decidedSeq, 4)
+
+        XCTAssertEqual(proposals[2].status, "expired")
+        XCTAssertEqual(proposals[2].decidedSeq, 6)
+        XCTAssertEqual(proposals[3].status, "rejected")
+        XCTAssertEqual(proposals[3].decidedSeq, 8)
+        XCTAssertEqual(proposals[4].status, "proposed")
+        XCTAssertNil(proposals[4].decidedSeq)
+
+        XCTAssertEqual(try projector.growthProposal(id: "gp_5"), proposals[2])
+        XCTAssertEqual(try projector.growthProposal(id: "gp_9"), proposals[4])
+        XCTAssertNil(try projector.growthProposal(id: "missing"))
+    }
+
+    func testP62UserModelProposeOriginInferenceWeight() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        func growth(_ seq: Int64, tool: String, args: JSONValue) -> LedgerEvent {
+            LedgerEvent(seq: seq, ts: ts(seq), type: .growth, source: .assistant,
+                        payload: GrowthPayload(op: "apply", tool: tool, proposalID: "gp_\(seq)",
+                                               args: args, evidence: [1]).json)
+        }
+        let events = [
+            systemEvent(1),
+            growth(2, tool: "user_model.propose", args: .object([
+                "topic": .string("咖啡"), "statement": .string("可能爱拿铁"), "origin": .string("inference"),
+            ])),
+            growth(3, tool: "user_model.propose", args: .object([
+                "topic": .string("茶"), "statement": .string("爱喝龙井"),
+            ])),
+            growth(4, tool: "user_model.propose", args: .object([
+                "topic": .string("猫"), "statement": .string("养了猫"), "origin": .string("user_said"),
+            ])),
+            growth(5, tool: "style.note", args: .object([
+                "trait": .string("说话"), "note": .string("先结论"), "origin": .string("inference"),
+            ])),
+            growth(6, tool: "user_model.propose", args: .object([
+                "topic": .string("狗"), "statement": .string("怕狗"), "origin": .string("bogus"),
+            ])),
+        ]
+        try projector.apply(events)
+
+        let inference = try XCTUnwrap(projector.fact(id: "f_2"))
+        XCTAssertEqual(inference.topic, "咖啡")
+        XCTAssertEqual(inference.statement, "可能爱拿铁")
+        XCTAssertEqual(inference.origin, "inference")
+        XCTAssertEqual(inference.weight, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(inference.about, "self")
+
+        let defaultOrigin = try XCTUnwrap(projector.fact(id: "f_3"))
+        XCTAssertEqual(defaultOrigin.origin, "user_said")
+        XCTAssertEqual(defaultOrigin.weight, 1.0, accuracy: 0.0001)
+
+        let explicit = try XCTUnwrap(projector.fact(id: "f_4"))
+        XCTAssertEqual(explicit.origin, "user_said")
+        XCTAssertEqual(explicit.weight, 1.0, accuracy: 0.0001)
+
+        let style = try XCTUnwrap(projector.fact(id: "f_5"))
+        XCTAssertEqual(style.origin, "user_said")
+        XCTAssertEqual(style.weight, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(style.topic, "说话")
+        XCTAssertEqual(style.statement, "先结论")
+
+        let bogus = try XCTUnwrap(projector.fact(id: "f_6"))
+        XCTAssertEqual(bogus.origin, "user_said")
+        XCTAssertEqual(bogus.weight, 1.0, accuracy: 0.0001)
+    }
 }

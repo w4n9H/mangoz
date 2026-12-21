@@ -216,6 +216,30 @@ public actor LedgerWriter {
         )
     }
 
+    // MARK: P6 onboarding / 漂移探针
+
+    /// 写一条 `system(op:"onboarding", key:"answers", value:<OnboardingAnswers JSON>)`，来源 `.onboarding`。
+    @discardableResult
+    public func appendOnboarding(_ answers: OnboardingAnswers) throws -> LedgerEvent {
+        try append(
+            type: .system, source: .onboarding,
+            payload: SystemPayload(
+                op: "onboarding", detail: "", key: "answers", value: answers.json
+            ).json
+        )
+    }
+
+    /// 写一条 `system(op:"drift", key:"probe", value:<DriftProbeReport JSON>)`，来源 `.system`。
+    @discardableResult
+    public func appendDriftReport(_ report: DriftProbeReport) throws -> LedgerEvent {
+        try append(
+            type: .system, source: .system,
+            payload: SystemPayload(
+                op: "drift", detail: "", key: "probe", value: report.json
+            ).json
+        )
+    }
+
     @discardableResult
     public func appendProspect(
         op: String,

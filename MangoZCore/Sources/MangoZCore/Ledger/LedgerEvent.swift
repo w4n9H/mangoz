@@ -33,6 +33,8 @@ public enum EventSource: String, CaseIterable, Codable, Sendable {
     /// P4：到期前瞻 / 自定唤醒（编码与新 raw 值固定，旧 9 个值不变）
     case prospectiveDue = "prospective_due"
     case selfScheduled = "self_scheduled"
+    /// P6：关系初始答案（只用于 `system(op:"onboarding")`，首启 / 编辑）
+    case onboarding
 }
 
 /// 事件信封：固定 8 字段（`v`, `seq`, `ts`, `turn`, `type`, `source`, `origin_seq`, `payload`）。
