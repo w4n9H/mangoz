@@ -145,6 +145,11 @@ final class AppModel: ObservableObject {
     private var approvalCenter: ApprovalCenter?
     private var rootURL: URL?
     private var nightly: NightlyOrganizer?
+    /// P4.7：App 时钟 / 预算计 / 唤醒调度器 / 定时循环
+    private var clock: AppClock?
+    private var usageMeter: UsageMeter?
+    private var scheduler: WakeScheduler?
+    private var wakeLoop: WakeLoop?
     private var booted = false
     private var approvalRefreshTask: Task<Void, Never>?
     private var progressRefreshScheduled = false
@@ -231,7 +236,9 @@ final class AppModel: ObservableObject {
         } ?? AppPaths.defaultRoot
         rootURL = root
         do {
-            let session = try await AppSession.open(root: root)
+            let clock = AppClock()
+            self.clock = clock
+            let session = try await AppSession.open(root: root, clock: clock)
             self.session = session
             SpeechAssetPolicy.cleanupOnBoot(directory: AppPaths.speechCacheDirectory(root: root))
             let client = MiniMaxClient(apiKeyProvider: { MiniMaxKeychain.readAPIKey() })
@@ -245,9 +252,19 @@ final class AppModel: ObservableObject {
             #endif
             let center = ApprovalCenter(
                 writer: session.writer, reader: session.reader, projector: session.projector,
-                ttl: ttl
+                clock: clock, ttl: ttl
             )
             approvalCenter = center
+            // P4.7：预算计 + 调度器（先建调度器 → 执行器注入 → runtime 当 runner）
+            let meter = UsageMeter(clock: clock)
+            usageMeter = meter
+            let events = (try? session.reader.readAll()) ?? []
+            await hydrateUsageMeter(meter, events: events, now: clock.now())
+            let scheduler = WakeScheduler(
+                root: root, writer: session.writer, reader: session.reader,
+                projector: session.projector, clock: clock, usageMeter: meter
+            )
+            self.scheduler = scheduler
             // P3.8 抖动修复：正文增量不落地（不为主线程造任务）；思考增量在后台合并后再送主线程
             let coalescer = ReasoningCoalescer { [weak self] turn, steps in
                 Task { @MainActor [weak self] in
@@ -260,14 +277,34 @@ final class AppModel: ObservableObject {
                 }
             }
             reasoningCoalescer = coalescer
-            runtime = AgentRuntime(
+            let home = URL(fileURLWithPath: NSHomeDirectory())
+            let blobs = BlobStore(root: root)
+            let tools = ToolExecutor(
+                writer: session.writer,
+                reader: session.reader,
+                projector: session.projector,
+                clock: clock,
+                home: home,
+                workspaceRoots: WorkspaceConfig.load(projector: session.projector, home: home).roots,
+                deepSeekKeyProvider: { DeepSeekKeychain.readAPIKey() },
+                approvalTTL: ttl,
+                approvals: center,
+                usageMeter: meter,
+                blobs: blobs,
+                wakeScheduler: scheduler
+            )
+            let runtime = AgentRuntime(
                 root: root,
                 writer: session.writer,
                 projector: session.projector,
                 model: client,
+                clock: clock,
                 persona: persona,
                 recall: SQLiteRecallIndex(projector: session.projector),
+                tools: tools,
+                deepSeekKeyProvider: { DeepSeekKeychain.readAPIKey() },
                 approvalCenter: center,
+                usageMeter: meter,
                 onProgress: { [weak self] event in
                     switch event {
                     case .textDelta:
@@ -287,13 +324,20 @@ final class AppModel: ObservableObject {
                     }
                 }
             )
-            nightly = NightlyOrganizer(
+            self.runtime = runtime
+            let nightly = NightlyOrganizer(
                 root: root,
                 writer: session.writer,
                 reader: session.reader,
                 projector: session.projector,
-                model: client
+                model: client,
+                clock: clock
             )
+            self.nightly = nightly
+            let judge = ModelWakeJudge(model: client, projector: session.projector, timeZone: .current)
+            await scheduler.attachRunner(runtime)
+            await scheduler.attachJudge(judge)
+            await scheduler.attachNightly(nightly)
             // P3.7：启动补过期（合盖 / 退出期间到期的卡）+ 周期扫描 60 s
             _ = try? await center.reconcileExpired()
             await center.startExpiryTimer()
@@ -302,6 +346,7 @@ final class AppModel: ObservableObject {
             status = keyMissing() ? .missingKey : .idle
             startApprovalRefreshTimer()
             scheduleNightlyAfterBoot()
+            startWakeLoop()
             return .ready
         } catch let error as InstanceLockError {
             if case .alreadyLocked = error {
@@ -317,47 +362,86 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 启动后触发夜间整理（P2 §8.5）：DEBUG 下 `MANGOZ_RUN_NIGHTLY=1` 强制对 dueDay（否则今天）跑一次。
-    private func scheduleNightlyAfterBoot() {
-        #if DEBUG
-        let force = ProcessInfo.processInfo.environment["MANGOZ_RUN_NIGHTLY"] == "1"
-        #else
-        let force = false
-        #endif
-        Task { [weak self] in
-            guard let self, let session = self.session, let nightly = self.nightly else { return }
-            if force {
-                let now = Date()
-                let events = (try? session.reader.readAll()) ?? []
-                let day = NightlySchedule.dueDay(now: now, events: events)
-                    ?? NightlySchedule.today(now: now)
-                let outcome = await nightly.run(day: day, force: true)
-                if case .failed(let reason) = outcome.status {
-                    NSLog("MangoZ nightly failed: \(reason)")
-                }
-            } else {
-                let outcome = await nightly.runIfDue()
-                if case .failed(let reason) = outcome.status {
-                    NSLog("MangoZ nightly failed: \(reason)")
-                }
-            }
+    /// P4.7：启动后建立定时循环（`WakeLoop`）——先 `reconcile` 一次补账（原 boot 夜间整理改由调度器 night 路径驱动）。
+    private func startWakeLoop() {
+        guard let scheduler, let clock else { return }
+        let loop = wakeLoop ?? WakeLoop()
+        wakeLoop = loop
+        loop.start(scheduler: scheduler, clock: clock) { [weak self] in
+            self?.pumpAfterWake()
         }
     }
 
-    /// 回合成功结束且不处于写状态时异步触发（失败只 NSLog，不吞回执）。
-    private func scheduleNightlyIfDue() {
-        guard nightly != nil else { return }
+    /// 仅 DEBUG 手测 `MANGOZ_RUN_NIGHTLY=1` 强制跑一次（正常夜间由调度器 `.dayRhythmNight` + boot 补账承担）。
+    private func scheduleNightlyAfterBoot() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["MANGOZ_RUN_NIGHTLY"] == "1" else { return }
         Task { [weak self] in
-            guard let self, let nightly = self.nightly else { return }
-            let outcome = await nightly.runIfDue()
+            guard let self, let session = self.session, let nightly = self.nightly else { return }
+            let now = self.clock?.now() ?? Date()
+            let events = (try? session.reader.readAll()) ?? []
+            let day = NightlySchedule.dueDay(now: now, events: events)
+                ?? NightlySchedule.today(now: now)
+            let outcome = await nightly.run(day: day, force: true)
             if case .failed(let reason) = outcome.status {
                 NSLog("MangoZ nightly failed: \(reason)")
             }
+            self.pumpAfterWake()
         }
+        #endif
+    }
+
+    /// 每次调度器 `tick` / `reconcile` 后：有新事件才重读投影刷新 M 消息 / S `lastReply`。
+    private func pumpAfterWake() {
+        guard let session else { return }
+        let events = (try? session.reader.readAll()) ?? []
+        guard events.last?.seq != feedEvents.last?.seq else { return }
+        refreshFromProjection()
+    }
+
+    /// 用户回合结束：恢复可调度、立刻 tick 一次让被让位的醒来补上，再刷新投影。
+    private func releaseUserTurn() {
+        guard let scheduler, let clock else { return }
+        Task { @MainActor [weak self] in
+            await scheduler.endUserTurn()
+            await scheduler.tick(now: clock.now())
+            self?.pumpAfterWake()
+        }
+    }
+
+    /// 启动从主账回填当日 P4 预算（`self_wake` / 主动开口 / 清晨简报），重启不重置。
+    private func hydrateUsageMeter(_ meter: UsageMeter, events: [LedgerEvent], now: Date) async {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        var selfWake = 0
+        var proactive = 0
+        var brief = 0
+        for event in events {
+            guard let ts = Timestamp.parse(event.ts),
+                  calendar.isDate(ts, inSameDayAs: now) else { continue }
+            if event.type == .wake {
+                if WakePayload(json: event.payload).op == "schedule" { selfWake += 1 }
+            } else if event.type == .assistantMessage {
+                let kind = AssistantMessagePayload(json: event.payload).kind
+                if kind == "proactive" {
+                    proactive += 1
+                } else if kind == "brief" {
+                    proactive += 1
+                    brief += 1
+                }
+            }
+        }
+        if selfWake > 0 { await meter.hydrate(kind: "self_wake", used: selfWake) }
+        if proactive > 0 { await meter.hydrate(kind: "proactive_speak", used: proactive) }
+        if brief > 0 { await meter.hydrate(kind: "morning_brief", used: brief) }
     }
 
     /// 正常退出：停定时器、追加 system(stop)、关库、放锁。
     func shutdown() async {
+        await wakeLoop?.stop()
+        wakeLoop = nil
+        scheduler = nil
+        usageMeter = nil
         approvalRefreshTask?.cancel()
         approvalRefreshTask = nil
         if let approvalCenter {
@@ -423,6 +507,11 @@ final class AppModel: ObservableObject {
             status = .missingKey
             return false
         }
+        // P4.7：用户优先——让位（正在跑的醒来回合取消）+ 重置心跳退避
+        if let scheduler {
+            await scheduler.yieldToUser()
+            await scheduler.noteUserActivity(now: clock?.now())
+        }
         status = .writing
         sendAppended = false
         // P3.8：新回合开始，清掉上一回合的实时计数 / 思考原文（思考原文只在内存、下一回合即无）
@@ -443,27 +532,31 @@ final class AppModel: ObservableObject {
             hasStoredKey = true
             status = .idle
             refreshFromProjection()
-            scheduleNightlyIfDue()
+            releaseUserTurn()
             return true
         } catch let error as AgentRuntimeError {
             if error == .cancelled {
                 // 用户点了停止：账本只留到已落的事件，状态回 idle，不显示 failed
                 status = .idle
                 refreshFromProjection()
+                releaseUserTurn()
                 return sendAppended
             }
             status = .failed(error.description)
             refreshFromProjection()
+            releaseUserTurn()
             return false
         } catch let error as ModelClientError {
             if error == .missingKey { hasStoredKey = false }
             if case .unauthorized = error { keyRejected = true }
             status = error == .missingKey ? .missingKey : .failed(error.shortReason)
             refreshFromProjection()
+            releaseUserTurn()
             return false
         } catch {
             status = .failed(Self.shortReason(error))
             refreshFromProjection()
+            releaseUserTurn()
             return false
         }
     }
@@ -484,6 +577,11 @@ final class AppModel: ObservableObject {
     func approve(_ approvalID: String) {
         guard let center = approvalCenter else { return }
         Task { @MainActor in
+            if let scheduler {
+                await scheduler.yieldToUser()
+                await scheduler.noteUserActivity(now: self.clock?.now())
+            }
+            defer { self.releaseUserTurn() }
             do {
                 _ = try await center.approve(approvalID)
                 refreshFromProjection()
@@ -500,7 +598,6 @@ final class AppModel: ObservableObject {
                 hasStoredKey = true
                 status = .idle
                 refreshFromProjection()
-                scheduleNightlyIfDue()
             } catch let error as AgentRuntimeError {
                 status = error == .cancelled ? .idle : .failed(error.description)
                 refreshFromProjection()
@@ -523,6 +620,7 @@ final class AppModel: ObservableObject {
     func reject(_ approvalID: String) {
         guard let center = approvalCenter else { return }
         Task { @MainActor in
+            await self.scheduler?.noteUserActivity(now: self.clock?.now())
             do {
                 _ = try await center.reject(approvalID)
             } catch let error as ApprovalCenterError {

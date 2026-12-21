@@ -2,7 +2,7 @@
 
 个人助理的原生 macOS 外壳（SwiftUI + AppKit）。三代关系：MangoX（AI 工作台）→ MangoY（画布 / 知识库）→ **MangoZ（常驻个人助理）**。
 
-当前阶段：**P2 + P2a + P2b 完成；P3.1 + P3.2 + P3.3 + P3.4 + P3.5 + P3.6 + P3.7 完成（工具契约骨架 + 真 key 探针；SSE 流式请求层；闸门 + 本地 / shell / 后台任务 / DeepSeek Web / 读自己工具 + 投影 v3；手写 200 步工具 loop + 取消 + 上下文装配 + `UsageMeter`；异步卡 Core：`ApprovalCenter` + `runApproved` + `ask` 问询卡 / 回答进上下文；生图执行体 `ImageGenTool`：两档两接口 / 不重试 / 解码验图 / `BlobStore.put` / 回执 + blob；UI 与收尾：`ToolFeed` + `AppModel` 接新 loop / 审批与问询卡操作 / 停止钮 / 设置窗 DeepSeek key + 生图 + 工作区、S「等你确认」行、M 工具折叠行 + 卡 + 生图缩略图 + 停止钮；P3.8 工作行 + 独立「工作账单」弹窗：M 每回合一行 `工作中...[思考 N 次][工具调用 M 次]`（结束 `做完了 ...`），点开独立窗看摘要 / 思考（按步折叠、点开才看原文、仅内存）/ 可滚动调用明细，不再内联工具行）**——叙事层（六层投影 + 召回 + 夜间整理）、输入补丁 P2a（语音转写进草稿 + 图片 blob 多模态理解）、请求补丁 P2b（按场景切模型 + 思考强度）；P3 = 工具注册表 + 手写 loop + 四档 effect 闸门 + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图），P3.1 已落 33 项目录（P3.1 静态启用 18 项；P3.3 起 web 2 项按 DeepSeek key 条件启用：16 / 18）与 `ToolRegistry.assert()` 启动校验。**2026-12-19 拍板：`web.search` / `web.fetch` 改走 DeepSeek 独立 Search & Fetch API，DeepSeek key 可选（Keychain `app.mangoz.deepseek / apiKey`，设置窗已录入）；未配则请求 `tools` 不带这两个工具（16 项），对话 / 生图 / 语音仍 MiniMax 主线不动（P3.3 已落 `DeepSeekKeychain` / `WebTools` 与条件启用，P3.7 已接设置窗）**。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`、`docs/P3-functional-design.md`，P0 见 `docs/P0-functional-design.md`；**P4 唤醒与节律设计稿已写：`docs/P4-functional-design.md`（设计草案 v1，P4.1 纯函数层已完成）**。
+当前阶段：**P2 + P2a + P2b 完成；P3.1 + P3.2 + P3.3 + P3.4 + P3.5 + P3.6 + P3.7 完成（工具契约骨架 + 真 key 探针；SSE 流式请求层；闸门 + 本地 / shell / 后台任务 / DeepSeek Web / 读自己工具 + 投影 v3；手写 200 步工具 loop + 取消 + 上下文装配 + `UsageMeter`；异步卡 Core：`ApprovalCenter` + `runApproved` + `ask` 问询卡 / 回答进上下文；生图执行体 `ImageGenTool`：两档两接口 / 不重试 / 解码验图 / `BlobStore.put` / 回执 + blob；UI 与收尾：`ToolFeed` + `AppModel` 接新 loop / 审批与问询卡操作 / 停止钮 / 设置窗 DeepSeek key + 生图 + 工作区、S「等你确认」行、M 工具折叠行 + 卡 + 生图缩略图 + 停止钮；P3.8 工作行 + 独立「工作账单」弹窗：M 每回合一行 `工作中...[思考 N 次][工具调用 M 次]`（结束 `做完了 ...`），点开独立窗看摘要 / 思考（按步折叠、点开才看原文、仅内存）/ 可滚动调用明细，不再内联工具行）**——叙事层（六层投影 + 召回 + 夜间整理）、输入补丁 P2a（语音转写进草稿 + 图片 blob 多模态理解）、请求补丁 P2b（按场景切模型 + 思考强度）；P3 = 工具注册表 + 手写 loop + 四档 effect 闸门 + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图），P3.1 已落 33 项目录（P3.1 静态启用 18 项；P3.3 起 web 2 项按 DeepSeek key 条件启用：16 / 18）与 `ToolRegistry.assert()` 启动校验。**2026-12-19 拍板：`web.search` / `web.fetch` 改走 DeepSeek 独立 Search & Fetch API，DeepSeek key 可选（Keychain `app.mangoz.deepseek / apiKey`，设置窗已录入）；未配则请求 `tools` 不带这两个工具（16 项），对话 / 生图 / 语音仍 MiniMax 主线不动（P3.3 已落 `DeepSeekKeychain` / `WebTools` 与条件启用，P3.7 已接设置窗）**。详细规格见 `docs/P1-functional-design.md`、`docs/P2-functional-design.md`、`docs/P2a-functional-design.md`、`docs/P2b-functional-design.md`、`docs/P3-functional-design.md`，P0 见 `docs/P0-functional-design.md`；**P4 唤醒与节律已完成（`docs/P4-functional-design.md` 设计草案 v1 · P4.1–P4.7 全部 ✅）**。**P4 增量**：七条唤醒路径 + 三道门（`WakeGate`）/ 自定唤醒 `wake.schedule`（5 次/天、单目标 ≤3、退避 1×/3×/6×、第 6 次审批卡、醒来回合只读）/ 心跳 31 格与退避 + 清晨简报 + 夜间整理接管 + 合盖补账 / 侧账 `ledger/ticks.jsonl`（7 天 / 2 MB 裁旧、可丢）/ App `WakeLoop` 接线（boot `reconcile`、用户优先让位、DEBUG `MANGOZ_CLOCK_OFFSET` / `MANGOZ_WAKE_TICK`）。
 
 ## 构建与门禁
 
@@ -22,7 +22,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **热键**：`⌥Space` 唤出 / 收起（M 开 → 收 M；S 开 → 收 S；都没开 → 弹 S）。
 - **设置窗**：菜单栏图标右键「设置…」（⌘,），或点 S 的「还没配 key（打开设置…）」；录入 MiniMax API key 存 Keychain，状态行「已配 / 未配 / 校验失败」；P3.7 起下方还有「DeepSeek API key（可选 · 联网搜索 / 读网页）」（保存 / 清除 / 已配未配状态，只进钥匙串）、「生图」档位（最快 `image-01` / 最好 H3，写 `meta.image`）、「工作区」根列表（× 移除 / NSOpenPanel 加入，写 `meta.workspace`，可 0 个）与「模型与思考」三场景下拉。
 - **运行时**：启动顺序 锁 → 修坏尾（`logs/ledger-corrupt-*`）→ 取号 → `system(start)` → 追平 SQLite 投影 → UI；退出写 `system(stop)`；第二个实例启动只激活旧实例、不写账。
-- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串（两把 key 合并存一条 `app.mangoz.vault / v1`，JSON 逻辑键 `minimax` / `deepseek`，每次重新编译只授权一次；老版本 `app.mangoz.minimax / apiKey`、`app.mangoz.deepseek / apiKey` 只作一次性迁移读取），不进账本 / 日志 / 快照。
+- **数据目录**：`~/.mangoz/`（`ledger/ledger-*.jsonl`、`ledger/ticks.jsonl` 侧账（P4，7 天 / 2 MB 裁旧、可丢）、`db/mangoz.sqlite`、`snapshots/*.json.gz`、`blobs/<sha256>` 原图、`cache/speech/` 临时录音、`logs/`）；API key 只在系统钥匙串（两把 key 合并存一条 `app.mangoz.vault / v1`，JSON 逻辑键 `minimax` / `deepseek`，每次重新编译只授权一次；老版本 `app.mangoz.minimax / apiKey`、`app.mangoz.deepseek / apiKey` 只作一次性迁移读取），不进账本 / 日志 / 快照。
 - **失败口径**：无 key 不落账；网络 / 401 / 429 / 5xx / 超时 / 空回复不写 `assistant_message`，状态行显示短因、草稿保留。
 
 ## 已实现（P2 增量）
@@ -47,6 +47,15 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **夜间整理**：三次调用（情景 / 提案 / 抽检）按 `routes.nightly`，一次运行内共用同一档；单回合按 `routes.chat`。
 - **快照**：`SnapshotDocument` 加 `thinking` / `request_params`（与请求体同源，不含 key），`model` 写实际请求 id；旧快照缺字段照常读；旧快照无新键不重写。
 - **手测范围**：设置窗三场景下拉切换 / 配置事件落账 / `meta.models` / 重启回读 / 思考档回落已用 DEBUG 包实机点验；GUI 真发请求与 401/无 key 交互沿用 P1/P2a 路径未重测。
+
+## 已实现（P4 增量）
+
+- **唤醒与节律**：`WakeScheduler`（actor，Core 内无 Timer）：七条路（user_message / connector_event / prospective_due / self_scheduled / day_rhythm_morning / heartbeat / day_rhythm_night）按优先级合并；三道门（门 1 有事吗 / 门 2 能说吗：静默 23:30–08:00、刚聊过 1h、主动开口 3 次/天、清晨简报 1 份/天、用户优先让位；门 3 说得出处吗）。
+- **自定唤醒 `wake.schedule`**：`after`/`at` 解析、`prospective_id`/`title` 二选一、单目标连续 ≤3、退避 1×/3×/6×、默认 `expire_at` +3h、每天 5 次（第 6 次出审批卡，批准后按 `approvalID` 幂等建一次）；醒来回合只读（只放行 read 档 + `wake.schedule`，写类工具直接拒），开口前过门 3，quiet 只写 `wake(result)`。
+- **心跳 / 清晨 / 夜间**：心跳 08:00–23:00 每 30 min 31 格（08:00 与清晨合并）→ 纯函数预筛 → `routes.heartbeat` 判定 `{matter, items}` → 有事合并一次醒来；连续静默退避 30m→1h→2h，用户开口重置；清晨简报 1 份/天（待办 / 昨夜提案 / 待确认卡，静态时段到期 urgent ≤1 条/天）；夜间整理仍由 `NightlyOrganizer` 六步（幂等）承接；合盖补账：到期必补、过期 / 错过的自定只追一次、错过多心跳合并 1 行、连接器保留队列、夜间按 `dueDay` 补跑。
+- **侧账与投影**：`~/.mangoz/ledger/ticks.jsonl`（每格一行、只服务成本账与调试、不带原文 / 隐私正文；7 天 / 2 MB 裁旧、坏行跳过、写失败不阻断、删掉可从主账恢复）；投影 schema v4 新增 `wakes` 表；连接器注入接口 `enqueueConnectorEvent` + `ModelWakeJudge`（`ConnectorEvent` 相关度 / 心跳判定）。
+- **App 接线**：启动 `WakeLoop`（先 `reconcile` 补账，再按 `nextFireDate` 睡 ≤60 s；DEBUG `MANGOZ_WAKE_TICK=1` 加速、`MANGOZ_CLOCK_OFFSET=<秒>` 拨表）；`AppModel.send` / `approve` 先让位（取消在跑醒来回合）并重置退避，回合结束恢复调度；`reject` 记用户活动；主动消息走现有投影刷新 M 气泡 / S 最近一句（不弹通知 / 不响铃 / 不改角标）；boot 从主账回填当日预算。
+- **手测**：P4 §11 的 10 项手测（真实模型心跳 / 自定 23:20 / 静默时段 / 合盖补账等）待实机点验；单测 + 构建门禁已 GREEN。
 
 ## 已知限制（P2a 明确不做）
 

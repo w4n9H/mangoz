@@ -238,7 +238,7 @@ public struct RecallHit {
 **触发（P2 无定时器）**：`NightlySchedule.dueDay(now:events:timeZone:) -> String?`
 - 本地 23:30 之后（含）→ 候选「今天」；之前 → 候选「昨天」。
 - 该天已有 `nightly(ok)` → nil（幂等）；该天已有 `nightly(failed)` → 自动路径返回 nil（**失败不自动重试**，等手动重跑）；该天没有任何业务事件（除 `system`/`nightly`）→ nil（不写空账）。
-- 调用点：`AppModel.boot()` 追平之后、以及每个回合成功结束且不处于写状态时，异步调 `nightly.runIfDue(now:)`。P4 WakeScheduler 接管后保留同一入口。
+- 调用点：`AppModel.boot()` 追平之后、以及每个回合成功结束且不处于写状态时，异步调 `nightly.runIfDue(now:)`。P4.7 已由 `WakeScheduler` 接管：boot `reconcile` 补账 + `WakeLoop` 驱动 `.dayRhythmNight` 路径（`runDueNightly` 仍走 `runIfDue`，幂等口径不变）；`MANGOZ_RUN_NIGHTLY=1` 仅 DEBUG 强制手测。
 - 手动重跑：`NightlyOrganizer.run(day:force:)`（force 跳过 failed 检查，仍尊重 `nightly(ok)`）；DEBUG 手测钩子 `MANGOZ_RUN_NIGHTLY=1` 启动后强制对 dueDay（否则今天）跑一次。
 
 **步骤**（`day` = 本地日历日，按事件 ts 解析到注入的 `TimeZone` 取 `[00:00, 24:00)` 区间；模型一律 `ModelRequest(model: ModelCatalog.flash, stream: false)`，每晚 ≤ 3 次调用）：
@@ -309,7 +309,7 @@ public struct RecallHit {
 - **默认值先按推荐落盘**（都可调，改就是新默认）：切段 2 小时 / 15 条、情景 1–5 条、提案 ≤ 3 条、recency 半衰 30 天、画像上限 20/5/10/10 与 2000 token、抽检 3 条、`nightly` 23:30。来源：`[M §09]` 的未定项本轮全部取默认。
 - **`growth(apply/reject)` 的投影效果在 P2 定死**，P6 的工具 / 确认卡 / 预算 / 7 天过期只负责产出事件（`reject(reason:"expired")` → status `expired`）；若 P6 要改 args 形状，改 `Projector` 一处 + 测试，payload 只增不改。
 - **`people` 锚**：P2 只由 `growth(apply: relationship.propose)` 建；onboarding（P6）与朋友卡（P5）接同一张表。
-- **夜间触发不是定时器**：P2 只在 boot + 回合结束时用时间判定补跑/触发；P4 的 `day_rhythm·night` 接管后改调用点，`NightlyOrganizer` 接口不动；`ticks` 轮转与侧账归 P4。
+- **夜间触发不是定时器**：P2 只在 boot + 回合结束时用时间判定补跑/触发；P4.7 的 `day_rhythm·night` 已接管调用点（`WakeLoop` + boot `reconcile`），`NightlyOrganizer` 接口不动；`ticks` 轮转与侧账归 P4（已落）。
 - **抽检依赖快照**：`snapshots/` 30 天 / 200 份裁剪下当天快照一定在；若被手动删 → 计入 `snapshot_missing` 不失败整晚。判分本身用 Flash，失败按第 5 步失败走 `nightly(failed)`。
 - **`recall_fts` 不加列**：evidence / 状态靠回表推（`messages.role`、`facts.origin/status`），FTS 行不随状态删；孤儿行只增不减（除 delete/scrub），查询侧丢弃。
 - **真模型未验**：夜间 3 次 Flash 调用的提示词与 JSON 解析用 mock 全覆盖，真 Flash 只到手测第 8 项；`MANGOZ_LIVE_SMOKE` 的 P1 模式不变。

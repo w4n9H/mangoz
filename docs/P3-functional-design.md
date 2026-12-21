@@ -125,7 +125,7 @@ MangoZCore/Tests/MangoZCoreTests/
 | | `narrative.recall` | read | auto | 30 s | ✅ P3.3（复用 `RecallIndex` / `RecallPlanner`：top 8、带 seq、quote ≤ 240 字） |
 | | `narrative.project` | read | auto | 30 s | ✅ P3.3（只读投影：facts / people / prospects / episodes / procedures） |
 | | `pointer` | read（pin = 只追加） | auto | 30 s | ✅ P3.3（pin / verify；表 `pointers`；文件改了 / 没了 → `ok:false, changed:true`） |
-| 唤醒（1） | `wake.schedule` | self | auto（有预算） | — | ⏳ P4（挂 P4 `WakeScheduler`；P3 目录在册、不启用） |
+| 唤醒（1） | `wake.schedule` | self | auto（有预算） | — | ✅ P4.4（`WakeScheduler`；5 次/天、单目标 ≤3、退避 1×/3×/6×、第 6 次审批卡、醒来回合只读；P4.7 已接 App `WakeLoop`） |
 | 技能（1） | `skill.load` | read | auto | — | ⏳ P6 |
 | 连接器（按需 3） | `connector.list` / `connector.call` / `connector.subscribe` | read / external | — | — | ⏳ P7 |
 | CU（按需 2） | `screen.capture` / `screen.act` | read / external | — | — | ⏳ v1 不上线 |
