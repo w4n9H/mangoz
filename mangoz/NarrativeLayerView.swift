@@ -404,25 +404,19 @@ struct NarrativeLayerView: View {
 
     private var archiveOverview: some View {
         let overview = model.archiveOverview
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(overview.line)
-                .font(ZTheme.mono(9, .semibold))
-                .foregroundStyle(ZTheme.ink2)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("可带走：右上导出 · 可删除：mangozctl scrub（硬删写壳留痕、不改旧行；ticks 只进折叠流，不计卷数）")
-                .font(ZTheme.mono(8))
-                .foregroundStyle(ZTheme.muted)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(hex: 0xF6F2E8))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
-        }
+        return Text(overview.line)
+            .font(ZTheme.mono(8.5))
+            .foregroundStyle(ZTheme.muted)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ZTheme.surface)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+            }
+            .help("可带走：右上导出 · 可删除：mangozctl scrub（硬删写壳留痕、不改旧行；ticks 只进折叠流，不计卷数）")
     }
 
     @ViewBuilder
