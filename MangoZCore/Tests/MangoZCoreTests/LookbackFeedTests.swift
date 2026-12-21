@@ -1,0 +1,311 @@
+import XCTest
+@testable import MangoZCore
+
+/// P5.1：折叠事流读模型（`LookbackFeed.build`）——纯函数、折叠不改账、展开回 seq。
+final class LookbackFeedTests: XCTestCase {
+    private let tz = TimeZone(secondsFromGMT: 8 * 3600)!
+
+    // MARK: - 构造助手
+
+    private func date(_ iso: String) -> Date {
+        guard let parsed = Timestamp.parse(iso) else {
+            fatalError("bad iso \(iso)")
+        }
+        return parsed
+    }
+
+    private func event(
+        _ seq: Int64,
+        _ ts: String,
+        _ type: EventType,
+        source: EventSource = .assistant,
+        turn: String? = nil,
+        payload: JSONValue = .object([:])
+    ) -> LedgerEvent {
+        LedgerEvent(seq: seq, ts: ts, turn: turn, type: type, source: source, payload: payload)
+    }
+
+    private func user(_ seq: Int64, _ ts: String, turn: String, _ text: String, blob: BlobRef? = nil) -> LedgerEvent {
+        event(seq, ts, .userMessage, source: .user, turn: turn,
+              payload: UserMessagePayload(text: text, channel: "m", blob: blob).json)
+    }
+
+    private func assistant(
+        _ seq: Int64, _ ts: String, turn: String, _ text: String, kind: String = "chat"
+    ) -> LedgerEvent {
+        event(seq, ts, .assistantMessage, source: .assistant, turn: turn,
+              payload: AssistantMessagePayload(text: text, kind: kind, ctxHash: "").json)
+    }
+
+    private func toolCall(_ seq: Int64, _ ts: String, turn: String, tool: String = "calendar.lookup") -> LedgerEvent {
+        event(seq, ts, .toolCall, source: .tool, turn: turn,
+              payload: ToolCallPayload(callID: "c_\(seq)", tool: tool, args: .object([:]),
+                                       effect: .read, gate: .auto).json)
+    }
+
+    private func toolResult(
+        _ seq: Int64, _ ts: String, turn: String, tool: String = "calendar.lookup",
+        status: ToolResultStatus = .ok
+    ) -> LedgerEvent {
+        event(seq, ts, .toolResult, source: .tool, turn: turn,
+              payload: ToolResultPayload(callID: "c_\(seq)", tool: tool, status: status, content: "ok").json)
+    }
+
+    private func snapshot(_ seq: Int64, _ ts: String, turn: String) -> LedgerEvent {
+        event(seq, ts, .contextSnapshot, source: .system, turn: turn,
+              payload: ContextSnapshotPayload(hash: "h_\(seq)", systemVersion: "persona@v0.3+seed@v0.3",
+                                              blocks: [.init(name: "persona", tokens: 12)]).json)
+    }
+
+    private func tick(
+        _ ts: String, decision: TickDecision = .silent, why: String = "gate.no_thing",
+        kind: WakePath = .heartbeat, slot: String = "07:30"
+    ) -> TickRecord {
+        TickRecord(ts: ts, kind: kind, slot: slot, decision: decision, why: why)
+    }
+
+    // MARK: - 1. 确定性 / 不改输入 / 空账
+
+    func testBuildIsDeterministicAndDoesNotMutateInputs() {
+        let events = [
+            user(1, "2026-12-21T12:10:00+08:00", turn: "t_0001", "周三评审改到几点了？"),
+            assistant(2, "2026-12-21T12:10:05+08:00", turn: "t_0001", "14:00–15:00"),
+        ]
+        let ticks = [tick("2026-12-21T07:30:00+08:00")]
+        let now = date("2026-12-21T13:00:00+08:00")
+        let first = LookbackFeed.build(events: events, ticks: ticks, now: now, timeZone: tz)
+        let second = LookbackFeed.build(events: events, ticks: ticks, now: now, timeZone: tz)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(events.map(\.seq), [1, 2])
+        XCTAssertEqual(events[0].payload, UserMessagePayload(text: "周三评审改到几点了？", channel: "m").json)
+    }
+
+    func testEmptyLedgerReturnsEmptyArray() {
+        XCTAssertEqual(
+            LookbackFeed.build(events: [], ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz),
+            []
+        )
+    }
+
+    // MARK: - 2. 日切分与日标签
+
+    func testDaySplitAndLabels() {
+        let events = [
+            user(1, "2026-12-17T09:00:00+08:00", turn: "t_0001", "上周四"),
+            user(2, "2026-12-21T23:59:00+08:00", turn: "t_0002", "昨天深夜"),
+            user(3, "2026-12-22T00:01:00+08:00", turn: "t_0003", "今天凌晨"),
+        ]
+        let now = date("2026-12-22T10:00:00+08:00")
+        let days = LookbackFeed.build(events: events, ticks: [], now: now, timeZone: tz)
+        XCTAssertEqual(days.map(\.day), ["2026-12-17", "2026-12-21", "2026-12-22"])
+        XCTAssertEqual(days.map(\.label), ["12月17日 周四", "昨天", "今天"])
+    }
+
+    // MARK: - 3. 心跳静默折叠 / 分组 / 行
+
+    func testSilentHeartbeatsFoldIntoOneRunGroup() {
+        let ticks = [
+            tick("2026-12-21T07:30:00+08:00"),
+            tick("2026-12-21T08:00:00+08:00"),
+            tick("2026-12-21T08:30:00+08:00"),
+            tick("2026-12-21T09:00:00+08:00"),
+        ]
+        let days = LookbackFeed.build(events: [], ticks: ticks, now: date("2026-12-21T10:00:00+08:00"), timeZone: tz)
+        XCTAssertEqual(days.count, 1)
+        XCTAssertEqual(days[0].groups.count, 1)
+        let group = days[0].groups[0]
+        XCTAssertEqual(group.kind, .heartbeatRun)
+        XCTAssertEqual(group.headline, "心跳 ×4 · 全部静默")
+        XCTAssertEqual(group.timeLabel, "07:30–09:00")
+        XCTAssertNil(group.seqRange)
+        XCTAssertEqual(group.rows.count, 4)
+        XCTAssertTrue(group.canExpand)
+        XCTAssertEqual(group.rows.map(\.timeLabel), ["07:30", "08:00", "08:30", "09:00"])
+        XCTAssertEqual(group.rows.map(\.seq), [nil, nil, nil, nil])
+        XCTAssertEqual(group.rows[0].kind, "tick")
+        XCTAssertEqual(group.rows[0].text, "heartbeat no-op 静默")
+        XCTAssertTrue(group.id.hasPrefix("hb-"))
+    }
+
+    func testHeartbeatRunsSplitWhenGapExceedsThirtyMinutes() {
+        let ticks = [
+            tick("2026-12-21T09:00:00+08:00"),
+            tick("2026-12-21T09:30:00+08:00"),
+            tick("2026-12-21T10:05:00+08:00"),
+        ]
+        let days = LookbackFeed.build(events: [], ticks: ticks, now: date("2026-12-21T11:00:00+08:00"), timeZone: tz)
+        let groups = days[0].groups
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].headline, "心跳 ×2 · 全部静默")
+        XCTAssertEqual(groups[0].timeLabel, "09:00–09:30")
+        XCTAssertEqual(groups[1].headline, "心跳 · 静默")
+        XCTAssertEqual(groups[1].timeLabel, "10:05")
+        XCTAssertEqual(groups[1].rows.count, 1)
+        XCTAssertFalse(groups[1].canExpand)
+    }
+
+    func testActedTicksAreNotFoldedIntoHeartbeatRuns() {
+        let ticks = [
+            tick("2026-12-21T09:00:00+08:00", decision: .acted, why: "gate.all_pass", kind: .heartbeat),
+            tick("2026-12-21T09:30:00+08:00", decision: .silent, why: "gate.no_thing"),
+        ]
+        let days = LookbackFeed.build(events: [], ticks: ticks, now: date("2026-12-21T10:00:00+08:00"), timeZone: tz)
+        XCTAssertEqual(days[0].groups.count, 1)
+        XCTAssertEqual(days[0].groups[0].headline, "心跳 · 静默")
+        XCTAssertEqual(days[0].groups[0].timeLabel, "09:30")
+    }
+
+    // MARK: - 4. 对话按轮折叠
+
+    func testTurnWithUserAssistantToolAndSnapshotFoldsToOneGroup() {
+        let events = [
+            user(1, "2026-12-21T12:10:00+08:00", turn: "t_0001", "周三评审改到几点了？"),
+            toolCall(2, "2026-12-21T12:10:02+08:00", turn: "t_0001"),
+            toolResult(3, "2026-12-21T12:10:03+08:00", turn: "t_0001"),
+            snapshot(4, "2026-12-21T12:10:04+08:00", turn: "t_0001"),
+            assistant(5, "2026-12-21T12:10:05+08:00", turn: "t_0001", "14:00–15:00"),
+        ]
+        let days = LookbackFeed.build(events: events, ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz)
+        XCTAssertEqual(days.count, 1)
+        XCTAssertEqual(days[0].groups.count, 1)
+        let group = days[0].groups[0]
+        XCTAssertEqual(group.kind, .turn)
+        XCTAssertEqual(group.headline, "你问 \"周三评审改到几点了？\" → 她回 \"14:00–15:00\"")
+        XCTAssertEqual(group.timeLabel, "12:10")
+        XCTAssertEqual(group.seqRange, 1...5)
+        XCTAssertEqual(group.rows.map(\.seq), [1, 2, 3, 4, 5])
+        XCTAssertEqual(group.rows.map(\.kind), [
+            "user_message", "tool_call", "tool_result", "context_snapshot", "assistant_message",
+        ])
+        XCTAssertEqual(group.rows[0].text, "你：周三评审改到几点了？")
+        XCTAssertEqual(group.rows[4].text, "她：14:00–15:00")
+        XCTAssertTrue(group.canExpand)
+    }
+
+    func testTurnSummariesTruncateAndDegrade() {
+        let long = String(repeating: "问", count: 40)
+        let events = [
+            user(1, "2026-12-21T12:10:00+08:00", turn: "t_0001", long),
+            toolResult(2, "2026-12-21T12:10:02+08:00", turn: "t_0001"),
+            toolResult(3, "2026-12-21T12:10:03+08:00", turn: "t_0001"),
+            user(4, "2026-12-21T12:20:00+08:00", turn: "t_0002", "",
+                 blob: BlobRef(sha256: String(repeating: "a", count: 64), bytes: 12, mime: "image/png")),
+        ]
+        let days = LookbackFeed.build(events: events, ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz)
+        XCTAssertEqual(days[0].groups.count, 2)
+        let first = days[0].groups[0]
+        XCTAssertEqual(first.kind, .turn)
+        let truncated = String(long.prefix(32)) + "…"
+        XCTAssertEqual(first.headline, "你问 \"\(truncated)\" → 她查了 2 步")
+        XCTAssertEqual(first.rows[0].text, "你：\(truncated)")
+
+        let second = days[0].groups[1]
+        XCTAssertEqual(second.kind, .turn)
+        XCTAssertEqual(second.headline, "你问 \"（发了一张图）\" → 她还没回")
+    }
+
+    // MARK: - 5. 单独后果行不折叠
+
+    func testConsequenceRowsStayStandalone() {
+        let events = [
+            user(1, "2026-12-21T09:00:00+08:00", turn: "t_0001", "交房租"),
+            event(2, "2026-12-21T09:05:00+08:00", .prospect, source: .assistant,
+                  payload: ProspectPayload(op: "remind", id: "p_1", title: "交房租").json),
+            event(3, "2026-12-21T09:10:00+08:00", .wake, source: .assistant,
+                  payload: WakePayload(op: "fire", id: "w_1").json),
+            event(4, "2026-12-21T09:15:00+08:00", .correction, source: .user,
+                  payload: CorrectionPayload(statement: "我爱喝茶", sourceSeq: 1).json),
+            event(5, "2026-12-21T09:20:00+08:00", .forget, source: .user,
+                  payload: ForgetPayload(op: "delete", ids: ["f_1", "f_2"]).json),
+            event(6, "2026-12-21T23:30:00+08:00", .nightly, source: .nightly,
+                  payload: NightlyPayload(day: "2026-12-21", status: "ok", proposals: 1, episodes: 1).json),
+        ]
+        let days = LookbackFeed.build(events: events, ticks: [], now: date("2026-12-21T23:40:00+08:00"), timeZone: tz)
+        let groups = days[0].groups
+        XCTAssertEqual(groups.map(\.kind), [.turn, .event, .event, .event, .event, .event])
+        XCTAssertEqual(groups.map(\.seqRange), [1...1, 2...2, 3...3, 4...4, 5...5, 6...6])
+        XCTAssertEqual(groups[1].headline, "到期承诺 · 交房租 → 提醒你一次")
+        XCTAssertEqual(groups[2].headline, "自定唤醒触发")
+        XCTAssertEqual(groups[3].headline, "纠正记忆 · 我爱喝茶")
+        XCTAssertEqual(groups[4].headline, "遗忘 · delete（2 条）")
+        XCTAssertEqual(groups[5].headline, "夜间整理 · ok（提案 1 · 情景 1）")
+        XCTAssertFalse(groups[1].canExpand)
+    }
+
+    // MARK: - 6. 壳行 / 隐藏内部事件
+
+    func testRedactedShellShowsErasedWithoutOriginalText() {
+        let events = [
+            user(1, "2026-12-21T09:00:00+08:00", turn: "t_0001", "在吗"),
+            assistant(2, "2026-12-21T09:00:05+08:00", turn: "t_0001", "在的"),
+            event(3, "2026-12-21T09:30:00+08:00", .system, source: .system,
+                  payload: SystemPayload(op: "scrub", detail: "redacted").json),
+        ]
+        let days = LookbackFeed.build(events: events, ticks: [], now: date("2026-12-21T10:00:00+08:00"), timeZone: tz)
+        let groups = days[0].groups
+        let redacted = groups.first { $0.kind == .redacted }
+        XCTAssertNotNil(redacted)
+        XCTAssertEqual(redacted?.headline, "已抹除 · 原 seq 3")
+        XCTAssertEqual(redacted?.rows.count, 1)
+        XCTAssertEqual(redacted?.rows[0].seq, 3)
+        XCTAssertEqual(redacted?.rows[0].text, "已抹除")
+        XCTAssertEqual(redacted?.rows[0].kind, "redacted")
+        XCTAssertFalse(redacted?.canExpand ?? true)
+        let allText = groups.flatMap { [$0.headline] + $0.rows.map(\.text) }
+        XCTAssertFalse(allText.contains { $0.contains("不该出现的原文") })
+        XCTAssertTrue(groups.contains { $0.kind == .turn })
+    }
+
+    func testWakeTurnInternalEventsHiddenButConsequencesShown() {
+        let events = [
+            event(1, "2026-12-21T08:00:00+08:00", .wake, source: .assistant, turn: "t_wake",
+                  payload: WakePayload(op: "fire", id: "w_1").json),
+            snapshot(2, "2026-12-21T08:00:01+08:00", turn: "t_wake"),
+            event(3, "2026-12-21T08:00:02+08:00", .decision, source: .assistant, turn: "t_wake",
+                  payload: DecisionPayload(gate: "matter", passed: true, reason: "ok").json),
+            toolResult(4, "2026-12-21T08:00:03+08:00", turn: "t_wake"),
+            assistant(5, "2026-12-21T08:00:04+08:00", turn: "t_wake", "有件事要提醒你", kind: "brief"),
+            event(6, "2026-12-21T08:00:00+08:00", .system, source: .system,
+                  payload: SystemPayload(op: "start").json),
+        ]
+        let days = LookbackFeed.build(events: events, ticks: [], now: date("2026-12-21T09:00:00+08:00"), timeZone: tz)
+        let groups = days[0].groups
+        XCTAssertFalse(groups.contains { $0.kind == .turn })
+        XCTAssertEqual(groups.map(\.seqRange), [1...1, 4...4, 5...5])
+        XCTAssertEqual(groups.map(\.headline), [
+            "自定唤醒触发",
+            "工具结果 · calendar.lookup · ok",
+            "清晨简报 · 有件事要提醒你",
+        ])
+    }
+
+    // MARK: - 7. 周记组置顶 / ticks 缺省
+
+    func testWeeklyGroupIsPlacedAtTopOfDay() {
+        let events = [
+            user(1, "2026-12-21T09:00:00+08:00", turn: "t_0001", "早"),
+            assistant(2, "2026-12-21T09:00:05+08:00", turn: "t_0001", "早"),
+            assistant(3, "2026-12-21T11:00:00+08:00", turn: "t_0002", "上周：聊了 2 轮。", kind: "weekly"),
+        ]
+        let days = LookbackFeed.build(events: events, ticks: [], now: date("2026-12-21T12:00:00+08:00"), timeZone: tz)
+        let groups = days[0].groups
+        XCTAssertEqual(groups.first?.kind, .weekly)
+        XCTAssertEqual(groups.first?.headline, "周记 · 上周：聊了 2 轮。")
+        XCTAssertEqual(groups.first?.rows.count, 1)
+        XCTAssertEqual(groups.first?.rows[0].kind, "weekly")
+        XCTAssertEqual(groups.first?.rows[0].seq, 3)
+        XCTAssertEqual(groups.first?.seqRange, 3...3)
+        XCTAssertEqual(groups.dropFirst().map(\.kind), [.turn])
+    }
+
+    func testMissingTicksStillBuildsFromLedgerOnly() {
+        let events = [
+            user(1, "2026-12-21T12:10:00+08:00", turn: "t_0001", "在吗"),
+            assistant(2, "2026-12-21T12:10:05+08:00", turn: "t_0001", "在的"),
+        ]
+        let days = LookbackFeed.build(events: events, ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz)
+        XCTAssertEqual(days.count, 1)
+        XCTAssertEqual(days[0].groups.count, 1)
+        XCTAssertFalse(days[0].groups.contains { $0.kind == .heartbeatRun })
+    }
+}
