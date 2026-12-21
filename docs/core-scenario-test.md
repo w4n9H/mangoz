@@ -36,7 +36,8 @@ mv ~/.mangoz ~/.mangoz.bak-$(date +%Y%m%d-%H%M)
 open /Users/moofs/Code/mangoz/.build-app/Build/Products/Debug/mangoz.app
 ```
 
-- 钥匙串**不受影响**：`~/.mangoz` 里没有 API key / 授权码，清掉后 MiniMax / DeepSeek key 照旧可用，不用重填。连接器状态在账本里，所以日历 / 邮箱都会回到「未连接」；**系统日历权限不看账本**（清空不会把它重置）——如果之前拒绝过，连接时不会弹系统窗，而是提示「系统日历权限被关了」+「打开系统设置」按钮；想重新看到首次授权弹窗可在终端执行 `tccutil reset Calendar moofs.mangoz` 后再连。步骤 37 要测「权限被收回」，手动去系统设置关一次即可。
+- 钥匙串**不受影响**：`~/.mangoz` 里没有 API key / 授权码，清掉后 MiniMax / DeepSeek key 照旧可用，不用重填。连接器状态在账本里，所以日历 / 邮箱都会回到「未连接」；**系统日历权限不看账本**（清空不会把它重置）——如果之前拒绝过，连接时不会弹系统窗，而是提示「系统日历权限被关了」+「打开系统设置」按钮；想重新看到首次授权弹窗可在终端执行 `tccutil reset Calendar moofs.mangoz.dev` 后再连。步骤 37 要测「权限被收回」，手动去 系统设置 → 隐私与安全性 → 日历 关掉「MangoZ Dev」即可。
+- Debug 版应用名是 **MangoZ Dev**（bundle id `moofs.mangoz.dev`），与将来正式版的 `moofs.mangoz` 隔离，避免开发副本和正式版抢同一个启动台/LaunchServices 身份（沿用 MangoY 的隔离方案）；数据根仍共用 `~/.mangoz`。
 - 测试期间**不要重新编译** Debug 版（ad-hoc 签名一变钥匙串就会重新弹授权）；用已构建好的 App 一次走完，最多只会为钥匙串条目各授权一次。
 - 测完想还原旧账本：退出 App 后 `rm -rf ~/.mangoz && mv ~/.mangoz.bak-* ~/.mangoz`（不需要旧数据就留着或删掉备份目录都行）。
 - 备选：不想动 `~/.mangoz` 时，可用临时数据根启动：`MANGOZ_HOME=/tmp/mz-core-test .build-app/Build/Products/Debug/mangoz.app/Contents/MacOS/mangoz`（或 Xcode Scheme 里加同名环境变量），后续命令把 `~/.mangoz` 换成 `/tmp/mz-core-test` 即可。
@@ -468,7 +469,7 @@ grep -rn '年糕' ~/.mangoz/ledger ~/.mangoz/snapshots
 ### 37. 状态页 02 / 05 的按钮
 
 - [ ] **05「做不到」**：邮件处于未连接（步骤 36 已断开）→ 说「帮我读一下邮件」→ 工具结果 `connector_not_connected` → 叙事层 →「状态」：「做不到」卡亮起「当前」并出现按钮「去连接」→ 点它 → 自动跳到设置层「连接器」页签。
-- [ ] **02「连接器失效」**：系统设置 → 隐私与安全性 → 日历 → 关掉 MangoZ 的日历权限（模拟授权失效）→ 回 App 问：「我明天有什么日程？」→ 工具结果报授权过期（`connector_expired`）→ 叙事层 →「状态」：「连接器失效」卡亮起「当前」并出现按钮「重新连接」→ 点它 → 跳到设置层「连接器」页签。
+- [ ] **02「连接器失效」**：系统设置 → 隐私与安全性 → 日历 → 关掉「MangoZ Dev」的日历权限（模拟授权失效）→ 回 App 问：「我明天有什么日程？」→ 工具结果报授权过期（`connector_expired`）→ 叙事层 →「状态」：「连接器失效」卡亮起「当前」并出现按钮「重新连接」→ 点它 → 跳到设置层「连接器」页签。
 - [ ] 在连接器页把系统日历权限重新允许 → 在日历行点「重新连接」→ 状态恢复「已连接（只读）」、再查日程正常。
 - [ ] 备注：如果没等到工具报错，放着 App 开着轮询连续 3 次失败也会把连接器状态记成「授权过期」；不必强求等 15 分钟，触发其一即可。
 - [ ] 备注：状态卡的「当前」是按 24 小时内的失败 / 拒绝记录判定的；重新连上后行状态变绿即算通过，卡片「当前」可能仍亮到 24h 窗口结束，属正常，不作为失败。
