@@ -134,8 +134,10 @@ struct NarrativeLayerView: View {
 
     private var tabsAtEnd: Bool {
         guard tabsOverflow else { return false }
+        // 页签内容左右各留 10pt 内边距：scrollTo(.trailing) 把「工作」贴到视口右边，
+        // 不会滚完尾部那 10pt（+ 余量），所以判末尾要留 12pt 容差，否则滑到底箭头不回 ◂。
         let maxOffset = max(0, tabsContentWidth - tabsViewportWidth)
-        return -tabsOffset >= maxOffset - 2
+        return -tabsOffset >= maxOffset - 12
     }
 
     private var tabBar: some View {
@@ -148,28 +150,33 @@ struct NarrativeLayerView: View {
                                 .id(tab)
                         }
                     }
-                    // 横向 ScrollView 会把内容压到视口宽，HStack 被压缩后宽度探针读不到真实内容宽
-                    // → 溢出判定永远 false（三角不出现且 scrollTo 无内容可滚）。先按子项理想宽撑开。
+                    // 横向 ScrollView 会把内容压到视口宽，按子项理想宽撑开后才量得到真实内容宽
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 10)
                     .background(
                         GeometryReader { geo in
-                            Color.clear.preference(
-                                key: NarrativeTabsContentWidthKey.self,
-                                value: geo.size.width
-                            )
-                        }
-                    )
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(
-                                key: NarrativeTabsOffsetKey.self,
-                                value: geo.frame(in: .named("narrative-tabs")).minX
-                            )
+                            // 宽度 / 滚动偏移用 onChange 直接回写状态：macOS 14 上这套层级里
+                            // PreferenceKey（background + preference + onPreferenceChange）
+                            // 只收到默认值 0，溢出判定永远 false → 小三角不出现。
+                            Color.clear
+                                .onChange(of: geo.size.width, initial: true) { _, w in
+                                    if abs(w - tabsContentWidth) > 0.5 { tabsContentWidth = w }
+                                }
+                                .onChange(of: geo.frame(in: .named("narrative-tabs")).minX, initial: true) { _, minX in
+                                    if abs(minX - tabsOffset) > 0.5 { tabsOffset = minX }
+                                }
                         }
                     )
                 }
                 .coordinateSpace(name: "narrative-tabs")
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onChange(of: geo.size.width, initial: true) { _, w in
+                                if abs(w - tabsViewportWidth) > 0.5 { tabsViewportWidth = w }
+                            }
+                    }
+                )
 
                 if tabsOverflow {
                     Button {
@@ -184,23 +191,6 @@ struct NarrativeLayerView: View {
                     .help(tabsAtEnd ? "回到前面的页签" : "露出后面的页签")
                     .accessibilityLabel(tabsAtEnd ? "回到前面的页签" : "露出后面的页签")
                 }
-            }
-            .background(
-                GeometryReader { geo in
-                    Color.clear.preference(
-                        key: NarrativeTabsViewportKey.self,
-                        value: geo.size.width
-                    )
-                }
-            )
-            .onPreferenceChange(NarrativeTabsContentWidthKey.self) { width in
-                if abs(width - tabsContentWidth) > 0.5 { tabsContentWidth = width }
-            }
-            .onPreferenceChange(NarrativeTabsViewportKey.self) { width in
-                if abs(width - tabsViewportWidth) > 0.5 { tabsViewportWidth = width }
-            }
-            .onPreferenceChange(NarrativeTabsOffsetKey.self) { minX in
-                if abs(minX - tabsOffset) > 0.5 { tabsOffset = minX }
             }
             .onChange(of: model.narrativeTab) { _, tab in
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -1492,21 +1482,4 @@ struct NarrativeLayerView: View {
                 .strokeBorder(ZTheme.line, lineWidth: 1)
         )
     }
-}
-
-// MARK: - 页签条测量
-
-private struct NarrativeTabsContentWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-private struct NarrativeTabsViewportKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-private struct NarrativeTabsOffsetKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
