@@ -411,4 +411,123 @@ final class LookbackFeedTests: XCTestCase {
         )
         XCTAssertEqual(days[0].groups.first?.headline, "她 · 你好，我是 MangoZ。")
     }
+
+    // MARK: - P7.5 连接器 / 评估文案 + 影子候选折叠行
+
+    private func systemEvent(_ seq: Int64, _ ts: String, op: String, key: String?, value: JSONValue?) -> LedgerEvent {
+        event(
+            seq, ts, .system, source: .system,
+            payload: SystemPayload(op: op, detail: "", key: key, value: value).json
+        )
+    }
+
+    private func allRowTexts(_ days: [FeedDay]) -> [String] {
+        days.flatMap { day in day.groups.flatMap { group in group.rows.map(\.text) } }
+    }
+
+    func testConnectorAndEvalHeadlines() {
+        let events = [
+            systemEvent(
+                1, "2026-12-21T10:00:00+08:00", op: "connector", key: "connect",
+                value: .object(["connector": .string("calendar"), "status": .string("connected")])
+            ),
+            systemEvent(
+                2, "2026-12-21T10:01:00+08:00", op: "connector", key: "grant",
+                value: .object(["connector": .string("mail"), "scope": .string("mail.write")])
+            ),
+            systemEvent(
+                3, "2026-12-21T10:02:00+08:00", op: "connector", key: "subscribe",
+                value: .object(["connector": .string("calendar"), "event": .string("calendar.event_near")])
+            ),
+            systemEvent(
+                4, "2026-12-21T10:03:00+08:00", op: "connector", key: "revoke_scope",
+                value: .object(["connector": .string("calendar")])
+            ),
+            systemEvent(
+                5, "2026-12-21T10:04:00+08:00", op: "connector", key: "revoke",
+                value: .object(["connector": .string("mail")])
+            ),
+            systemEvent(
+                6, "2026-12-21T10:05:00+08:00", op: "connector", key: "expire",
+                value: .object(["connector": .string("calendar")])
+            ),
+            systemEvent(
+                7, "2026-12-21T10:06:00+08:00", op: "connector", key: "seen",
+                value: .object(["connector": .string("calendar"), "ids": .array([.string("a")])])
+            ),
+            systemEvent(
+                8, "2026-12-21T10:10:00+08:00", op: "eval", key: "scorecard",
+                value: .object(["week": .string("2026-W51")])
+            ),
+            systemEvent(
+                9, "2026-12-21T10:11:00+08:00", op: "eval", key: "feedback",
+                value: .object(["week": .string("2026-W51"), "kind": .string("chatty")])
+            ),
+            systemEvent(
+                10, "2026-12-21T10:12:00+08:00", op: "eval", key: "redline",
+                value: .object(["id": .string("red04")])
+            ),
+            systemEvent(
+                11, "2026-12-21T10:13:00+08:00", op: "eval", key: "profile",
+                value: .object(["stage": .string("w3")])
+            ),
+            systemEvent(
+                12, "2026-12-21T10:14:00+08:00", op: "eval", key: "profile",
+                value: .object(["stage": .string("w2"), "reason": .string("gate_failed_twice")])
+            ),
+        ]
+        let days = LookbackFeed.build(
+            events: events, ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz
+        )
+        let texts = allRowTexts(days)
+        XCTAssertTrue(texts.contains("连接器 · 连接了日历"))
+        XCTAssertTrue(texts.contains("连接器 · 允许邮件写入（mail.write）"))
+        XCTAssertTrue(texts.contains("连接器 · 订阅了日历事件"))
+        XCTAssertTrue(texts.contains("连接器 · 撤了日历写权限"))
+        XCTAssertTrue(texts.contains("连接器 · 断开了邮件"))
+        XCTAssertTrue(texts.contains("连接器 · 日历授权过期了"))
+        XCTAssertTrue(texts.contains("连接器 · 日历去重记录了 1 条"))
+        XCTAssertTrue(texts.contains("记分卡 · 2026-W51 周报出了"))
+        XCTAssertTrue(texts.contains("记分卡 · 标了多嘴"))
+        XCTAssertTrue(texts.contains("红线降级 · 被静音红线"))
+        XCTAssertTrue(texts.contains("狗粮档位 · W3 开口周"))
+        XCTAssertTrue(texts.contains("狗粮档位 · 回退到 W2 影子周"))
+    }
+
+    func testShadowCandidatesFoldIntoOneGroupRow() {
+        let events = [
+            systemEvent(
+                1, "2026-12-21T09:00:00+08:00", op: "eval", key: "shadow",
+                value: .object([
+                    "wake_id": .string("wk_1"), "path": .string("heartbeat"),
+                    "summary": .string("要不要提醒交房租"), "why": .string("到期"),
+                ])
+            ),
+            systemEvent(
+                2, "2026-12-21T09:30:00+08:00", op: "eval", key: "shadow",
+                value: .object([
+                    "wake_id": .string("wk_2"), "path": .string("connector_event"),
+                    "summary": .string("今天三点开会"), "why": .string("日程临近"),
+                ])
+            ),
+            systemEvent(
+                3, "2026-12-21T10:00:00+08:00", op: "eval", key: "scorecard",
+                value: .object(["week": .string("2026-W51")])
+            ),
+        ]
+        let days = LookbackFeed.build(
+            events: events, ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz
+        )
+        let groups = days.flatMap(\.groups)
+        let shadowGroup = groups.first { $0.headline == "影子候选 ×2" }
+        XCTAssertNotNil(shadowGroup, "影子候选应折叠成一组")
+        XCTAssertEqual(shadowGroup?.seqRange, 1...2)
+        XCTAssertEqual(shadowGroup?.rows.map(\.text), [
+            "心跳影子 · 要不要提醒交房租",
+            "影子候选 · 今天三点开会",
+        ])
+        // 不抢事流：不存在单独的影子事件组
+        XCTAssertFalse(groups.contains { $0.id == "ev-1" || $0.id == "ev-2" })
+        XCTAssertTrue(groups.contains { $0.rows.contains { $0.text == "记分卡 · 2026-W51 周报出了" } })
+    }
 }

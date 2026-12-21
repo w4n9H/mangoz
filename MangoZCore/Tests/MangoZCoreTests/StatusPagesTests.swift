@@ -150,6 +150,74 @@ final class StatusPagesTests: XCTestCase {
         XCTAssertFalse(StatusPages.liveStates(now: now, events: [], timeZone: tz).contains(.catchUpSummary))
     }
 
+    private func connector(
+        _ seq: Int64, _ ts: String, op: String, id: String = "calendar",
+        extra: [String: JSONValue] = [:]
+    ) -> LedgerEvent {
+        var object: [String: JSONValue] = ["connector": .string(id)]
+        for (key, value) in extra { object[key] = value }
+        return event(seq, ts, .system, payload: SystemPayload(
+            op: "connector", detail: "", key: op, value: .object(object)
+        ).json)
+    }
+
+    private func connectorError(_ seq: Int64, _ ts: String, code: String) -> LedgerEvent {
+        event(seq, ts, .toolResult, payload: ToolResultPayload(
+            callID: "c\(seq)", tool: "connector.call", status: .error, content: "",
+            meta: .object(["code": .string(code)])
+        ).json)
+    }
+
+    // MARK: - P7.5 连接器状态页 02 / 05 + 主按钮
+
+    func testAuthorizationExpiredLiveStateFromExpiredConnectorOrRecentToolError() {
+        let now = Timestamp.parse("2026-12-21T10:00:00+08:00")!
+        let expired = [
+            connector(1, "2026-12-20T09:00:00+08:00", op: "connect"),
+            connector(2, "2026-12-21T09:00:00+08:00", op: "expire", extra: ["reason": .string("poll_failed")]),
+        ]
+        XCTAssertTrue(StatusPages.liveStates(now: now, events: expired, timeZone: tz)
+            .contains(.authorizationExpired))
+        // 重新连接（新 epoch）后不再亮 02
+        let reconnected = expired + [connector(3, "2026-12-21T09:30:00+08:00", op: "connect")]
+        XCTAssertFalse(StatusPages.liveStates(now: now, events: reconnected, timeZone: tz)
+            .contains(.authorizationExpired))
+
+        let freshError = [connectorError(1, "2026-12-21T09:30:00+08:00", code: "connector_expired")]
+        let authError = [connectorError(1, "2026-12-21T09:30:00+08:00", code: "auth_expired")]
+        let oldError = [connectorError(1, "2026-12-19T09:30:00+08:00", code: "connector_expired")]
+        XCTAssertTrue(StatusPages.liveStates(now: now, events: freshError, timeZone: tz)
+            .contains(.authorizationExpired))
+        XCTAssertTrue(StatusPages.liveStates(now: now, events: authError, timeZone: tz)
+            .contains(.authorizationExpired))
+        XCTAssertFalse(StatusPages.liveStates(now: now, events: oldError, timeZone: tz)
+            .contains(.authorizationExpired))
+    }
+
+    func testCannotDoLiveStateFromRecentConnectorErrorCodes() {
+        let now = Timestamp.parse("2026-12-21T10:00:00+08:00")!
+        for code in ["connector_not_connected", "connector_unknown", "scope_denied", "capability_disabled"] {
+            let events = [connectorError(1, "2026-12-21T09:30:00+08:00", code: code)]
+            XCTAssertTrue(StatusPages.liveStates(now: now, events: events, timeZone: tz).contains(.cannotDo), code)
+        }
+        let old = [connectorError(1, "2026-12-19T09:30:00+08:00", code: "scope_denied")]
+        let ok = [event(1, "2026-12-21T09:30:00+08:00", .toolResult, payload: ToolResultPayload(
+            callID: "c1", tool: "connector.call", status: .ok, content: "{}"
+        ).json)]
+        XCTAssertFalse(StatusPages.liveStates(now: now, events: old, timeZone: tz).contains(.cannotDo))
+        XCTAssertFalse(StatusPages.liveStates(now: now, events: ok, timeZone: tz).contains(.cannotDo))
+    }
+
+    func testPrimaryActionFor02And05Only() {
+        XCTAssertEqual(StatusPages.primaryAction(kind: .authorizationExpired), .reconnect(connector: nil))
+        XCTAssertEqual(StatusPages.primaryAction(kind: .authorizationExpired)?.title, "重新连接")
+        XCTAssertEqual(StatusPages.primaryAction(kind: .cannotDo), .openConnectors)
+        XCTAssertEqual(StatusPages.primaryAction(kind: .cannotDo)?.title, "去连接")
+        for kind in StatusPageKind.allCases where kind != .authorizationExpired && kind != .cannotDo {
+            XCTAssertNil(StatusPages.primaryAction(kind: kind), "\(kind)")
+        }
+    }
+
     func testKindsWithoutAutoLiveStateNeverAppearInLiveStates() {
         let now = Timestamp.parse("2026-12-21T10:00:00+08:00")!
         let events = [

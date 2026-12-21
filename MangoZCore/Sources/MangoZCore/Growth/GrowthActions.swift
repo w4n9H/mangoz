@@ -8,6 +8,8 @@ public enum GrowthActionError: Error, Equatable, Sendable, CustomStringConvertib
     case notProposed(String)
     case alreadyDecided(String)
     case hasOpenCard(String)
+    /// P7.5：能力档关修订工具（W1–W3）时面板不接受 / 生效
+    case capabilityDisabled(String)
 
     public var description: String {
         switch self {
@@ -23,6 +25,8 @@ public enum GrowthActionError: Error, Equatable, Sendable, CustomStringConvertib
             return "提案已有结论（\(status)），不重复写"
         case .hasOpenCard(let id):
             return "提案 \(id) 正在对话里等你确认，先在卡上决定"
+        case .capabilityDisabled(let stage):
+            return "这一周这项还关着（狗粮阶段 \(stage)）：修订工具未开"
         }
     }
 }
@@ -166,6 +170,11 @@ public actor GrowthActions {
         callSeq: Int64? = nil,
         source: EventSource = .user
     ) async throws -> GrowthActionResult {
+        // P7.5：修订工具只在 W4 / steady 开放；W1–W3 面板决定（接受 / 拒绝）一律拒
+        let stage = (try? projector.evalProfile()) ?? .steady
+        guard CapabilityProfile(stage: stage).revisionTools else {
+            throw GrowthActionError.capabilityDisabled(stage.rawValue.uppercased())
+        }
         guard let proposal = try projector.growthProposal(id: proposalID) else {
             throw GrowthActionError.notProposed(proposalID)
         }
@@ -207,6 +216,11 @@ public actor GrowthActions {
         reason: String,
         source: EventSource = .user
     ) async throws -> GrowthActionResult {
+        // P7.5：修订工具只在 W4 / steady 开放；W1–W3 面板决定（接受 / 拒绝）一律拒
+        let stage = (try? projector.evalProfile()) ?? .steady
+        guard CapabilityProfile(stage: stage).revisionTools else {
+            throw GrowthActionError.capabilityDisabled(stage.rawValue.uppercased())
+        }
         guard let proposal = try projector.growthProposal(id: proposalID) else {
             throw GrowthActionError.notProposed(proposalID)
         }
@@ -236,6 +250,11 @@ public actor GrowthActions {
         accept: Bool,
         source: EventSource = .user
     ) async throws -> GrowthActionResult {
+        // P7.5：修订工具只在 W4 / steady 开放；W1–W3 面板决定（接受 / 拒绝）一律拒
+        let stage = (try? projector.evalProfile()) ?? .steady
+        guard CapabilityProfile(stage: stage).revisionTools else {
+            throw GrowthActionError.capabilityDisabled(stage.rawValue.uppercased())
+        }
         guard let proposal = try projector.growthProposal(id: proposalID) else {
             throw GrowthActionError.notProposed(proposalID)
         }

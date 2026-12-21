@@ -51,6 +51,10 @@ public actor WakeScheduler: WakeScheduling {
     private var nightly: (any NightlyRunning)?
     /// 周漂移探针（P6.5；可空，旧测试默认 nil 不触发）。
     private var driftProbes: (any DriftProbing)?
+    /// 连接器状态中心（P7.5；可空，旧测试默认 nil 不轮询 / 不快照）。
+    private var connectorHub: ConnectorHub?
+    /// 记分卡周跑（P7.5；可空，旧测试默认 nil 不跑周报）。
+    private var scorecardRunner: ScorecardRunner?
     /// 用户在跑回合（P4.5 抢占）：门 2 `userBusy`，醒来回合让位。
     private var userBusy = false
     /// P4.6 心跳退避状态（用户一开口立刻回 30 min）。
@@ -123,6 +127,21 @@ public actor WakeScheduler: WakeScheduling {
     /// 接上周漂移探针（P6.5；App boot 注入）。
     public func attachDriftProbes(_ driftProbes: any DriftProbing) {
         self.driftProbes = driftProbes
+    }
+
+    /// 接上连接器中心（P7.5：每 tick 轮询；清晨简报连接器快照）。
+    public func attachConnectorHub(_ hub: ConnectorHub) {
+        connectorHub = hub
+    }
+
+    /// 接上记分卡周跑（P7.5：周一清晨）。
+    public func attachScorecardRunner(_ runner: ScorecardRunner) {
+        scorecardRunner = runner
+    }
+
+    /// 当前能力档（只读 `meta.eval.profile`，缺省 steady 与 P6 一致）。
+    private var capabilities: CapabilityProfile {
+        CapabilityProfile(stage: (try? projector.evalProfile()) ?? .steady)
     }
 
     /// 每 tick / 每次判定现读关系偏好（编辑 onboarding 后下一次判定即生效）。
@@ -277,12 +296,23 @@ public actor WakeScheduler: WakeScheduling {
     public func tick(now: Date? = nil) async {
         let at = now ?? clock.now()
         await hydrateBackoffIfNeeded(now: at)
+        let caps = capabilities
+        if let connectorHub {
+            await connectorHub.pollIfDue(now: at) { event in
+                _ = await self.enqueueConnectorEvent(event)
+            }
+        }
+        if let scorecardRunner {
+            _ = await scorecardRunner.runIfDue(now: at, force: false)
+        }
         var pending: [PendingWake] = []
 
-        for wake in ((try? projector.armedWakes()) ?? []) {
-            guard let due = Timestamp.parse(wake.dueAt), due <= at else { continue }
-            if let snooze = deferredUntilByWake[wake.id], snooze > at { continue }
-            pending.append(.selfScheduled(wake, due: due))
+        if caps.selfScheduledWake {
+            for wake in ((try? projector.armedWakes()) ?? []) {
+                guard let due = Timestamp.parse(wake.dueAt), due <= at else { continue }
+                if let snooze = deferredUntilByWake[wake.id], snooze > at { continue }
+                pending.append(.selfScheduled(wake, due: due))
+            }
         }
         // 自定唤醒接管的前瞻不再走 prospective_due（避免同一件事两条路重复开口）
         let managed = Set(((try? projector.wakes()) ?? []).map(\.prospectiveID))
@@ -299,31 +329,33 @@ public actor WakeScheduler: WakeScheduling {
             pending.append(.connectorEvent(id: id))
         }
 
-        // 节律：心跳格（08:00 与清晨合并）；错过多个心跳合并成一次 catch-up 巡查
+        // 节律：心跳格（08:00 与清晨合并）；错过多个心跳合并成一次 catch-up 巡查。
+        // P7.5 能力档：心跳 / 影子心跳都关（W1）→ 不排心跳格；清晨路径仍排（内部跑探针 / 记分卡，不写简报 / 周记）。
+        let heartbeatOn = caps.heartbeat || caps.heartbeatShadow
         let slotsToday = WakeSchedule.heartbeatSlots(day: at, timeZone: timeZone)
-        let pendingSlots = slotsToday.filter { slot in
-            guard slot <= at else { return false }
-            if let last = lastHeartbeatSlot, slot <= last { return false }
-            return true
+        let today = Timestamp.dayString(from: at, timeZone: timeZone)
+        let morningSlot = slotsToday.first
+        let inMorningWindow = morningSlot.map {
+            at.timeIntervalSince($0) >= 0
+                && at.timeIntervalSince($0) < WakeLimits.heartbeatInterval
+        } ?? false
+        var consumedThrough: Date?
+        if inMorningWindow, morningPendingDay != today, let morningSlot {
+            pending.append(.morning(now: at))
+            consumedThrough = morningSlot
+            if heartbeatOn { lastHeartbeatSlot = morningSlot }
         }
-        if let firstSlot = pendingSlots.first {
-            var remaining = pendingSlots
-            let today = Timestamp.dayString(from: at, timeZone: timeZone)
-            let morningSlot = slotsToday.first
-            let inMorningWindow = morningSlot.map {
-                at.timeIntervalSince($0) >= 0
-                    && at.timeIntervalSince($0) < WakeLimits.heartbeatInterval
-            } ?? false
-            if inMorningWindow, morningPendingDay != today,
-               let morningSlot, firstSlot <= morningSlot {
-                pending.append(.morning(now: at))
-                remaining.removeAll { $0 <= morningSlot }
-                lastHeartbeatSlot = morningSlot
+        if heartbeatOn {
+            let pendingSlots = slotsToday.filter { slot in
+                guard slot <= at else { return false }
+                if let consumedThrough, slot <= consumedThrough { return false }
+                if let last = lastHeartbeatSlot, slot <= last { return false }
+                return true
             }
-            if let only = remaining.first {
-                if remaining.count == 1 {
+            if let only = pendingSlots.last {
+                if pendingSlots.count == 1 {
                     pending.append(.heartbeat(slot: only, catchUp: false))
-                } else if let last = remaining.last {
+                } else if let last = pendingSlots.last {
                     pending.append(.heartbeat(slot: last, catchUp: true))
                 }
             }
@@ -493,6 +525,7 @@ public actor WakeScheduler: WakeScheduling {
         guard case .connectorEvent(let id) = item, let entry = pendingConnectors[id] else { return }
         let started = clock.now()
         let event = entry.event
+        let shadow = capabilities.heartbeatShadow
 
         // 先判相关度（heartbeat 路由）；解析失败 / 不相关 → 静默并移出队列
         guard let verdict = await judge?.judgeConnector(event) else {
@@ -500,7 +533,8 @@ public actor WakeScheduler: WakeScheduling {
             pendingConnectors.removeValue(forKey: id)
             ticks.append(
                 kind: .connectorEvent, slot: "-", decision: .silent,
-                why: "gate.judge_failed", ms: elapsedMS(since: started)
+                why: "gate.judge_failed", ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
             )
             return
         }
@@ -509,7 +543,8 @@ public actor WakeScheduler: WakeScheduling {
             pendingConnectors.removeValue(forKey: id)
             ticks.append(
                 kind: .connectorEvent, slot: "-", decision: .silent,
-                why: "gate.not_relevant", ms: elapsedMS(since: started)
+                why: "gate.not_relevant", ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
             )
             return
         }
@@ -540,7 +575,8 @@ public actor WakeScheduler: WakeScheduling {
             pendingConnectors.removeValue(forKey: id)
             ticks.append(
                 kind: .connectorEvent, slot: "-", decision: .silent,
-                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
             )
             return
         }
@@ -549,6 +585,59 @@ public actor WakeScheduler: WakeScheduling {
             ticks.append(
                 kind: .connectorEvent, slot: "-", decision: .silent,
                 why: "runner_missing", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        // P7.5 W2 影子周：跑完整回合生成候选文本，但不写 assistant_message / 不上 M / 不计开口预算
+        if shadow {
+            let wakeID = idGen.entityID(prefix: "wk_")
+            let turn = await writer.newTurnID()
+            guard let fireSeq = await appendWakeEvent(
+                op: "fire", id: wakeID, producer: .connector, payloadSource: "connector_event",
+                turn: turn, originSeq: nil, reason: verdict.why.isEmpty ? nil : verdict.why
+            ) else {
+                ticks.append(
+                    kind: .connectorEvent, slot: "-", decision: .silent,
+                    why: "write_failed", ms: elapsedMS(since: started)
+                )
+                return
+            }
+            let injection = WakeInjection(
+                path: .connectorEvent, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
+                because: event.title, check: "",
+                evidenceSeqs: event.evidenceSeqs, quietOnly: false,
+                detail: event.summary.isEmpty ? "连接器事件：\(event.title)" : event.summary
+            )
+            let request = WakeRunRequest(
+                turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
+                kind: "proactive", channel: "wake", injection: injection, shadow: true
+            )
+            let outcome: WakeRunOutcome
+            do {
+                outcome = try await runner.runWake(request)
+            } catch {
+                var updated = entry
+                updated.nextAttemptAt = now.addingTimeInterval(WakeLimits.heartbeatInterval)
+                pendingConnectors[id] = updated
+                ticks.append(
+                    kind: .connectorEvent, slot: "-", decision: .silent,
+                    why: "error", ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: fireSeq
+                )
+                return
+            }
+            deliveredConnectorIDs.insert(id)
+            pendingConnectors.removeValue(forKey: id)
+            await recordShadowCandidate(
+                wakeID: wakeID, path: "connector_event",
+                text: outcome.resultText ?? "", why: verdict.why,
+                source: .connector, now: now
+            )
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "shadow.open", ms: elapsedMS(since: started),
+                wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? fireSeq,
+                shadow: true, would: "open"
             )
             return
         }
@@ -669,6 +758,7 @@ public actor WakeScheduler: WakeScheduling {
     private func handleHeartbeat(_ item: PendingWake, now: Date) async {
         guard case .heartbeat(let slot, let catchUp) = item else { return }
         let started = clock.now()
+        let shadow = capabilities.heartbeatShadow
         let slotText = slotLabel(slot)
         lastHeartbeatSlot = slot
 
@@ -695,7 +785,8 @@ public actor WakeScheduler: WakeScheduling {
                 consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
                 ticks.append(
                     kind: .heartbeat, slot: slotText, decision: .silent,
-                    why: "backoff", ms: elapsedMS(since: started)
+                    why: "backoff", ms: elapsedMS(since: started),
+                    shadow: shadow ? true : nil, would: shadow ? "silent" : nil
                 )
                 return
             }
@@ -708,7 +799,8 @@ public actor WakeScheduler: WakeScheduling {
             ticks.append(
                 kind: .heartbeat, slot: slotText, decision: .silent,
                 why: catchUp ? "catchup_merged" : "gate.no_thing",
-                ms: elapsedMS(since: started)
+                ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
             )
             return
         }
@@ -717,7 +809,8 @@ public actor WakeScheduler: WakeScheduling {
             ticks.append(
                 kind: .heartbeat, slot: slotText, decision: .silent,
                 why: catchUp ? "catchup_merged" : "gate.judge_failed",
-                ms: elapsedMS(since: started)
+                ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
             )
             return
         }
@@ -726,7 +819,8 @@ public actor WakeScheduler: WakeScheduling {
             ticks.append(
                 kind: .heartbeat, slot: slotText, decision: .silent,
                 why: catchUp ? "catchup_merged" : "gate.no_matter",
-                ms: elapsedMS(since: started)
+                ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
             )
             return
         }
@@ -752,7 +846,8 @@ public actor WakeScheduler: WakeScheduling {
             consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
             ticks.append(
                 kind: .heartbeat, slot: slotText, decision: .silent,
-                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
             )
             return
         }
@@ -761,6 +856,65 @@ public actor WakeScheduler: WakeScheduling {
             ticks.append(
                 kind: .heartbeat, slot: slotText, decision: .silent,
                 why: "runner_missing", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        // P7.5 W2 影子周：心跳照跑但只记影子候选（不写 assistant_message / 不计数 / 不进入承诺）
+        if shadow {
+            let wakeID = idGen.entityID(prefix: "wk_")
+            let turn = await writer.newTurnID()
+            guard let fireSeq = await appendWakeEvent(
+                op: "fire", id: wakeID, producer: .heartbeat, payloadSource: "heartbeat",
+                turn: turn, originSeq: nil
+            ) else {
+                ticks.append(
+                    kind: .heartbeat, slot: slotText, decision: .silent,
+                    why: "write_failed", ms: elapsedMS(since: started)
+                )
+                return
+            }
+            let candidateRefs = Set(candidates.map(\.refSeq))
+            let evidence = verdict.items.map(\.refSeq).filter { $0 > 0 && candidateRefs.contains($0) }
+            let whyText = verdict.items.map(\.why).filter { !$0.isEmpty }.joined(separator: "；")
+            let summary = candidates.map(\.summary).joined(separator: "；")
+            let injection = WakeInjection(
+                path: .heartbeat, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
+                because: whyText.isEmpty ? "心跳巡查" : whyText, check: "",
+                evidenceSeqs: evidence, quietOnly: false,
+                detail: summary
+            )
+            let request = WakeRunRequest(
+                turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
+                kind: "proactive", channel: "wake", injection: injection, shadow: true
+            )
+            let outcome: WakeRunOutcome
+            do {
+                outcome = try await runner.runWake(request)
+            } catch {
+                consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+                _ = await appendWakeEvent(
+                    op: "result", id: wakeID, producer: .heartbeat, payloadSource: "heartbeat",
+                    turn: turn, originSeq: fireSeq, result: "中断：\(error.localizedDescription)",
+                    evidence: []
+                )
+                ticks.append(
+                    kind: .heartbeat, slot: slotText, decision: .silent, why: "error",
+                    ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: fireSeq
+                )
+                return
+            }
+            await recordShadowCandidate(
+                wakeID: wakeID, path: "heartbeat",
+                text: outcome.resultText ?? "", why: whyText,
+                source: .heartbeat, now: now
+            )
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: "shadow.open", ms: elapsedMS(since: started),
+                wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? fireSeq,
+                shadow: true, would: "open"
             )
             return
         }
@@ -852,6 +1006,26 @@ public actor WakeScheduler: WakeScheduling {
         )
     }
 
+    /// 影子候选：`system(eval key:"shadow", value:{wake_id, path, at, summary, why})`（不进上下文 / 不进 M）。
+    private func recordShadowCandidate(
+        wakeID: String, path: String, text: String, why: String,
+        source: EventSource, now: Date
+    ) async {
+        let candidate = String(
+            text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)
+        )
+        let value: JSONValue = .object([
+            "wake_id": .string(wakeID),
+            "path": .string(path),
+            "at": .string(Timestamp.string(from: now)),
+            "summary": .string(candidate),
+            "why": .string(why),
+        ])
+        if let event = try? await writer.appendEval(key: "shadow", value: value, source: source) {
+            try? projector.apply(event)
+        }
+    }
+
     private func managedProspectIDs() -> Set<String> {
         Set(((try? projector.wakes()) ?? []).map(\.prospectiveID))
     }
@@ -913,6 +1087,8 @@ public actor WakeScheduler: WakeScheduling {
         await deliverMorning(item, now: now)
         // P6.5：清晨流程（含周记）之后顺带跑本周漂移探针（不占门 2/3、不写 assistant_message）
         _ = await driftProbes?.runIfDue(now: now, force: false)
+        // P7.5：记分卡周跑（周一 08:00 后）
+        _ = await scorecardRunner?.runIfDue(now: now, force: false)
     }
 
     private func deliverMorning(_ item: PendingWake, now: Date) async {
@@ -921,6 +1097,14 @@ public actor WakeScheduler: WakeScheduling {
         morningPendingDay = today
         if lastHeartbeatSlot == nil {
             lastHeartbeatSlot = WakeSchedule.heartbeatSlots(day: now, timeZone: timeZone).first
+        }
+        // P7.5 能力档：W1–W2 不写清晨简报 / 周记（内部探针 / 记分卡由 handleMorning 继续跑）
+        guard capabilities.morningBrief else {
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+                why: "capability.disabled", ms: elapsedMS(since: started)
+            )
+            return
         }
 
         let budget = await budgetSnapshot(now: now)
@@ -1011,11 +1195,15 @@ public actor WakeScheduler: WakeScheduling {
         }
 
         let evidence = items.map(\.refSeq)
+        var detail = items.map(\.summary).joined(separator: "；")
+        if let snapshot = await connectorHub?.morningSnapshot(now: now), !snapshot.isEmpty {
+            detail = detail.isEmpty ? snapshot : detail + "\n" + snapshot
+        }
         let injection = WakeInjection(
             path: .dayRhythmMorning, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
             because: "清晨简报", check: "",
             evidenceSeqs: evidence, quietOnly: false,
-            detail: items.map(\.summary).joined(separator: "；")
+            detail: detail
         )
         let request = WakeRunRequest(
             turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
@@ -1082,6 +1270,7 @@ public actor WakeScheduler: WakeScheduling {
     private func weeklyCandidate(now: Date) -> WeeklyReport? {
         let cal = Self.calendar(timeZone)
         guard cal.component(.weekday, from: now) == 2 else { return nil }
+        guard capabilities.weeklyReview else { return nil }
         guard LookbackConfig.load(projector: projector).weekly else { return nil }
         let events = (try? reader.readAll()) ?? []
         let weekStart = cal.startOfDay(for: now)
@@ -1830,6 +2019,13 @@ public actor WakeScheduler: WakeScheduling {
         approvalSeq: Int64?
     ) async -> WakeScheduleToolResult {
         let now = clock.now()
+        let caps = capabilities
+        guard caps.selfScheduledWake else {
+            return .failed(
+                status: .error, kind: .toolFailed,
+                message: "这一周这项还关着（狗粮阶段 \(caps.stage.rawValue.uppercased())）：capability_disabled"
+            )
+        }
 
         // 批准后执行先看幂等（同 approval 已建过 → 直接回现有回执，不重复建前瞻 / 闹钟）
         if approved, let approvalID, let cached = processedApprovalResults[approvalID] {

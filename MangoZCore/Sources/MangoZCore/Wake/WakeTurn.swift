@@ -105,6 +105,8 @@ public struct WakeRunRequest: Equatable, Sendable {
     public let kind: String
     public let channel: String
     public let injection: WakeInjection
+    /// P7.5 影子周（W2）：跑完整回合生成候选，但不写 `assistant_message`（候选由调度器落 `shadow`）。
+    public let shadow: Bool
 
     public init(
         turn: String,
@@ -112,7 +114,8 @@ public struct WakeRunRequest: Equatable, Sendable {
         wakeSeq: Int64,
         kind: String = "proactive",
         channel: String = "wake",
-        injection: WakeInjection
+        injection: WakeInjection,
+        shadow: Bool = false
     ) {
         self.turn = turn
         self.wakeID = wakeID
@@ -120,6 +123,7 @@ public struct WakeRunRequest: Equatable, Sendable {
         self.kind = kind
         self.channel = channel
         self.injection = injection
+        self.shadow = shadow
     }
 }
 

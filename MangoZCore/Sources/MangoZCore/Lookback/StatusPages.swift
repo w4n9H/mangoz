@@ -54,6 +54,20 @@ public struct ReconcileSummary: Equatable, Sendable {
     public var total: Int { max(0, duePromises) + max(0, otherCount) }
 }
 
+/// 状态页主按钮动作（P7.5）：02 重新连接 → 设置层「连接器」页签；05 去连接 → 同。
+public enum StatusAction: Equatable, Sendable {
+    case reconnect(connector: String?)
+    case openConnectors
+
+    /// 按钮文案（沿用 P5 原文）。
+    public var title: String {
+        switch self {
+        case .reconnect: return "重新连接"
+        case .openConnectors: return "去连接"
+        }
+    }
+}
+
 /// 状态页文案 + 当前态判定（纯函数，只读事件）。
 public enum StatusPages {
     /// 固定默认文案（逐字对照 P5 §6 表）。
@@ -140,6 +154,19 @@ public enum StatusPages {
         }
     }
 
+    /// 卡片底部主按钮（02「重新连接」/ 05「去连接」；其余状态页无按钮）。
+    public static func primaryAction(kind: StatusPageKind) -> StatusAction? {
+        switch kind {
+        case .authorizationExpired: return .reconnect(connector: nil)
+        case .cannotDo: return .openConnectors
+        default: return nil
+        }
+    }
+
+    private static let cannotDoCodes: Set<String> = [
+        "connector_not_connected", "connector_unknown", "scope_denied", "capability_disabled",
+    ]
+
     /// 当前命中的状态页（24h 窗口内看审批拒绝 / 工具失败；静默 / 冻结看当下；补账看内存摘要）。
     public static func liveStates(
         now: Date,
@@ -154,6 +181,10 @@ public enum StatusPages {
         if RevisionState.isFrozen(events: events) {
             live.insert(.growthFrozen)
         }
+        // P7.5：连接器过期（任一连接器 status == expired）→ 02 授权失效
+        if ConnectorStates.current(events: events).values.contains(where: { $0.status == .expired }) {
+            live.insert(.authorizationExpired)
+        }
         for event in events {
             switch event.type {
             case .approval:
@@ -163,8 +194,18 @@ public enum StatusPages {
                 }
             case .toolResult:
                 let payload = ToolResultPayload(json: event.payload)
-                if (payload.status == .error || payload.status == .timeout), isWithin24Hours(event.ts, now: now) {
+                let within24 = isWithin24Hours(event.ts, now: now)
+                if (payload.status == .error || payload.status == .timeout), within24 {
                     live.insert(.toolFailed)
+                }
+                if within24 {
+                    let code = payload.meta?["code"]?.stringValue ?? ""
+                    if code == "connector_expired" || code == "auth_expired" {
+                        live.insert(.authorizationExpired)
+                    }
+                    if cannotDoCodes.contains(code) {
+                        live.insert(.cannotDo)
+                    }
                 }
             default:
                 break

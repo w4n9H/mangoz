@@ -161,6 +161,8 @@ public enum LookbackFeed {
                 continue
             }
             if isHiddenStandalone(event) { continue }
+            // P7.5：`system(eval shadow)` 归到「影子候选」折叠行，不抢事流
+            if isShadowEvent(event) { continue }
             let headline = eventHeadline(event, priorOnboarding: priorOnboarding)
             let group = FeedGroup(
                 id: "ev-\(event.seq)",
@@ -176,6 +178,38 @@ public enum LookbackFeed {
             )
             buckets[day, default: []].append(TimedGroup(
                 date: date, rank: 1, minSeq: event.seq, order: 1, group: group
+            ))
+        }
+
+        // 2b) 影子候选：当天影子事件合成一条折叠行（按日）
+        var shadowByDay: [String: [LedgerEvent]] = [:]
+        for event in sortedEvents where isShadowEvent(event) {
+            let (day, _) = dayAndDate(of: event, timeZone: timeZone)
+            shadowByDay[day, default: []].append(event)
+        }
+        for (day, list) in shadowByDay {
+            let ordered = list.sorted { $0.seq < $1.seq }
+            guard let first = ordered.first, let last = ordered.last else { continue }
+            let (_, date) = dayAndDate(of: first, timeZone: timeZone)
+            let firstClock = eventClock(first.ts, timeZone: timeZone)
+            let rows = ordered.map { event -> FeedRow in
+                FeedRow(
+                    seq: event.seq, timeLabel: eventClock(event.ts, timeZone: timeZone),
+                    kind: event.type.rawValue, text: shadowLine(event),
+                    source: event.source.rawValue
+                )
+            }
+            let group = FeedGroup(
+                id: "shadow-\(first.seq)",
+                kind: .event,
+                timeLabel: firstClock,
+                headline: "影子候选 ×\(ordered.count)",
+                seqRange: first.seq...last.seq,
+                rows: rows,
+                canExpand: ordered.count > 1
+            )
+            buckets[day, default: []].append(TimedGroup(
+                date: date, rank: 1, minSeq: first.seq, order: 2, group: group
             ))
         }
 
@@ -480,6 +514,12 @@ public enum LookbackFeed {
                 }
                 return "漂移探针 · 已跑"
             }
+            if payload.op == "connector" {
+                return connectorHeadline(payload)
+            }
+            if payload.op == "eval" {
+                return evalHeadline(payload)
+            }
             if let key = payload.key, !key.isEmpty {
                 return "系统 · \(payload.op)（\(key)）"
             }
@@ -534,6 +574,115 @@ public enum LookbackFeed {
         default:
             return "成长 · \(payload.op)"
         }
+    }
+
+    // MARK: - P7.5 连接器 / 评估文案
+
+    private static func isShadowEvent(_ event: LedgerEvent) -> Bool {
+        guard event.type == .system else { return false }
+        let payload = SystemPayload(json: event.payload)
+        return payload.op == "eval" && payload.key == "shadow"
+    }
+
+    private static func connectorName(_ id: String) -> String {
+        switch id {
+        case "calendar": return "日历"
+        case "mail": return "邮件"
+        default: return id
+        }
+    }
+
+    static func connectorHeadline(_ payload: SystemPayload) -> String {
+        let action = payload.key ?? ""
+        let value = payload.value
+        let connector = value?.string("connector") ?? ""
+        let name = connectorName(connector)
+        switch action {
+        case "connect":
+            return "连接器 · 连接了\(name)"
+        case "connect_result":
+            if value?.string("status") == "denied" { return "连接器 · \(name)没连上（系统没给权限）" }
+            return "连接器 · \(name)连接结果"
+        case "grant":
+            let scope = value?.string("scope") ?? ""
+            return scope.isEmpty ? "连接器 · 允许\(name)写入" : "连接器 · 允许\(name)写入（\(scope)）"
+        case "subscribe":
+            return "连接器 · 订阅了\(name)事件"
+        case "revoke_scope":
+            return "连接器 · 撤了\(name)写权限"
+        case "revoke":
+            return "连接器 · 断开了\(name)"
+        case "expire":
+            return "连接器 · \(name)授权过期了"
+        case "seen":
+            let count = value?["ids"]?.arrayValue?.count ?? 0
+            return "连接器 · \(name)去重记录了 \(count) 条"
+        case "error":
+            return "连接器 · \(name)出错了"
+        default:
+            return "连接器 · \(name) \(action)"
+        }
+    }
+
+    static func evalHeadline(_ payload: SystemPayload) -> String {
+        let key = payload.key ?? ""
+        let value = payload.value
+        switch key {
+        case "scorecard":
+            let week = value?.string("week") ?? ""
+            return week.isEmpty ? "记分卡 · 周报出了" : "记分卡 · \(week) 周报出了"
+        case "feedback":
+            let kind = value?.string("kind") ?? ""
+            let label: String
+            switch kind {
+            case "useful": label = "标了有用"
+            case "useless": label = "标了没用"
+            case "chatty": label = "标了多嘴"
+            case "mute": label = "静音了这类"
+            case "wrong": label = "标了答错"
+            case "unsourced": label = "标了无源"
+            case "note": label = "写了批注"
+            default: label = kind.isEmpty ? "反馈" : kind
+            }
+            return "记分卡 · \(label)"
+        case "redline":
+            let id = value?.string("id") ?? ""
+            let title: String
+            switch id {
+            case "red01": title = "无源陈述红线"
+            case "red02": title = "夜间打扰红线"
+            case "red03": title = "对外动作红线"
+            case "red04": title = "被静音红线"
+            case "red05": title = "漂移探针红线"
+            default: title = id
+            }
+            return "红线降级 · \(title)"
+        case "profile":
+            let stage = value?.string("stage") ?? ""
+            let title = DogfoodProfile(rawValue: stage)?.title ?? stage
+            if value?.string("reason") == "gate_failed_twice" {
+                return "狗粮档位 · 回退到 \(title)"
+            }
+            return "狗粮档位 · \(title)"
+        case "policy":
+            return "评估策略 · 更新"
+        case "shadow":
+            return shadowLine(payload)
+        default:
+            return "评估 · \(key)"
+        }
+    }
+
+    private static func shadowLine(_ event: LedgerEvent) -> String {
+        let payload = SystemPayload(json: event.payload)
+        return shadowLine(payload)
+    }
+
+    private static func shadowLine(_ payload: SystemPayload) -> String {
+        let summary = summarized(payload.value?.string("summary") ?? "")
+        let path = payload.value?.string("path") ?? ""
+        let head = path == "heartbeat" ? "心跳影子" : "影子候选"
+        return summary.isEmpty ? head : "\(head) · \(summary)"
     }
 
     // MARK: - 摘要 / 日期

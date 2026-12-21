@@ -162,9 +162,12 @@ public actor NightlyOrganizer {
             let existingProposals = business.filter {
                 $0.type == .growth && GrowthPayload(json: $0.payload).op == "propose"
             }
+            let capabilities = CapabilityProfile(
+                stage: (try? projector.evalProfile()) ?? .steady
+            )
             if !existingProposals.isEmpty {
                 proposalsWritten = existingProposals.count
-            } else if !RevisionState.isFrozen(events: events) {
+            } else if !RevisionState.isFrozen(events: events), capabilities.nightlyProposals {
                 let result = try await requestProposals(
                     business: business, episodes: episodes, daySeqSet: daySeqSet,
                     events: events

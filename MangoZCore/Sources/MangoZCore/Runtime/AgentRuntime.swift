@@ -1034,7 +1034,7 @@ public actor AgentRuntime: WakeRunning {
         }
 
         var assistantSeq: Int64?
-        if !request.injection.quietOnly {
+        if !request.injection.quietOnly && !request.shadow {
             let event = try await writer.appendAssistantMessage(
                 text: reply, ctxHash: ctxHash, usage: usage, turn: turn,
                 originSeq: request.wakeSeq, kind: request.kind, grounding: grounding
