@@ -111,7 +111,7 @@ struct SettingsView: View {
             .onSubmit(save)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white))
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface))
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(
@@ -185,7 +185,7 @@ struct SettingsView: View {
             .onSubmit(saveDeepSeek)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white))
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface))
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(
@@ -361,7 +361,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 8)
             .frame(width: width, height: 26)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(ZTheme.line, lineWidth: 1)
@@ -481,7 +481,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(ZTheme.line, lineWidth: 1)

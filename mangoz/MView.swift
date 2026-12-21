@@ -62,7 +62,7 @@ struct MView: View {
         )
         // 原型阴影 `-24px 0 60px -34px rgba(20,23,30,.42)`：大扩散、负 spread、极淡；SwiftUI 没 spread，
         // 用低不透明度 + 大半径近似，避免面板四周出现一圈明显灰边。
-        .shadow(color: Color(hex: 0x14171E, opacity: 0.14), radius: 24, x: -12, y: 2)
+        .shadow(color: ZTheme.shadow.opacity(0.16), radius: 24, x: -12, y: 2)
         .overlay(
             LeftRoundedRectangle(radius: 18)
                 .stroke(ZTheme.green.opacity(dropTargeted ? 0.55 : 0), lineWidth: 2)
@@ -331,10 +331,10 @@ struct MView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .frame(width: Self.maxBubbleWidth, alignment: .leading)
-                .background(Self.aiShape.fill(Color.white))
+                .background(Self.aiShape.fill(ZTheme.surface))
                 .overlay(Self.aiShape.strokeBorder(ZTheme.line, lineWidth: 1))
                 // 原型 `0 4px 14px -10px rgba(20,23,30,.2)`：负扩散、极小范围、几乎看不见的投影
-                .shadow(color: Color(hex: 0x14171E, opacity: 0.07), radius: 4, x: 0, y: 3)
+                .shadow(color: ZTheme.shadow.opacity(0.08), radius: 4, x: 0, y: 3)
                 Spacer(minLength: 0)
             }
         }
@@ -628,7 +628,7 @@ struct MView: View {
     private func pendingApprovalCard(_ card: ToolFeedCard) -> some View {
         let preview = card.approval.preview
         let collapsed = collapsedCards.contains(card.id)
-        return cardShell(border: ZTheme.amber.opacity(0.42), fill: AnyShapeStyle(Color.white)) {
+        return cardShell(border: ZTheme.amber.opacity(0.42), fill: AnyShapeStyle(ZTheme.surface)) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
                     cardTag(card.requestedAt.isEmpty ? "等你确认" : "等你确认 · \(card.requestedAt)")
@@ -704,7 +704,7 @@ struct MView: View {
         return cardShell(
             border: approved ? ZTheme.green.opacity(0.42) : ZTheme.line,
             fill: AnyShapeStyle(
-                approved ? Color(hex: 0x2F6F5E, opacity: 0.055) : Color.white.opacity(0.65)
+                approved ? Color(hex: 0x2F6F5E, opacity: 0.055) : ZTheme.surface.opacity(0.65)
             )
         ) {
             conclusionRow(
@@ -718,7 +718,7 @@ struct MView: View {
 
     private func pendingAskCard(_ card: ToolFeedCard) -> some View {
         let preview = card.approval.preview
-        return cardShell(border: ZTheme.amber.opacity(0.42), fill: AnyShapeStyle(Color.white)) {
+        return cardShell(border: ZTheme.amber.opacity(0.42), fill: AnyShapeStyle(ZTheme.surface)) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
                     cardTag(card.requestedAt.isEmpty ? "她想问你" : "她想问你 · \(card.requestedAt)")
@@ -773,7 +773,7 @@ struct MView: View {
         return cardShell(
             border: answered ? ZTheme.green.opacity(0.42) : ZTheme.line,
             fill: AnyShapeStyle(
-                answered ? Color(hex: 0x2F6F5E, opacity: 0.055) : Color.white.opacity(0.65)
+                answered ? Color(hex: 0x2F6F5E, opacity: 0.055) : ZTheme.surface.opacity(0.65)
             )
         ) {
             conclusionRow(
@@ -854,7 +854,7 @@ struct MView: View {
     private func cardButtonFill(_ kind: CardButtonKind) -> Color {
         switch kind {
         case .primary: return ZTheme.green
-        case .normal: return ZTheme.paper
+        case .normal: return ZTheme.surface
         case .ghost: return .clear
         }
     }
@@ -930,7 +930,7 @@ struct MView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white))
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ZTheme.surface))
             .overlay(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .strokeBorder(inputFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1)
@@ -960,7 +960,7 @@ struct MView: View {
         .padding(.top, 8)
         .padding(.horizontal, 14)
         .padding(.bottom, 11)
-        .background(Color(hex: 0xFFFDF9, opacity: 0.94))
+        .background(ZTheme.paper.opacity(0.94))
         .overlay(alignment: .top) {
             Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
         }

@@ -37,7 +37,7 @@ struct SView: View {
             RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(ZTheme.line, lineWidth: 1)
         )
-        .shadow(color: Color(hex: 0x14171E, opacity: 0.26), radius: 26, x: 0, y: 13)
+        .shadow(color: ZTheme.shadow.opacity(0.24), radius: 26, x: 0, y: 13)
         .padding(24) // 给阴影留画布（窗口透明）
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
@@ -169,7 +169,7 @@ struct SView: View {
         .padding(.leading, 10)
         .padding(.trailing, 5)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ZTheme.surface))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(inputFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1)

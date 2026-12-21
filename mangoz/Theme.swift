@@ -25,14 +25,18 @@ enum ZLayout {
     static let mBubbleMaxWidth: CGFloat = (mPanelWidth - 32) * 0.86
 }
 
-/// 视觉 tokens 对齐 docs/raw/mangoz-ui-prototype-v0.2.html `:root`。
+/// 视觉 tokens 对齐 docs/raw/mangoz-ui-prototype-v0.2.html `:root`；
+/// 2026-12-21 按实机「不够暖」把纸底 / 线 / 卡片白整体加暖（纯白卡片在暖纸上发冷）。
 enum ZTheme {
-    static let paper = Color(hex: 0xFFFDF9)
+    /// 暖纸底（原型 `#FFFDF9` 太接近白，实机加暖到 `#FAF3E4`）。
+    static let paper = Color(hex: 0xFAF3E4)
+    /// 卡片 / 气泡 / 输入框的暖白（替代纯白 `#FFF`）。
+    static let surface = Color(hex: 0xFFFCF6)
     static let ink = Color(hex: 0x14171E)
     static let ink2 = Color(hex: 0x3A4256)
-    static let muted = Color(hex: 0x7C7A72)
-    static let line = Color(hex: 0xE7E0D2)
-    static let lineSoft = Color(hex: 0xF1EDE3)
+    static let muted = Color(hex: 0x7B7468)
+    static let line = Color(hex: 0xE6DBC6)
+    static let lineSoft = Color(hex: 0xF0E7D5)
     static let green = Color(hex: 0x2F6F5E)
     static let greenDeep = Color(hex: 0x245748)
     static let greenSoft = Color(hex: 0x2F6F5E, opacity: 0.09)
@@ -40,9 +44,11 @@ enum ZTheme {
     static let rose = Color(hex: 0xB06367)
     static let userBubble = Color(hex: 0x2F6F5E, opacity: 0.13)
     static let userText = Color(hex: 0x173A30)
-    static let placeholder = Color(hex: 0xA9A498)
+    static let placeholder = Color(hex: 0xA79E8C)
     static let onGreen = Color(hex: 0xF8FCFA)
     static let dot = Color(hex: 0x7FD0AD)
+    /// 暖调投影色（替代冷黑 `#14171E`，阴影不再发灰发冷）。
+    static let shadow = Color(hex: 0x2A2013)
 
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
         .custom("Songti SC", size: size).weight(weight)
