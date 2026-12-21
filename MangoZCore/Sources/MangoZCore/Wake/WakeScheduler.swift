@@ -38,10 +38,31 @@ public actor WakeScheduler: WakeScheduling {
     private var processedApprovalResults: [String: WakeScheduleToolResult] = [:]
     /// 醒来回合执行器（P4.5 attach / 注入；P4.4 的单测可为 nil）。
     private var runner: (any WakeRunning)?
+    /// 判定器（心跳 / 连接器；P4.6；nil 时连接器按 judge_failed 静默、心跳按空候选）。
+    private var judge: (any WakeJudging)?
+    /// 夜间整理（P4.6 `.dayRhythmNight` 调用）。
+    private var nightly: (any NightlyRunning)?
     /// 用户在跑回合（P4.5 抢占）：门 2 `userBusy`，醒来回合让位。
     private var userBusy = false
     /// P4.6 心跳退避状态（用户一开口立刻回 30 min）。
     private var consecutiveSilentHeartbeats = 0
+    private var lastHeartbeatSlot: Date?
+    private var lastHeartbeatEvaluatedAt: Date?
+    private var morningPendingDay: String?
+    private var lastNightSlot: Date?
+    private var didHydrateBackoff = false
+    /// 连接器队列（去重键 = event.id；已入队 / 已交付不再收）。
+    private var pendingConnectors: [String: PendingConnector] = [:]
+    private var seenConnectorIDs: Set<String> = []
+    private var deliveredConnectorIDs: Set<String> = []
+    /// 门 2 延后到点再评（内存节流：避免 tick 每分钟刷侧账）。
+    private var deferredUntilByProspect: [String: Date] = [:]
+    private var deferredUntilByWake: [String: Date] = [:]
+
+    private struct PendingConnector {
+        var event: ConnectorEvent
+        var nextAttemptAt: Date?
+    }
 
     public init(
         root: URL,
@@ -53,7 +74,9 @@ public actor WakeScheduler: WakeScheduling {
         timeZone: TimeZone = .current,
         usageMeter: UsageMeter? = nil,
         tickLedger: TickLedger? = nil,
-        runner: (any WakeRunning)? = nil
+        runner: (any WakeRunning)? = nil,
+        judge: (any WakeJudging)? = nil,
+        nightly: (any NightlyRunning)? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -64,11 +87,31 @@ public actor WakeScheduler: WakeScheduling {
         self.usageMeter = usageMeter ?? UsageMeter(clock: clock, timeZone: timeZone)
         self.ticks = tickLedger ?? TickLedger(root: root, clock: clock, timeZone: timeZone)
         self.runner = runner
+        self.judge = judge
+        self.nightly = nightly
     }
 
     /// 接上醒来回合执行器（`AgentRuntime`；构造顺序有环：先建调度器 → 建 runtime → attach）。
     public func attachRunner(_ runner: any WakeRunning) {
         self.runner = runner
+    }
+
+    /// 接上判定器 / 夜间整理（P4.6；P4.7 App boot 注入）。
+    public func attachJudge(_ judge: any WakeJudging) {
+        self.judge = judge
+    }
+
+    public func attachNightly(_ nightly: any NightlyRunning) {
+        self.nightly = nightly
+    }
+
+    /// 连接器事件注入入口（P7 真适配器调用）：同 id 二次忽略；返回是否入队。
+    @discardableResult
+    public func enqueueConnectorEvent(_ event: ConnectorEvent) -> Bool {
+        guard !seenConnectorIDs.contains(event.id) else { return false }
+        seenConnectorIDs.insert(event.id)
+        pendingConnectors[event.id] = PendingConnector(event: event, nextAttemptAt: nil)
+        return true
     }
 
     // MARK: - 用户优先 / 节律状态（P4.5）
@@ -86,8 +129,9 @@ public actor WakeScheduler: WakeScheduling {
 
     /// 用户一开口：心跳退避立刻回 30 min（P4.6 起用）。
     public func noteUserActivity(now: Date? = nil) {
-        consecutiveSilentHeartbeats = 0
         _ = now
+        consecutiveSilentHeartbeats = 0
+        lastHeartbeatEvaluatedAt = nil
     }
 
     // MARK: - 调度：tick / nextFireDate（P4.5）
@@ -97,7 +141,7 @@ public actor WakeScheduler: WakeScheduling {
         case connectorEvent(id: String)
         case prospectiveDue(ProspectSnapshot)
         case selfScheduled(ProjectedWake, due: Date)
-        case heartbeat(slot: Date)
+        case heartbeat(slot: Date, catchUp: Bool)
         case morning(now: Date)
         case night(now: Date)
 
@@ -109,6 +153,22 @@ public actor WakeScheduler: WakeScheduling {
             case .heartbeat: .heartbeat
             case .morning: .dayRhythmMorning
             case .night: .dayRhythmNight
+            }
+        }
+
+        /// 同优先级内的稳定排序键。
+        var sortKey: String {
+            switch self {
+            case .connectorEvent(let id):
+                return id
+            case .prospectiveDue(let prospect):
+                return (prospect.dueAt ?? "") + "|" + prospect.id
+            case .selfScheduled(let wake, let due):
+                return String(format: "%.3f", due.timeIntervalSince1970) + "|" + wake.id
+            case .heartbeat(let slot, _):
+                return String(format: "%.3f", slot.timeIntervalSince1970)
+            case .morning(let now), .night(let now):
+                return String(format: "%.3f", now.timeIntervalSince1970)
             }
         }
     }
@@ -127,6 +187,7 @@ public actor WakeScheduler: WakeScheduling {
     }
 
     /// 下一次该醒来 / 执行节律的时刻（App `WakeLoop` 用它睡眠；Core 内无 Timer）。
+    /// 候选：armed 自定、未提醒到期前瞻、下一心跳格、下一 23:30 夜间。
     public nonisolated func nextFireDate(after date: Date) -> Date? {
         var candidates: [Date] = []
         for wake in ((try? projector.armedWakes()) ?? []) {
@@ -139,16 +200,63 @@ public actor WakeScheduler: WakeScheduling {
                 candidates.append(due)
             }
         }
+        if let slot = Self.nextSlot(after: date, timeZone: timeZone) {
+            candidates.append(slot)
+        }
+        candidates.append(Self.nextNightDate(after: date, timeZone: timeZone))
         return candidates.min()
+    }
+
+    private static func calendar(_ timeZone: TimeZone) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar
+    }
+
+    /// 当日 23:30。
+    static func nightDate(dayOf date: Date, timeZone: TimeZone) -> Date {
+        let start = calendar(timeZone).startOfDay(for: date)
+        return start.addingTimeInterval(TimeInterval((23 * 60 + 30) * 60))
+    }
+
+    /// 当前所处夜间格：23:30 后取当日 23:30，之前取昨日 23:30（跨午夜补账用）。
+    static func nightSlot(for now: Date, timeZone: TimeZone) -> Date {
+        let cal = calendar(timeZone)
+        let start = cal.startOfDay(for: now)
+        let todayNight = start.addingTimeInterval(TimeInterval((23 * 60 + 30) * 60))
+        if now >= todayNight { return todayNight }
+        return cal.date(byAdding: .day, value: -1, to: todayNight)
+            ?? todayNight.addingTimeInterval(-86_400)
+    }
+
+    /// 严格晚于 `date` 的下一个 23:30。
+    static func nextNightDate(after date: Date, timeZone: TimeZone) -> Date {
+        let today = nightDate(dayOf: date, timeZone: timeZone)
+        if today > date { return today }
+        return calendar(timeZone).date(byAdding: .day, value: 1, to: today) ?? today.addingTimeInterval(86_400)
+    }
+
+    /// 严格晚于 `date` 的下一个 08:00–23:00 半时心跳格。
+    static func nextSlot(after date: Date, timeZone: TimeZone) -> Date? {
+        let cal = calendar(timeZone)
+        for offset in 0...2 {
+            guard let day = cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: date)) else { continue }
+            for slot in WakeSchedule.heartbeatSlots(day: day, timeZone: timeZone) where slot > date {
+                return slot
+            }
+        }
+        return nil
     }
 
     /// 调一次表（App 每隔 ≤ 60 s 调一次；Core 无 Timer）：按优先级处理当前到点的触发。
     public func tick(now: Date? = nil) async {
         let at = now ?? clock.now()
+        await hydrateBackoffIfNeeded(now: at)
         var pending: [PendingWake] = []
 
         for wake in ((try? projector.armedWakes()) ?? []) {
             guard let due = Timestamp.parse(wake.dueAt), due <= at else { continue }
+            if let snooze = deferredUntilByWake[wake.id], snooze > at { continue }
             pending.append(.selfScheduled(wake, due: due))
         }
         // 自定唤醒接管的前瞻不再走 prospective_due（避免同一件事两条路重复开口）
@@ -156,26 +264,110 @@ public actor WakeScheduler: WakeScheduling {
         for prospect in openProspects() where prospect.remindCount == 0 {
             guard !managed.contains(prospect.id) else { continue }
             guard let raw = prospect.dueAt, let due = Timestamp.parse(raw), due <= at else { continue }
+            if let snooze = deferredUntilByProspect[prospect.id], snooze > at { continue }
             pending.append(.prospectiveDue(prospect))
         }
-        // 同一时刻多触发：按优先级（prospective_due 2 < self_scheduled 3；其余轮次 P4.6 接入）
+        // 连接器队列：队首到点且未到重试时刻
+        for id in pendingConnectors.keys.sorted() {
+            guard let entry = pendingConnectors[id], entry.event.at <= at else { continue }
+            if let retryAt = entry.nextAttemptAt, retryAt > at { continue }
+            pending.append(.connectorEvent(id: id))
+        }
+
+        // 节律：心跳格（08:00 与清晨合并）；错过多个心跳合并成一次 catch-up 巡查
+        let slotsToday = WakeSchedule.heartbeatSlots(day: at, timeZone: timeZone)
+        let pendingSlots = slotsToday.filter { slot in
+            guard slot <= at else { return false }
+            if let last = lastHeartbeatSlot, slot <= last { return false }
+            return true
+        }
+        if let firstSlot = pendingSlots.first {
+            var remaining = pendingSlots
+            let today = Timestamp.dayString(from: at, timeZone: timeZone)
+            let morningSlot = slotsToday.first
+            let inMorningWindow = morningSlot.map {
+                at.timeIntervalSince($0) >= 0
+                    && at.timeIntervalSince($0) < WakeLimits.heartbeatInterval
+            } ?? false
+            if inMorningWindow, morningPendingDay != today,
+               let morningSlot, firstSlot <= morningSlot {
+                pending.append(.morning(now: at))
+                remaining.removeAll { $0 <= morningSlot }
+                lastHeartbeatSlot = morningSlot
+            }
+            if let only = remaining.first {
+                if remaining.count == 1 {
+                    pending.append(.heartbeat(slot: only, catchUp: false))
+                } else if let last = remaining.last {
+                    pending.append(.heartbeat(slot: last, catchUp: true))
+                }
+            }
+        }
+
+        // 夜间：23:30 当格必跑；跨过夜间后按 `NightlySchedule.dueDay` 补跑一次（幂等）
+        let nightSlot = Self.nightSlot(for: at, timeZone: timeZone)
+        if lastNightSlot != nightSlot {
+            let todayNight = Self.nightDate(dayOf: at, timeZone: timeZone)
+            let afterNight = at >= todayNight
+            let catchUpDue = afterNight || NightlySchedule.dueDay(
+                now: at, events: (try? reader.readAll()) ?? [], timeZone: timeZone
+            ) != nil
+            if catchUpDue {
+                pending.append(.night(now: at))
+            }
+        }
+
+        // 同一时刻多触发：按优先级 + 稳定排序键
         pending.sort { lhs, rhs in
             if lhs.path.priority != rhs.path.priority {
                 return lhs.path.priority < rhs.path.priority
             }
-            switch (lhs, rhs) {
-            case (.selfScheduled(let l, let ld), .selfScheduled(let r, let rd)):
-                return ld != rd ? ld < rd : l.id < r.id
-            case (.prospectiveDue(let l), .prospectiveDue(let r)):
-                return (l.dueAt ?? "") != (r.dueAt ?? "")
-                    ? (l.dueAt ?? "") < (r.dueAt ?? "") : l.id < r.id
-            default:
-                return false
-            }
+            return lhs.sortKey < rhs.sortKey
         }
         for item in pending {
             await perform(item.path, item: item, now: at)
         }
+    }
+
+    /// 合盖补账入口（App boot / 回前台）：与 `tick` 同一条补账路径，幂等可重复调。
+    public func reconcile(now: Date? = nil) async {
+        await tick(now: now)
+    }
+
+    /// 启动时从 `ticks.jsonl` 最近窗口尽力恢复退避状态（恢复不了从 30m 起）。
+    private func hydrateBackoffIfNeeded(now: Date) async {
+        guard !didHydrateBackoff else { return }
+        didHydrateBackoff = true
+        let records = ticks.read()
+        guard !records.isEmpty else { return }
+        let today = Timestamp.dayString(from: now, timeZone: timeZone)
+        let slotsToday = WakeSchedule.heartbeatSlots(day: now, timeZone: timeZone)
+        var count = 0
+        var lastEval: Date?
+        var lastSlot: Date?
+        var countingSilent = true
+        for record in records.reversed() {
+            guard let ts = Timestamp.parse(record.ts) else { continue }
+            guard Timestamp.dayString(from: ts, timeZone: timeZone) == today else { continue }
+            guard record.kind == .heartbeat || record.kind == .dayRhythmMorning else { continue }
+            if lastEval == nil, record.kind == .heartbeat {
+                lastEval = ts
+            }
+            if lastSlot == nil,
+               let match = slotsToday.first(where: { slotLabel($0) == record.slot }) {
+                lastSlot = match
+            }
+            if countingSilent {
+                if record.decision == .silent || record.decision == .deferred {
+                    count += 1
+                } else {
+                    countingSilent = false
+                }
+            }
+        }
+        if let lastEval { lastHeartbeatEvaluatedAt = lastEval }
+        if let lastSlot { lastHeartbeatSlot = lastSlot }
+        consecutiveSilentHeartbeats = min(count, 8)
     }
 
     /// 七路穷举分派（没有第八条，不设 default）。`user_message` 走 `AgentRuntime.send`，调度器只让位。
@@ -200,20 +392,598 @@ public actor WakeScheduler: WakeScheduling {
 
     // MARK: - 七路处理（P4.5 落 self_scheduled / prospective_due；P4.6 补心跳 / 清晨 / 夜间 / connector）
 
+    private func appendWakeEvent(
+        op: String,
+        id: String,
+        producer: EventSource,
+        payloadSource: String,
+        turn: String,
+        originSeq: Int64?,
+        result: String? = nil,
+        evidence: [Int64] = [],
+        reason: String? = nil
+    ) async -> Int64? {
+        do {
+            let event = try await writer.appendWake(
+                WakePayload(
+                    op: op, id: id, source: payloadSource, result: result,
+                    evidence: evidence, reason: reason
+                ),
+                source: producer, turn: turn, originSeq: originSeq
+            )
+            try? projector.apply(event)
+            return event.seq
+        } catch {
+            return nil
+        }
+    }
+
+    private func appendProspectRemind(
+        _ id: String, source: EventSource, turn: String, originSeq: Int64?
+    ) async {
+        let payload = ProspectPayload(op: "remind", id: id).json
+        if let event = try? await writer.append(
+            type: .prospect, source: source, turn: turn, originSeq: originSeq, payload: payload
+        ) {
+            try? projector.apply(event)
+        }
+    }
+
+    // MARK: connector_event（P4.6）
+
     private func handleConnector(_ item: PendingWake, now: Date) async {
-        _ = (item, now)
+        guard case .connectorEvent(let id) = item, let entry = pendingConnectors[id] else { return }
+        let started = clock.now()
+        let event = entry.event
+
+        // 先判相关度（heartbeat 路由）；解析失败 / 不相关 → 静默并移出队列
+        guard let verdict = await judge?.judgeConnector(event) else {
+            deliveredConnectorIDs.insert(id)
+            pendingConnectors.removeValue(forKey: id)
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "gate.judge_failed", ms: elapsedMS(since: started)
+            )
+            return
+        }
+        guard verdict.relevant else {
+            deliveredConnectorIDs.insert(id)
+            pendingConnectors.removeValue(forKey: id)
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "gate.not_relevant", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        // 相关 → 门 2；被拦下的保留队列，到点再评
+        let budget = await budgetSnapshot(now: now)
+        let gate2 = WakeGate.canSpeak(
+            now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
+            budget: budget, userBusy: userBusy, isMorningBrief: false
+        )
+        switch gate2 {
+        case .pass:
+            break
+        case .deferred(let reason, let until):
+            if reason != .userBusy {
+                var updated = entry
+                updated.nextAttemptAt = until ?? now.addingTimeInterval(WakeLimits.heartbeatInterval)
+                pendingConnectors[id] = updated
+            }
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .deferred,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            return
+        case .silent(let reason):
+            deliveredConnectorIDs.insert(id)
+            pendingConnectors.removeValue(forKey: id)
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        guard let runner else {
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "runner_missing", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        let wakeID = idGen.entityID(prefix: "wk_")
+        let turn = await writer.newTurnID()
+        guard let fireSeq = await appendWakeEvent(
+            op: "fire", id: wakeID, producer: .connector, payloadSource: "connector_event",
+            turn: turn, originSeq: nil, reason: verdict.why.isEmpty ? nil : verdict.why
+        ) else {
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "write_failed", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        let injection = WakeInjection(
+            path: .connectorEvent, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
+            because: event.title, check: "",
+            evidenceSeqs: event.evidenceSeqs, quietOnly: false,
+            detail: event.summary.isEmpty ? "连接器事件：\(event.title)" : event.summary
+        )
+        let request = WakeRunRequest(
+            turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
+            kind: "proactive", channel: "wake", injection: injection
+        )
+        let outcome: WakeRunOutcome
+        do {
+            outcome = try await runner.runWake(request)
+        } catch {
+            var updated = entry
+            updated.nextAttemptAt = now.addingTimeInterval(WakeLimits.heartbeatInterval)
+            pendingConnectors[id] = updated
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "error", ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: fireSeq
+            )
+            return
+        }
+
+        deliveredConnectorIDs.insert(id)
+        pendingConnectors.removeValue(forKey: id)
+
+        if outcome.evidenceRejected {
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .silent,
+                why: "gate.no_source", ms: elapsedMS(since: started),
+                wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? fireSeq
+            )
+            return
+        }
+        if let assistantSeq = outcome.assistantSeq {
+            await usageMeter.record("proactive_speak")
+            _ = await appendWakeEvent(
+                op: "done", id: wakeID, producer: .connector, payloadSource: "connector_event",
+                turn: turn, originSeq: fireSeq, result: outcome.resultText ?? "",
+                evidence: outcome.evidenceSeqs
+            )
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .acted,
+                why: "gate.all_pass", ms: elapsedMS(since: started),
+                wakeID: wakeID, ledgerSeq: assistantSeq
+            )
+            return
+        }
+        let closeSeq = await appendWakeEvent(
+            op: "result", id: wakeID, producer: .connector, payloadSource: "connector_event",
+            turn: turn, originSeq: fireSeq, result: outcome.resultText ?? "",
+            evidence: outcome.evidenceSeqs
+        )
+        ticks.append(
+            kind: .connectorEvent, slot: "-", decision: .silent,
+            why: "gate.all_pass", ms: elapsedMS(since: started),
+            wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? closeSeq
+        )
+    }
+
+    // MARK: heartbeat（P4.6）
+
+    private func heartbeatCandidates(now: Date) -> [HeartbeatCandidate] {
+        var result: [HeartbeatCandidate] = []
+        let managed = Set(((try? projector.wakes()) ?? []).map(\.prospectiveID))
+        for prospect in openProspects() where prospect.remindCount == 0 {
+            guard !managed.contains(prospect.id) else { continue }
+            guard let raw = prospect.dueAt, let due = Timestamp.parse(raw), due <= now else { continue }
+            let ref = prospect.createdSeq > 0 ? prospect.createdSeq : prospect.sourceSeq
+            result.append(HeartbeatCandidate(
+                refSeq: ref, kind: "prospect", summary: "到期前瞻：\(prospect.title)"
+            ))
+        }
+        for approval in ((try? projector.approvals()) ?? []) where approval.status == "requested" {
+            result.append(HeartbeatCandidate(
+                refSeq: approval.requestedSeq, kind: "approval",
+                summary: "挂着待确认：\(approval.tool)"
+            ))
+        }
+        for entry in pendingConnectors.values.sorted(by: { $0.event.at < $1.event.at }) {
+            result.append(HeartbeatCandidate(
+                refSeq: entry.event.evidenceSeqs.first ?? 0, kind: "connector",
+                summary: "未交付事件：\(entry.event.title)"
+            ))
+        }
+        // 昨夜 growth 提案（昨日 23:30 之后）
+        let dayStart = Self.calendar(timeZone).startOfDay(for: now)
+        let nightStart = dayStart.addingTimeInterval(-1800)
+        for event in ((try? reader.readAll()) ?? []) where event.type == .growth {
+            guard GrowthPayload(json: event.payload).op == "propose",
+                  let ts = Timestamp.parse(event.ts), ts >= nightStart, ts <= now
+            else { continue }
+            result.append(HeartbeatCandidate(
+                refSeq: event.seq, kind: "growth", summary: "昨夜提案：\(GrowthPayload(json: event.payload).tool)"
+            ))
+        }
+        return result
     }
 
     private func handleHeartbeat(_ item: PendingWake, now: Date) async {
-        _ = (item, now)
+        guard case .heartbeat(let slot, let catchUp) = item else { return }
+        let started = clock.now()
+        let slotText = slotLabel(slot)
+        lastHeartbeatSlot = slot
+
+        // 退避：距上次判定不足当前档间隔 → 不调模型，该格记 backoff
+        if !catchUp, let lastEval = lastHeartbeatEvaluatedAt {
+            let interval = WakeSchedule.heartbeatInterval(consecutiveSilent: consecutiveSilentHeartbeats)
+            if now.timeIntervalSince(lastEval) < interval {
+                consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+                ticks.append(
+                    kind: .heartbeat, slot: slotText, decision: .silent,
+                    why: "backoff", ms: elapsedMS(since: started)
+                )
+                return
+            }
+        }
+        lastHeartbeatEvaluatedAt = now
+
+        let candidates = heartbeatCandidates(now: now)
+        guard !candidates.isEmpty else {
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: catchUp ? "catchup_merged" : "gate.no_thing",
+                ms: elapsedMS(since: started)
+            )
+            return
+        }
+        guard let verdict = await judge?.judgeHeartbeat(candidates) else {
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: catchUp ? "catchup_merged" : "gate.judge_failed",
+                ms: elapsedMS(since: started)
+            )
+            return
+        }
+        guard verdict.matter else {
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: catchUp ? "catchup_merged" : "gate.no_matter",
+                ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        // 有事 → 门 2
+        let budget = await budgetSnapshot(now: now)
+        let gate2 = WakeGate.canSpeak(
+            now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
+            budget: budget, userBusy: userBusy, isMorningBrief: false
+        )
+        switch gate2 {
+        case .pass:
+            break
+        case .deferred(let reason, _):
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .deferred,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            return
+        case .silent(let reason):
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        guard let runner else {
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: "runner_missing", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        let wakeID = idGen.entityID(prefix: "wk_")
+        let turn = await writer.newTurnID()
+        guard let fireSeq = await appendWakeEvent(
+            op: "fire", id: wakeID, producer: .heartbeat, payloadSource: "heartbeat",
+            turn: turn, originSeq: nil
+        ) else {
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: "write_failed", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        let candidateRefs = Set(candidates.map(\.refSeq))
+        let evidence = verdict.items.map(\.refSeq).filter { $0 > 0 && candidateRefs.contains($0) }
+        let whyText = verdict.items.map(\.why).filter { !$0.isEmpty }.joined(separator: "；")
+        let summary = candidates.map(\.summary).joined(separator: "；")
+        let injection = WakeInjection(
+            path: .heartbeat, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
+            because: whyText.isEmpty ? "心跳巡查" : whyText, check: "",
+            evidenceSeqs: evidence, quietOnly: false,
+            detail: summary
+        )
+        let request = WakeRunRequest(
+            turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
+            kind: "proactive", channel: "wake", injection: injection
+        )
+        let outcome: WakeRunOutcome
+        do {
+            outcome = try await runner.runWake(request)
+        } catch {
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            _ = await appendWakeEvent(
+                op: "result", id: wakeID, producer: .heartbeat, payloadSource: "heartbeat",
+                turn: turn, originSeq: fireSeq, result: "中断：\(error.localizedDescription)",
+                evidence: []
+            )
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent, why: "error",
+                ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: fireSeq
+            )
+            return
+        }
+        if outcome.evidenceRejected {
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent, why: "gate.no_source",
+                ms: elapsedMS(since: started), wakeID: wakeID,
+                ledgerSeq: outcome.decisionSeq ?? fireSeq
+            )
+            return
+        }
+        if let assistantSeq = outcome.assistantSeq {
+            await usageMeter.record("proactive_speak")
+            consecutiveSilentHeartbeats = 0
+            // 开口后把对应到期前瞻标已交付（prospect(remind)）
+            for prospect in openProspects() where prospect.remindCount == 0 {
+                guard !managedProspectIDs().contains(prospect.id),
+                      let raw = prospect.dueAt,
+                      let due = Timestamp.parse(raw), due <= now
+                else { continue }
+                await appendProspectRemind(prospect.id, source: .heartbeat, turn: turn, originSeq: fireSeq)
+            }
+            _ = await appendWakeEvent(
+                op: "done", id: wakeID, producer: .heartbeat, payloadSource: "heartbeat",
+                turn: turn, originSeq: fireSeq, result: outcome.resultText ?? "",
+                evidence: outcome.evidenceSeqs
+            )
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .acted, why: "gate.all_pass",
+                ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: assistantSeq
+            )
+            return
+        }
+        consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+        let closeSeq = await appendWakeEvent(
+            op: "result", id: wakeID, producer: .heartbeat, payloadSource: "heartbeat",
+            turn: turn, originSeq: fireSeq, result: outcome.resultText ?? "",
+            evidence: outcome.evidenceSeqs
+        )
+        ticks.append(
+            kind: .heartbeat, slot: slotText, decision: .silent, why: "gate.all_pass",
+            ms: elapsedMS(since: started), wakeID: wakeID,
+            ledgerSeq: outcome.decisionSeq ?? closeSeq
+        )
+    }
+
+    private func managedProspectIDs() -> Set<String> {
+        Set(((try? projector.wakes()) ?? []).map(\.prospectiveID))
+    }
+
+    // MARK: 清晨简报（P4.6）
+
+    private struct MorningItem {
+        let refSeq: Int64
+        let summary: String
+        let urgent: Bool
+    }
+
+    private func morningItems(now: Date, urgentRemaining: Int) -> [MorningItem] {
+        var items: [MorningItem] = []
+        let cal = Self.calendar(timeZone)
+        let todayStart = cal.startOfDay(for: now)
+        let todayEnd = cal.date(byAdding: .day, value: 1, to: todayStart)
+            ?? todayStart.addingTimeInterval(86_400)
+        // 静默时段：昨日 23:30 ～ 今日 08:00
+        let quietStart = todayStart.addingTimeInterval(-1800)
+        let morningStart = todayStart.addingTimeInterval(8 * 3600)
+        var urgentUsed = 0
+
+        for prospect in openProspects() {
+            guard let raw = prospect.dueAt, let due = Timestamp.parse(raw), due < todayEnd else { continue }
+            let ref = prospect.createdSeq > 0 ? prospect.createdSeq : prospect.sourceSeq
+            guard ref > 0 else { continue }
+            let isUrgent = due >= quietStart && due < morningStart
+            if isUrgent {
+                guard urgentUsed < urgentRemaining else { continue }
+                urgentUsed += 1
+            }
+            let prefix = isUrgent ? "夜间到期：" : (due <= now ? "逾期：" : "今天到期：")
+            items.append(MorningItem(
+                refSeq: ref, summary: prefix + prospect.title, urgent: isUrgent
+            ))
+        }
+        for event in ((try? reader.readAll()) ?? []) where event.type == .growth {
+            let payload = GrowthPayload(json: event.payload)
+            guard payload.op == "propose",
+                  let ts = Timestamp.parse(event.ts), ts >= quietStart, ts <= now
+            else { continue }
+            items.append(MorningItem(
+                refSeq: event.seq, summary: "昨夜提案：\(payload.tool)", urgent: false
+            ))
+        }
+        for approval in ((try? projector.approvals()) ?? []) where approval.status == "requested" {
+            let notExpired = Timestamp.parse(approval.expiresAt).map { $0 > now } ?? true
+            guard notExpired else { continue }
+            items.append(MorningItem(
+                refSeq: approval.requestedSeq, summary: "待你确认：\(approval.tool)", urgent: false
+            ))
+        }
+        return items
     }
 
     private func handleMorning(_ item: PendingWake, now: Date) async {
-        _ = (item, now)
+        guard case .morning = item else { return }
+        let started = clock.now()
+        let today = Timestamp.dayString(from: now, timeZone: timeZone)
+        morningPendingDay = today
+        if lastHeartbeatSlot == nil {
+            lastHeartbeatSlot = WakeSchedule.heartbeatSlots(day: now, timeZone: timeZone).first
+        }
+
+        let budget = await budgetSnapshot(now: now)
+        let items = morningItems(now: now, urgentRemaining: budget.urgentReminderRemaining)
+        guard !items.isEmpty else {
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+                why: "gate.empty_brief", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        // 门 2（清晨简报口径）
+        let gate2 = WakeGate.canSpeak(
+            now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
+            budget: budget, userBusy: userBusy, isMorningBrief: true
+        )
+        switch gate2 {
+        case .pass:
+            break
+        case .silent(let reason):
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            return
+        case .deferred(let reason, _):
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .deferred,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        guard let runner else {
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+                why: "runner_missing", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        let wakeID = idGen.entityID(prefix: "wk_")
+        let turn = await writer.newTurnID()
+        guard let fireSeq = await appendWakeEvent(
+            op: "fire", id: wakeID, producer: .rhythm,
+            payloadSource: "day_rhythm_morning", turn: turn, originSeq: nil
+        ) else {
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+                why: "write_failed", ms: elapsedMS(since: started)
+            )
+            return
+        }
+
+        let evidence = items.map(\.refSeq)
+        let injection = WakeInjection(
+            path: .dayRhythmMorning, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
+            because: "清晨简报", check: "",
+            evidenceSeqs: evidence, quietOnly: false,
+            detail: items.map(\.summary).joined(separator: "；")
+        )
+        let request = WakeRunRequest(
+            turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
+            kind: "brief", channel: "wake", injection: injection
+        )
+        let outcome: WakeRunOutcome
+        do {
+            outcome = try await runner.runWake(request)
+        } catch {
+            _ = await appendWakeEvent(
+                op: "result", id: wakeID, producer: .rhythm,
+                payloadSource: "day_rhythm_morning", turn: turn, originSeq: fireSeq,
+                result: "中断：\(error.localizedDescription)", evidence: []
+            )
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .silent, why: "error",
+                ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: fireSeq
+            )
+            return
+        }
+        if outcome.evidenceRejected {
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+                why: "gate.no_source", ms: elapsedMS(since: started),
+                wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? fireSeq
+            )
+            return
+        }
+        if let assistantSeq = outcome.assistantSeq {
+            await usageMeter.record("proactive_speak")
+            await usageMeter.record("morning_brief")
+            if items.contains(where: \.urgent) {
+                await usageMeter.record("urgent_reminder")
+            }
+            _ = await appendWakeEvent(
+                op: "done", id: wakeID, producer: .rhythm,
+                payloadSource: "day_rhythm_morning", turn: turn, originSeq: fireSeq,
+                result: outcome.resultText ?? "", evidence: outcome.evidenceSeqs
+            )
+            ticks.append(
+                kind: .dayRhythmMorning, slot: "08:00", decision: .acted,
+                why: "gate.all_pass", ms: elapsedMS(since: started),
+                wakeID: wakeID, ledgerSeq: assistantSeq
+            )
+            return
+        }
+        let closeSeq = await appendWakeEvent(
+            op: "result", id: wakeID, producer: .rhythm,
+            payloadSource: "day_rhythm_morning", turn: turn, originSeq: fireSeq,
+            result: outcome.resultText ?? "", evidence: outcome.evidenceSeqs
+        )
+        ticks.append(
+            kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+            why: "gate.all_pass", ms: elapsedMS(since: started),
+            wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? closeSeq
+        )
     }
 
+    // MARK: 夜间整理（P4.6）
+
     private func handleNight(_ item: PendingWake, now: Date) async {
-        _ = (item, now)
+        guard case .night = item else { return }
+        let started = clock.now()
+        let slot = Self.nightSlot(for: now, timeZone: timeZone)
+        lastNightSlot = slot
+        guard let nightly else {
+            ticks.append(
+                kind: .dayRhythmNight, slot: "-", decision: .nightly,
+                why: "nightly.not_due", ms: elapsedMS(since: started)
+            )
+            return
+        }
+        let outcome = await nightly.runDueNightly(now: now)
+        let why: String
+        switch outcome.status {
+        case .ok: why = "nightly.ok"
+        case .notDue: why = "nightly.not_due"
+        case .alreadyDone: why = "nightly.already_done"
+        case .failed: why = "nightly.failed"
+        }
+        ticks.append(
+            kind: .dayRhythmNight, slot: "-", decision: .nightly,
+            why: why, ms: elapsedMS(since: started)
+        )
     }
 
     // MARK: - 门 1 / 门 2 / 门 3 接线
@@ -352,7 +1122,13 @@ public actor WakeScheduler: WakeScheduling {
             break
         case .deferred(.quiet, _):
             gateQuiet = true
-        case .deferred(let reason, _):
+            deferredUntilByWake.removeValue(forKey: wake.id)
+        case .deferred(let reason, let until):
+            if reason == .userBusy {
+                deferredUntilByWake.removeValue(forKey: wake.id)
+            } else {
+                deferredUntilByWake[wake.id] = until ?? now.addingTimeInterval(60)
+            }
             ticks.append(
                 kind: .selfScheduled, slot: slot, decision: .deferred,
                 why: "gate.\(reason.rawValue)", wakeID: wake.id
@@ -678,7 +1454,13 @@ public actor WakeScheduler: WakeScheduling {
             break
         case .deferred(.quiet, _):
             gateQuiet = true
-        case .deferred(let reason, _):
+            deferredUntilByProspect.removeValue(forKey: prospect.id)
+        case .deferred(let reason, let until):
+            if reason == .userBusy {
+                deferredUntilByProspect.removeValue(forKey: prospect.id)
+            } else {
+                deferredUntilByProspect[prospect.id] = until ?? now.addingTimeInterval(60)
+            }
             ticks.append(
                 kind: .prospectiveDue, slot: slot, decision: .deferred,
                 why: "gate.\(reason.rawValue)"
