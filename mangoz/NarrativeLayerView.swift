@@ -148,6 +148,9 @@ struct NarrativeLayerView: View {
                                 .id(tab)
                         }
                     }
+                    // 横向 ScrollView 会把内容压到视口宽，HStack 被压缩后宽度探针读不到真实内容宽
+                    // → 溢出判定永远 false（三角不出现且 scrollTo 无内容可滚）。先按子项理想宽撑开。
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 10)
                     .background(
                         GeometryReader { geo in
