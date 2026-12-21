@@ -76,3 +76,85 @@ struct LeftRoundedRectangle: Shape {
         ).path(in: rect)
     }
 }
+
+/// 面板内确认框数据（P6.6 手测修正：M 面板是 `.nonactivatingPanel` 浮窗，SwiftUI `.alert`
+/// 在这种窗口里可能弹不出来 / 点了系统按钮没反应；统一改用面板内 `ZConfirmOverlay`）。
+struct ZConfirmDialog: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let confirmTitle: String
+    var destructive: Bool = true
+    let action: () -> Void
+}
+
+/// 面板内确认层：半透明遮罩 + 居中卡片，铺满父视图；点遮罩 = 取消，点确认执行 `dialog.action`。
+struct ZConfirmOverlay: View {
+    let dialog: ZConfirmDialog
+    let onCancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            ZTheme.shadow.opacity(0.16)
+                .contentShape(Rectangle())
+                .onTapGesture { onCancel() }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(dialog.title)
+                    .font(ZTheme.serif(13.5, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(dialog.message)
+                    .font(ZTheme.sans(11))
+                    .foregroundStyle(ZTheme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button(action: onCancel) {
+                        Text("取消")
+                            .font(ZTheme.sans(10.5, .medium))
+                            .foregroundStyle(ZTheme.muted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(ZTheme.surface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(ZTheme.line, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    Button(action: dialog.action) {
+                        Text(dialog.confirmTitle)
+                            .font(ZTheme.sans(10.5, .semibold))
+                            .foregroundStyle(ZTheme.onGreen)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(dialog.destructive ? ZTheme.rose : ZTheme.green)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.defaultAction)
+                }
+                .padding(.top, 2)
+            }
+            .padding(14)
+            .frame(maxWidth: 280, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
+            .shadow(color: ZTheme.shadow.opacity(0.20), radius: 18, x: 0, y: 6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityAddTraits(.isModal)
+    }
+}

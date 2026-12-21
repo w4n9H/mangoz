@@ -59,11 +59,21 @@ struct OnboardingView: View {
                 didPrepare = false
             }
         }
-        .alert("取消编辑关系初始？", isPresented: $showCancelConfirm) {
-            Button("继续改", role: .cancel) {}
-            Button("不保存", role: .destructive) { model.cancelOnboardingEditing() }
-        } message: {
-            Text("这次改的不会写进账本。")
+        .overlay {
+            if showCancelConfirm {
+                ZConfirmOverlay(
+                    dialog: ZConfirmDialog(
+                        title: "取消编辑关系初始？",
+                        message: "这次改的不会写进账本。",
+                        confirmTitle: "不保存",
+                        action: {
+                            showCancelConfirm = false
+                            model.cancelOnboardingEditing()
+                        }
+                    ),
+                    onCancel: { showCancelConfirm = false }
+                )
+            }
         }
     }
 

@@ -17,21 +17,13 @@ struct NarrativeLayerView: View {
     @State private var rescheduleText = ""
     @State private var correctFactID: String?
     @State private var correctText = ""
-    @State private var confirmDialog: ConfirmDialog?
+    @State private var confirmDialog: ZConfirmDialog?
     @State private var expandedEpisodeID: String?
 
     // 页签条溢出：内容宽 / 视口宽 / 当前横向偏移（滚动坐标）
     @State private var tabsContentWidth: CGFloat = 0
     @State private var tabsViewportWidth: CGFloat = 0
     @State private var tabsOffset: CGFloat = 0
-
-    private struct ConfirmDialog: Identifiable {
-        let id = UUID()
-        let title: String
-        let message: String
-        let confirmTitle: String
-        let action: () -> Void
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -56,13 +48,10 @@ struct NarrativeLayerView: View {
             footer
         }
         .background(ZTheme.paper)
-        .alert(item: $confirmDialog) { dialog in
-            Alert(
-                title: Text(dialog.title),
-                message: Text(dialog.message),
-                primaryButton: .destructive(Text(dialog.confirmTitle)) { dialog.action() },
-                secondaryButton: .cancel(Text("取消"))
-            )
+        .overlay {
+            if let dialog = confirmDialog {
+                ZConfirmOverlay(dialog: dialog, onCancel: { confirmDialog = nil })
+            }
         }
     }
 
@@ -716,11 +705,11 @@ struct NarrativeLayerView: View {
                     .buttonStyle(.plain)
                     .help("标为已兑现")
                     Button {
-                        confirmDialog = ConfirmDialog(
+                        confirmDialog = ZConfirmDialog(
                             title: "放弃这条承诺？",
                             message: "「\(card.title)」会进「已放弃」；之后不再提醒。",
                             confirmTitle: "放弃",
-                            action: { model.dropCommitment(card.id) }
+                            action: { confirmDialog = nil; model.dropCommitment(card.id) }
                         )
                     } label: {
                         ghostButton("放弃")
@@ -837,11 +826,12 @@ struct NarrativeLayerView: View {
             manageMode = false
             return
         }
-        confirmDialog = ConfirmDialog(
+        confirmDialog = ZConfirmDialog(
             title: "放弃所选的 \(ids.count) 条承诺？",
             message: "它们会进「已放弃」；之后不再提醒。",
             confirmTitle: "放弃所选",
             action: {
+                confirmDialog = nil
                 model.dropCommitments(ids)
                 manageMode = false
                 selectedCommitments = []
@@ -1011,27 +1001,27 @@ struct NarrativeLayerView: View {
                         correctText = row.statement
                     }
                     Button("降权") {
-                        confirmDialog = ConfirmDialog(
+                        confirmDialog = ZConfirmDialog(
                             title: "降权这条记忆？",
                             message: "它还在，只是以后更少被想起。",
                             confirmTitle: "降权",
-                            action: { model.demoteFact(row.factID) }
+                            action: { confirmDialog = nil; model.demoteFact(row.factID) }
                         )
                     }
                     Button("失效") {
-                        confirmDialog = ConfirmDialog(
+                        confirmDialog = ZConfirmDialog(
                             title: "让这条记忆失效？",
                             message: "以后不再参与回忆；原句仍在账本。",
                             confirmTitle: "失效",
-                            action: { model.expireMemory(row.factID) }
+                            action: { confirmDialog = nil; model.expireMemory(row.factID) }
                         )
                     }
                     Button("删除") {
-                        confirmDialog = ConfirmDialog(
+                        confirmDialog = ZConfirmDialog(
                             title: "从记忆里删除？",
                             message: "删除只是不再记得，原文仍在账本；要抹掉原文用 mangozctl scrub。",
                             confirmTitle: "删除",
-                            action: { model.deleteMemory(row.factID) }
+                            action: { confirmDialog = nil; model.deleteMemory(row.factID) }
                         )
                     }
                 } label: {
@@ -1417,11 +1407,11 @@ struct NarrativeLayerView: View {
                     .help("接受这条修订并生效")
                     .accessibilityLabel("接受修订：\(row.summary)")
                     Button {
-                        confirmDialog = ConfirmDialog(
+                        confirmDialog = ZConfirmDialog(
                             title: "拒绝这条修订？",
                             message: "\(row.summary)\n拒绝后不会生效，记录留在修订历史里。",
                             confirmTitle: "拒绝",
-                            action: { model.rejectProposal(row.id) }
+                            action: { confirmDialog = nil; model.rejectProposal(row.id) }
                         )
                     } label: {
                         ghostButton("拒绝")
@@ -1592,11 +1582,11 @@ struct NarrativeLayerView: View {
                 .buttonStyle(.plain)
                 .help("改成你现在的说法（写一条 correction）")
                 Button {
-                    confirmDialog = ConfirmDialog(
+                    confirmDialog = ZConfirmDialog(
                         title: "降权这条记忆？",
                         message: "它还在，只是以后更少被想起。",
                         confirmTitle: "降权",
-                        action: { model.demoteFact(row.factID) }
+                        action: { confirmDialog = nil; model.demoteFact(row.factID) }
                     )
                 } label: {
                     ghostButton("降权")
@@ -1604,11 +1594,11 @@ struct NarrativeLayerView: View {
                 .buttonStyle(.plain)
                 .help("降权（写一条 forget(demote)）")
                 Button {
-                    confirmDialog = ConfirmDialog(
+                    confirmDialog = ZConfirmDialog(
                         title: "从记忆里删除？",
                         message: "删除只是不再记得，原文仍在账本；要抹掉原文用 mangozctl scrub。",
                         confirmTitle: "删除",
-                        action: { model.deleteMemory(row.factID) }
+                        action: { confirmDialog = nil; model.deleteMemory(row.factID) }
                     )
                 } label: {
                     ghostButton("删除")
