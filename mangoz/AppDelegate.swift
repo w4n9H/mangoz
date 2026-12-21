@@ -64,6 +64,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 手测 / 截图用：`MANGOZ_SHOW_S=1` 弹 S，`MANGOZ_SHOW_M=1` 展开 M。
         let env = ProcessInfo.processInfo.environment
+        #if DEBUG
+        // P5.7：`MANGOZ_SHOW_NARRATIVE=1` 启动直开叙事层；`MANGOZ_NARRATIVE_TAB=commitments|people|states|today` 落某段
+        if env["MANGOZ_SHOW_NARRATIVE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self else { return }
+                self.panels?.openM()
+                self.model.openNarrative()
+                if let raw = env["MANGOZ_NARRATIVE_TAB"],
+                   let tab = NarrativeTab(rawValue: raw) {
+                    self.model.setNarrativeTab(tab)
+                }
+            }
+            return
+        }
+        #endif
         if env["MANGOZ_SHOW_S"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.panels?.showS()

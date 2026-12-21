@@ -25,7 +25,7 @@
 - 7 个修订工具的入口、确认卡、`style.note` 3 条/周 与 `question.ask` 2 次/天预算、7 天提案过期扫描、5 条漂移探针 → P6（P2 只写 `growth(propose)`、只读 `freeze/unfreeze`、只折 `apply/reject` 的投影效果）。
 - `onboarding` 六题 / 关系初始 / 第一封信 → P6（稳定层的 `relations` 段 P2 留空不渲染）。
 - `wake` / `decision` / 心跳 / `ticks.jsonl` 侧账 / 定时器 → P4（P2 的夜间触发是 boot + 回合后的时间判定，不是定时器；P4 接管后只换调用点）。
-- 工具 / 审批 / 三道门 → P3；回看 / 叙事层 UI / 朋友抽屉 / 承诺卡 / 状态页 / `mangozctl scrub` 硬删账本行 → P5；SSE 流式 → P3；ASR / 图片 / `blobs/` / 多模态 content → P2a；按场景切模型 / 思考强度（设置窗，MiniMax 官方三只）→ P2b（`docs/P2b-functional-design.md`）。
+- 工具 / 审批 / 三道门 → P3；回看 / 叙事层 UI / 朋友抽屉 / 承诺卡 / 状态页 / `mangozctl scrub` 硬删账本行 → P5（已全部落地）；SSE 流式 → P3；ASR / 图片 / `blobs/` / 多模态 content → P2a；按场景切模型 / 思考强度（设置窗，MiniMax 官方三只）→ P2b（`docs/P2b-functional-design.md`）。
 
 ## 3. 工程骨架（增量）
 
@@ -265,7 +265,7 @@ public struct RecallHit {
 
 - **M 气泡尾注（2026-12-21 收口）**：正文旁只显示 `  hh:mm`（mono 9、muted）；**不显示 `§seq`**（普通用户看不懂，像乱码）——账本行号只保留在 hover 提示「账本第 N 行」里。气泡正文 12 pt（原 13）、行距 3；正文可拖选、右键复制（`.textSelection(.enabled)`），用户泡 / AI 泡 / 只发图气泡都适用。不改气泡圆角 / 宽度 / 颜色。
 - **右键菜单**：`设置… ⌘,` / `重建投影` / 分隔线 / `退出 MangoZ ⌘Q`。「重建投影」→ `AppModel.rebuildProjection()`：`ProjectionSync.rebuildManual`（读全量 → `Projector.rebuild` → 追加 `system(op:"rebuild", detail:"manual")` 折库）→ `refreshFromProjection()`；失败 NSLog；不弹确认（只动投影、账本只多一行）。
-- 叙事层（`layers` 按钮）仍置灰（P5）；S 小窗、右缘窄标签、钉住 / 闲置 / 热键全部不变。
+- 叙事层（`layers` 按钮）P5 已接（四段：今天 / 承诺 / 朋友 / 状态）；S 小窗、右缘窄标签、钉住 / 闲置 / 热键全部不变。
 - 手测钩子新增：`MANGOZ_RUN_NIGHTLY=1`（启动追平后强制跑一次夜间整理，DEBUG 控制）。
 
 ## 10. 分步与状态

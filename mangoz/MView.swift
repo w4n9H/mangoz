@@ -50,9 +50,14 @@ struct MView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            stream
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            composer
+            if model.narrativeOpen {
+                NarrativeLayerView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                stream
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                composer
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // 内容按面板左圆角裁剪：composer 自己的方角纸底（0.94）不能溢出到左下圆角外
@@ -144,10 +149,10 @@ struct MView: View {
             HStack(spacing: 2) {
                 ToolButton(
                     icon: .layers,
-                    active: false,
-                    enabled: false,
-                    help: "她记得的你（P5 接叙事层）",
-                    action: {}
+                    active: model.narrativeOpen,
+                    enabled: true,
+                    help: "她记得的你（叙事层）",
+                    action: { model.toggleNarrative() }
                 )
                 ToolButton(
                     icon: .pin,

@@ -32,7 +32,7 @@
 
 **不做**（明确划界）：
 - **真连接器**（日历 / 邮件 / 文件监控适配器）→ P7；P4 只把 `connector_event` 路径、优先级、去重与注入接口备好，用测试事件验证。
-- **「今天」可取消列表 UI / 折叠事流 / 承诺卡** → P5（P4 只落 `wakes` 投影与 `cancel` 能力，P5 接展示与点击取消）。
+- **「今天」可取消列表 UI / 折叠事流 / 承诺卡** → P5（P4 只落 `wakes` 投影与 `cancel` 能力；P5.7 已接叙事层「今天」折叠事流与承诺卡展示，承诺收口 / 改期写 `wake(cancel)`）。
 - **7 个修订工具 / 提案预算 / 漂移探针** → P6（夜间整理仍只产 P2 已定的提案；`style.note` 等不因 P4 提前启用）。
 - **系统通知 / 菜单栏角标 / 声音 / 点击气泡跳到对应行** → 不属 P4；主动消息只进 M / S（打开才看见）。
 - **专注模式 / 日历自动联动 / 自定义作息时间设置窗** → raw v0.3 以后；P4 固定默认值（心跳 08:00–23:00 / 30 min、静默 23:30–08:00、开口预算 3/天）。
@@ -251,7 +251,7 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 
 - 迁移 `v3 → v4`：`CREATE TABLE wakes` + 索引 + `meta.schema_version='4'` + `PRAGMA user_version=4`（旧 v3 库直接升空表）；重建 / 删库重放逐表相等；v4 比代码新仍拒绝打开（`schemaTooNew` 不变）。
 - `Projector.apply`：`wake(schedule)` → INSERT（status armed、fires 0、base_interval 秒）；`wake(fire)` → `fires = fires + 1, status = 'fired', fired_seq = event.seq, updated_seq = seq`；`wake(done/expired/cancel)` → `status = done|expired|cancelled, result = payload.result, updated_seq`；`wake(result)` → `result = payload.result, status = 'done'`（若仍 armed 则保持？规范：只对已 fired 行回填）；`decision` → 只进 `events`。渲染 / 索引不需要新 FTS 条目（唤醒文本不当记忆召回，避免自己脚步声污染召回）。
-- 读模型：`ProjectedWake`（`id / prospectiveID / because / check / dueAt / expireAt / onReady / maxFires / fires / status / createdSeq / firedSeq / result`）；`projector.armedWakes()` / `wakes()` 供调度（armed 按 `due_at` 升序）与 P5「今天」使用；`Projector` 仍「只吃事件、不读别的状态」。
+- 读模型：`ProjectedWake`（`id / prospectiveID / because / check / dueAt / expireAt / onReady / maxFires / fires / status / createdSeq / firedSeq / result`）；`projector.armedWakes()` / `wakes()` 供调度（armed 按 `due_at` 升序）与 P5「今天」使用（P5 已接）；`Projector` 仍「只吃事件、不读别的状态」。
 
 ### 8.3 侧账 `ticks.jsonl`
 
@@ -273,7 +273,7 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 - 不写 `user_message`；先写 `wake(fire)`（已在 `WakeScheduler`），由 `ContextAssembler.build` 以 `wake: WakeInjection` 组装：注入文本并入每轮层 `current`（`【你为什么醒】…` / `【这次要做的】…` / `【约束】只读…` / 门禁摘要），**不改稳定层**（prefix cache 命中保持）、**不改七块名**（`persona / tools / profile / recall / history / recent / current`），`context_snapshot` / 快照照常写（`ctx_hash` 进 `assistant_message`）；`user_message` 回合 `wake == nil`，字节与 P3 完全一致（旧快照 / 金测不变）。
 - 每步请求仍 `stream:true`，tools = 当前启用工具（17 / 19 项）但运行时按 `WakeGate` 只放行只读效果 + `wake.schedule`；模型若调 `write` / `external` / `irreversible` → `tool_result(error)`，不执行。仍然串行 / 只读并发 ≤ 4，墙钟 / 步数上限沿用 P3（200 步 / 10 min）；醒来回合不再出审批卡（`wake.schedule` 第 6 次例外：出卡并结束回合，等用户批准）。
 - 出口：`speak` → 校验门 3 → 写 `assistant_message(kind:"proactive"|"brief")`（`grounding` 带 evidence seq / tool seq）；`quiet` → 不写 `assistant_message`，结果文本交给 `WakeScheduler` 写 `wake(result)`；失败 / 取消 / 超时 → 不写半条回复，侧账 `silent(error)` / `decision`。
-- `on_ready: quiet` 的 `wake(result)` 在 M 不显示、不占预算、不计 `lastReply`；P5「今天」可作为一行折叠事流展示。
+- `on_ready: quiet` 的 `wake(result)` 在 M 不显示、不占预算、不计 `lastReply`；P5「今天」已按折叠事流展示。
 
 ### 9.2 App 定时与并发
 
@@ -337,5 +337,5 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 - **时区 / 跨午夜 / 夏令时**：静默、心跳格、预算都按注入 `TimeZone` 的本地日历算；测试固定时区与跨午夜边界；真实系统时区改变时下次 tick 按新时区重算（已过期的唤醒按过期处置，不重复）。
 - **重启失败恢复**：调度状态以主账 `wake` 事件 + `wakes` 投影为准；`ticks.jsonl` 只做展示与退避尽力恢复；投影落后走 P1 追平；删库重放不依赖侧账。
 - **醒来回合只读**：即使模型在醒来回合误判想写文件，也只拿到 `tool_result(error)`；所有真正写 / 外部动作仍需你的回话或审批卡（P3 闸门不变）。
-- **前瞻归属 / 收口**：P4 允许 `wake.schedule` 在**用户回合**顺手 `prospect(add)`（`source_seq` 绑当前 user_message），醒来回合只许沿用同一 `prospective_id`；`self_scheduled` 有结果后自动 `prospect(done)` 是 P4 的简化（P6 的修订工具 / 用户明确 done 之前先如此）；若你之后在 P6 / P5 改了前瞻状态，调度器以投影 `status == open` 为准（已关闭就不醒），至多留下一条 `wake` 行，不破坏账本。
-- **未做而留痕**：系统通知 / 角标 / 声音、P5「今天」取消入口、P7 真连接器、v0.3 专注模式 / 日历联动均不在 P4；本文不承诺其行为。
+- **前瞻归属 / 收口**：P4 允许 `wake.schedule` 在**用户回合**顺手 `prospect(add)`（`source_seq` 绑当前 user_message），醒来回合只许沿用同一 `prospective_id`；`self_scheduled` 有结果后自动 `prospect(done)` 是 P4 的简化（P6 的修订工具 / 用户明确 done 之前先如此）；若你之后在 P6 / P5 改了前瞻状态，调度器以投影 `status == open` 为准（已关闭就不醒），至多留下一条 `wake` 行，不破坏账本（P5 主权收口 / 改期已按此取消 armed 唤醒）。
+- **未做而留痕**：系统通知 / 角标 / 声音、P5「今天」展示与取消入口（P5.7 已接折叠事流展示与承诺收口）、P7 真连接器、v0.3 专注模式 / 日历联动均不在 P4；本文不承诺其行为。

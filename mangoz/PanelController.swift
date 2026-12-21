@@ -192,6 +192,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.setFrame(closedFrameM(for: screen), display: false)
             panel.makeKeyAndOrderFront(nil)
             animateMFrame(panel, to: target, duration: 0.34, timing: .easeOut)
+            // P5.7：面板缩回 / 重开回到对话层（不记叙事层状态）
+            model.resetNarrativeState()
         } else {
             animateMFrame(panel, to: target, duration: 0.34, timing: .easeOut)
             panel.makeKey()
@@ -221,6 +223,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if model.pinned && !force { return }
         mShouldBeVisible = false
         model.pinned = false
+        model.resetNarrativeState()
         removeIdleAndMonitor()
         guard let panel = mPanel else { return }
         let target = closedFrameM(for: panel.screen ?? screenForPanels)
@@ -325,7 +328,15 @@ final class PanelController: NSObject, NSWindowDelegate {
         )
         panel.contentView = host
         panel.delegate = self
-        panel.onCancel = { [weak self] in self?.closeM() }
+        panel.onCancel = { [weak self] in
+            guard let self else { return }
+            // P5.7：叙事层里 ESC 先回对话层（不收起面板）；对话层里照旧缩回
+            if self.model.narrativeOpen {
+                self.model.closeNarrative()
+            } else {
+                self.closeM()
+            }
+        }
         mHost = host
         mPanel = panel
         return panel

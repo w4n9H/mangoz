@@ -34,9 +34,21 @@ FAILED=0
 
 echo "toolchain: $DEVELOPER_DIR"
 
-# ── step1: Core 单测 ───────────────────────────────────────────────
+# ── step1: Core 构建（含 mangozctl）+ 单测 ─────────────────────────
 {
-    echo "===== step1: swift test (MangoZCore) ====="
+    echo "===== step1a: swift build (MangoZCore · mangozctl) ====="
+} >> "$LOG"
+swift build --package-path MangoZCore >> "$LOG" 2>&1
+RC_PKG=$?
+if [[ $RC_PKG -ne 0 ]] && grep -cE 'sandbox_apply: Operation not permitted' "$LOG" >/dev/null; then
+    {
+        echo "===== step1a retry: --disable-sandbox (环境不支持 SPM manifest sandbox) ====="
+    } >> "$LOG"
+    swift build --package-path MangoZCore --disable-sandbox >> "$LOG" 2>&1
+    RC_PKG=$?
+fi
+{
+    echo "===== step1b: swift test (MangoZCore) ====="
 } >> "$LOG"
 swift test --package-path MangoZCore >> "$LOG" 2>&1
 RC_TEST=$?
@@ -45,17 +57,17 @@ RC_TEST=$?
 # 本包零外部依赖，manifest 只 import PackageDescription，故降级重试是安全等价，且**只在命中该错误时**才降级。
 if [[ $RC_TEST -ne 0 ]] && grep -cE 'sandbox_apply: Operation not permitted' "$LOG" >/dev/null; then
     {
-        echo "===== step1 retry: --disable-sandbox (环境不支持 SPM manifest sandbox) ====="
+        echo "===== step1b retry: --disable-sandbox (环境不支持 SPM manifest sandbox) ====="
     } >> "$LOG"
     swift test --package-path MangoZCore --disable-sandbox >> "$LOG" 2>&1
     RC_TEST=$?
 fi
 CASES=$(grep -cE '^Test Case .* passed' "$LOG")
 FAILS=$(grep -cE '^Test Case .* failed|error:' "$LOG")
-if [[ $RC_TEST -eq 0 ]]; then
-    echo "step1 PASS  swift test · ${CASES} cases"
+if [[ $RC_PKG -eq 0 && $RC_TEST -eq 0 ]]; then
+    echo "step1 PASS  swift build · swift test · ${CASES} cases"
 else
-    echo "step1 FAIL  swift test rc=${RC_TEST} · ${CASES} cases passed · ${FAILS} failure lines"
+    echo "step1 FAIL  swift build rc=${RC_PKG} · swift test rc=${RC_TEST} · ${CASES} cases passed · ${FAILS} failure lines"
     FAILED=1
 fi
 
@@ -88,4 +100,4 @@ fi
 
 echo "GATE GREEN  (log: $LOG)"
 echo "app: $APP"
-echo "手测清单: docs/P1-functional-design.md §11"
+echo "手测清单: docs/P5-functional-design.md §11（P5）· docs/P1-functional-design.md §11"

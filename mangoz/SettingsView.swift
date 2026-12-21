@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import MangoZCore
 
 /// 设置窗（P1 §9 + P2b §7 + P3.7 §10）：
@@ -16,6 +17,8 @@ struct SettingsView: View {
     @State private var deepSeekError: String?
     @State private var imageError: String?
     @State private var workspaceError: String?
+    @State private var exportIncludeBlobs = false
+    @State private var exportStatus: String?
     @FocusState private var fieldFocused: Bool
     @FocusState private var deepSeekFocused: Bool
 
@@ -46,6 +49,8 @@ struct SettingsView: View {
             imageBlock
             sectionDivider
             workspaceBlock
+            sectionDivider
+            narrativeBlock
         }
         .padding(.horizontal, 22)
         .padding(.top, 18)
@@ -497,7 +502,170 @@ struct SettingsView: View {
         return path
     }
 
+    // MARK: - 区块 6 · 叙事层（P5.7）
+
+    private var narrativeBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("叙事层")
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text("她记得的你：周记、承诺、朋友和状态页；原文永远都在账本。")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: Binding(
+                    get: { model.lookbackConfig.weekly },
+                    set: { model.setWeeklyEnabled($0) }
+                )) {
+                    Text("周记（周一早一条）")
+                        .font(ZTheme.sans(11.5))
+                        .foregroundStyle(ZTheme.ink)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .accessibilityLabel("周记开关")
+
+                Toggle(isOn: Binding(
+                    get: { !model.lookbackConfig.peopleHidden },
+                    set: { model.setPeopleDrawerVisible($0) }
+                )) {
+                    Text("朋友抽屉")
+                        .font(ZTheme.sans(11.5))
+                        .foregroundStyle(ZTheme.ink)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .accessibilityLabel("朋友抽屉开关")
+            }
+            .padding(.top, 10)
+
+            if !model.lookbackConfig.hiddenPeople.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("隐藏的人")
+                        .font(ZTheme.sans(11))
+                        .foregroundStyle(ZTheme.ink2)
+                        .padding(.top, 4)
+                    ForEach(model.lookbackConfig.hiddenPeople, id: \.self) { id in
+                        hiddenPersonRow(id)
+                    }
+                }
+                .padding(.top, 8)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button(action: exportArchive) {
+                        Text("导出包…")
+                            .font(ZTheme.sans(11, .semibold))
+                            .foregroundStyle(ZTheme.green)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(ZTheme.green.opacity(0.10))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.exportingArchive)
+                    .help("把账本（按隐私选项）导出成一个 .mangozpack 文件")
+                    .accessibilityLabel("导出包")
+                    Toggle(isOn: $exportIncludeBlobs) {
+                        Text("带图片 blobs")
+                            .font(ZTheme.sans(10.5))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                    .toggleStyle(.checkbox)
+                    .controlSize(.mini)
+                    .accessibilityLabel("带图片 blobs")
+                    if model.exportingArchive {
+                        Text("导出中…")
+                            .font(ZTheme.mono(9.5))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                if let exportStatus {
+                    Text(exportStatus)
+                        .font(ZTheme.mono(9.5))
+                        .foregroundStyle(exportStatus.hasPrefix("已导出") ? ZTheme.green : ZTheme.rose)
+                        .lineLimit(2)
+                }
+                if let narrativeNotice = model.narrativeNotice {
+                    Text(narrativeNotice)
+                        .font(ZTheme.mono(9.5))
+                        .foregroundStyle(ZTheme.rose)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.top, 12)
+
+            Text("导入：mangozctl import --in <包>")
+                .font(ZTheme.mono(9.5))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 10)
+            Text("硬删：mangozctl scrub <seq>…")
+                .font(ZTheme.mono(9.5))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 3)
+        }
+    }
+
+    private func hiddenPersonRow(_ id: String) -> some View {
+        let name = model.peopleBoard.people.first { $0.id == id }?.name ?? id
+        return HStack(spacing: 6) {
+            Text(name)
+                .font(ZTheme.mono(10.5))
+                .foregroundStyle(ZTheme.ink2)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Button {
+                model.unhidePerson(id)
+            } label: {
+                Text("×")
+                    .font(ZTheme.sans(11.5, .semibold))
+                    .foregroundStyle(ZTheme.muted)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(Color(hex: 0x14171E, opacity: 0.05)))
+            }
+            .buttonStyle(.plain)
+            .help("重新显示这个人")
+            .accessibilityLabel("重新显示 \(name)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
     // MARK: - 动作
+
+    private func exportArchive() {
+        let panel = NSSavePanel()
+        panel.title = "导出包"
+        panel.prompt = "导出"
+        panel.nameFieldStringValue = model.suggestedExportFilename()
+        panel.canCreateDirectories = true
+        if let type = UTType(filenameExtension: "mangozpack") {
+            panel.allowedContentTypes = [type]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let includeBlobs = exportIncludeBlobs
+        exportStatus = nil
+        Task { @MainActor in
+            let error = await model.exportArchive(to: url, includeBlobs: includeBlobs)
+            if let error {
+                exportStatus = "导出失败：\(error)"
+            } else {
+                exportStatus = "已导出：\(url.path)"
+            }
+        }
+    }
 
     /// 换模型：当前思考档不在新模型支持档里 → 回落该模型默认档，并随同一次配置事件写下去。
     private func chooseModel(_ scene: ModelRoutes.Scene, requestID: String) {

@@ -17,7 +17,7 @@
 
 **做**：仓库骨架（App + `MangoZKit` + `MangoZCore` + `scripts/gate.sh`）；事件信封与 15 类枚举（P1 只发 4 类）；`EventLog`（追加 / 读 / 坏尾行修复）；`LedgerWriter`；SQLite 投影 9 表 + FTS5 的 v1 DDL（P1 只折 `events` / `messages`）；`Projector` 与整库重建；最小 `AgentRuntime`（单回合、无工具、非流式）；`ContextAssembler`（占位稳定层 + 最近 10 轮 + 输入）；`ModelClient`（协议 + MiniMax M4 实现）；S 小窗 322 pt + M 面板 420 pt；启动流程（锁 → 修尾 → 取号 → 开库 → 追平 → UI）；最小设置窗（只放 MiniMax key）。
 
-**不做**：工具 / 闸门 / 审批（P3）；唤醒 / 心跳 / 三道门 / 侧账 ticks（P4）；叙事六层的数据写入（表先建空着，P2）；语音输入与图片（P2a，输入条麦克风 / 图片按钮不加）；夜间整理、回看叙事层、连接器、导出 / scrub（P5–P7）；SSE 流式（P3）；onboarding（P6，P1 用占位人格文本）。
+**不做**：工具 / 闸门 / 审批（P3）；唤醒 / 心跳 / 三道门 / 侧账 ticks（P4）；叙事六层的数据写入（表先建空着，P2）；语音输入与图片（P2a，输入条麦克风 / 图片按钮不加）；夜间整理、回看叙事层、连接器、导出 / scrub（回看叙事层 / 导出 / scrub 已于 P5 落地；连接器 → P7）；SSE 流式（P3）；onboarding（P6，P1 用占位人格文本）。
 
 ## 3. 工程骨架
 
@@ -54,7 +54,7 @@ scripts/gate.sh           swift test → xcodebuild build → 打印手测清单
 ├─ db/mangoz.sqlite       ✅ 投影 + FTS5 · 删了自动重建（+ -wal / -shm）
 ├─ blobs/                 （P2a）
 ├─ cache/ · logs/         ✅ logs/ 本机诊断日志，7 天滚动 · cache/ 随时可删
-├─ backup/                （P5）
+├─ backup/                ✅ scrub / import --force 备份（P5）
 └─ .lock                  ✅ 单实例 flock 锁
 ```
 
@@ -82,7 +82,7 @@ scripts/gate.sh           swift test → xcodebuild build → 打印手测清单
 3. **追加 + fsync**：主账本每行 `fsync`；写盘成功才 `nextSeq += 1`。
 4. **投影**：同一条调用链上 `await projector.apply(ev)`（一个事务写 SQLite + 更新 `meta.last_seq`）；投影失败**不回滚账本**，下次启动按 `meta.last_seq` 追平。
 5. **通知 UI**：`NotificationCenter` / AsyncStream 发投影变更快照；界面不读账本、不写库。
-6. **错了补一行**：P1 只读账本无改历史；任何纠正 / 重建都是新事件（`scrub` 硬删 P5 另做）。
+6. **错了补一行**：P1 只读账本无改历史；任何纠正 / 重建都是新事件（`scrub` 硬删已由 P5 `mangozctl scrub` 另做）。
 
 **启动顺序**（`AppDelegate.applicationDidFinishLaunching` 里串行跑完再起 UI）`[S §05]`：
 抢 `.lock` → 修尾行 → 读尾取 seq → 开 `mangoz.sqlite`（WAL）→ 追平投影 → 起 UI。
@@ -128,7 +128,7 @@ user 输入 → Ledger.append(user_message)
 - **S 小窗**：顶部一行状态；中部「等你确认」槽位（P1 恒空，P3 起才放审批卡）；输入行（占位「跟她说一句…」+ ↑ 发送，Enter 发送）；底部「展开 M →」。**无左栏、无统计、无展开态**。
 - **M 贴边面板**（P1 时宽 360 × 高 500–660 pt（约 62% 可视高）；2026-12-21 先放宽到 400 × 560–740 嫌大，最终回调为宽 380 × 高 520–700 pt（约 66% 可视高，见 P3 §10「原型对齐」），贴屏幕右缘垂直居中，左侧阴影留白 44 pt；样式同原型）：
   - 打开：点 S 的「展开 M →」/ 点屏幕右缘窄标签；缩回：ESC / 点面板外 / 右上 › / 30 秒无操作自动缩回；可钉住（钉住后不自动缩回）。悬停 450 ms 滑出与动效放 P7；全屏应用下只保留菜单栏图标 + 热键，不做边缘悬停 `[U]`。
-  - 头部：日期（今天 / 昨天 / 12月17日 周四）+ 右上：layers（置灰，P5 开叙事层）、钉住、› 缩回。
+  - 头部：日期（今天 / 昨天 / 12月17日 周四）+ 右上：layers（P5 起可切叙事层）、钉住、› 缩回。
   - 消息区：你发的靠右绿色气泡；她的回复左对齐纯文本；每轮下面有极小时间（§ 等 P2 接 seq 出处）；空态一行占位文案（P7 统一走查，P1 不雕）。
   - 输入条（P1）：仅 `<input>` + 发送按钮；麦克风 / 图片按钮 P2a 加；发送中禁用输入并显示「在写…」。
   - 底部：左侧权限 chip「替你办 · 先问我」（置灰，P3 开）；右侧「ESC 缩回」。

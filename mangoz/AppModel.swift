@@ -98,6 +98,23 @@ private final class ReasoningCoalescer: @unchecked Sendable {
     }
 }
 
+/// P5.7 叙事层四段（M 的第二层，不新开窗）。
+enum NarrativeTab: String, CaseIterable, Equatable {
+    case today
+    case commitments
+    case people
+    case states
+
+    var title: String {
+        switch self {
+        case .today: return "今天"
+        case .commitments: return "承诺"
+        case .people: return "朋友"
+        case .states: return "状态"
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     enum BootOutcome: Equatable {
@@ -139,6 +156,31 @@ final class AppModel: ObservableObject {
     /// P3.7：S「去看」→ 打开 M 并滚到这张卡
     @Published private(set) var focusCardID: String?
     @Published private(set) var focusCardTick = 0
+
+    // MARK: - P5.7 叙事层（第二层：今天 / 承诺 / 朋友 / 状态）
+
+    /// 是否在叙事层（false = 对话层）
+    @Published var narrativeOpen = false
+    /// 当前段的 tab（`今天` / `承诺` / `朋友` / `状态`）
+    @Published var narrativeTab: NarrativeTab = .today
+    /// 折叠事流（按日分组，只读）
+    @Published private(set) var narrativeDays: [FeedDay] = []
+    /// 账本事件（原文卡 / 复制用）
+    @Published private(set) var narrativeEvents: [LedgerEvent] = []
+    /// 承诺墙三组卡（从投影现读）
+    @Published private(set) var commitmentBoard = CommitmentBoard()
+    /// 朋友抽屉（从投影 + 配置现读）
+    @Published private(set) var peopleBoard = PeopleBoard()
+    /// `meta.lookback` 配置（周记 / 朋友抽屉 / 隐藏的人）
+    @Published private(set) var lookbackConfig = LookbackConfig.default
+    /// 8 个状态页的实时命中集合
+    @Published private(set) var liveStatusKinds: Set<StatusPageKind> = []
+    /// 合盖补账摘要（内存，来自 `WakeScheduler.reconcileSummary`）
+    @Published private(set) var reconcileSummary: ReconcileSummary?
+    /// 主权动作 / 配置保存失败原因（叙事层顶部短提示）
+    @Published private(set) var narrativeNotice: String?
+    /// 导出包进行中
+    @Published private(set) var exportingArchive = false
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
@@ -815,6 +857,210 @@ final class AppModel: ObservableObject {
         } else {
             lastReply = nil
             lastReplyTime = nil
+        }
+        refreshNarrative()
+        refreshReconcileSummary()
+    }
+
+    // MARK: - 叙事层（P5.7）
+
+    /// 叙事层开关：`layers` 按钮点亮 / 再点回对话层。
+    func toggleNarrative() {
+        if narrativeOpen {
+            closeNarrative()
+        } else {
+            openNarrative()
+        }
+    }
+
+    func openNarrative() {
+        narrativeOpen = true
+        narrativeNotice = nil
+        refreshNarrative()
+    }
+
+    /// ESC / 面板缩回：回到对话层（不收起面板由调用方决定）。
+    func closeNarrative() {
+        narrativeOpen = false
+        narrativeTab = .today
+        narrativeNotice = nil
+    }
+
+    func setNarrativeTab(_ tab: NarrativeTab) {
+        narrativeTab = tab
+        narrativeNotice = nil
+    }
+
+    /// 面板缩回 / 重开：不记状态，回到对话层与第一段。
+    func resetNarrativeState() {
+        narrativeOpen = false
+        narrativeTab = .today
+        narrativeNotice = nil
+    }
+
+    private func refreshReconcileSummary() {
+        guard let scheduler else { return }
+        Task { @MainActor [weak self] in
+            let summary = await scheduler.reconcileSummary
+            guard let self, self.reconcileSummary != summary else { return }
+            self.reconcileSummary = summary
+            self.refreshNarrative()
+        }
+    }
+
+    /// 从账本 + 投影 + 侧账现读四段读模型（不写任何东西）。
+    private func refreshNarrative() {
+        guard let session else { return }
+        let now = clock?.now() ?? Date()
+        let events = (try? session.reader.readAll()) ?? []
+        let ticks = TickLedger(root: session.root).read()
+        narrativeEvents = events
+        narrativeDays = LookbackFeed.build(
+            events: events, ticks: ticks, now: now, timeZone: .current
+        )
+        lookbackConfig = LookbackConfig.load(projector: session.projector)
+        commitmentBoard = (try? CommitmentBoard.build(
+            projector: session.projector, now: now, timeZone: .current
+        )) ?? CommitmentBoard()
+        peopleBoard = (try? PeopleBoard.build(
+            projector: session.projector, config: lookbackConfig, timeZone: .current
+        )) ?? PeopleBoard()
+        liveStatusKinds = StatusPages.liveStates(
+            now: now, events: events, reconcileSummary: reconcileSummary, timeZone: .current
+        )
+    }
+
+    /// 原文卡：按 seq 找事件（账本原文在 `narrativeEvents`）。
+    func narrativeEvent(seq: Int64) -> LedgerEvent? {
+        narrativeEvents.first { $0.seq == seq }
+    }
+
+    /// 主权动作统一入口：失败只置 `narrativeNotice`（零写入），成功刷新投影 / 读模型。
+    private func performLookback(
+        _ body: @escaping (LookbackActions) async throws -> LookbackActionOutcome
+    ) {
+        guard let session else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        let actions = LookbackActions(writer: session.writer, projector: session.projector)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let outcome = try await body(actions)
+                self.narrativeNotice = nil
+                if outcome.refresh { self.refreshFromProjection() }
+            } catch {
+                self.narrativeNotice = String(describing: error)
+            }
+        }
+    }
+
+    func completeCommitment(_ id: String) {
+        performLookback { try await $0.complete(prospectID: id) }
+    }
+
+    func dropCommitment(_ id: String, note: String? = nil) {
+        performLookback { try await $0.drop(prospectID: id, note: note) }
+    }
+
+    func dropCommitments(_ ids: [String]) {
+        performLookback { try await $0.dropMany(prospectIDs: ids) }
+    }
+
+    func rescheduleCommitment(_ id: String, dueAt: String) {
+        performLookback { try await $0.reschedule(prospectID: id, dueAt: dueAt) }
+    }
+
+    func correctFact(_ factID: String, statement: String) {
+        performLookback { try await $0.correct(factID: factID, statement: statement) }
+    }
+
+    func demoteFact(_ factID: String) {
+        performLookback { try await $0.demote(factID: factID) }
+    }
+
+    func expireMemory(_ id: String) {
+        performLookback { try await $0.expire(id: id) }
+    }
+
+    func deleteMemory(_ id: String) {
+        performLookback { try await $0.delete(id: id) }
+    }
+
+    // MARK: 叙事层配置（settings + 朋友抽屉）
+
+    private func saveLookback(_ config: LookbackConfig) {
+        guard let session else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let outcome = try await LookbackConfig.save(
+                    config, via: session.writer, projector: session.projector
+                )
+                self.narrativeNotice = nil
+                if outcome.refresh { self.refreshFromProjection() } else { self.refreshNarrative() }
+            } catch {
+                self.narrativeNotice = "没存上：\(error)"
+            }
+        }
+    }
+
+    func setWeeklyEnabled(_ enabled: Bool) {
+        var next = lookbackConfig
+        next.weekly = enabled
+        saveLookback(next)
+    }
+
+    /// 朋友抽屉开关：`people_hidden` 反向显示。
+    func setPeopleDrawerVisible(_ visible: Bool) {
+        var next = lookbackConfig
+        next.peopleHidden = !visible
+        saveLookback(next)
+    }
+
+    func hidePerson(_ personID: String) {
+        var next = lookbackConfig
+        next.hiddenPeople = next.hiddenPeople + [personID]
+        saveLookback(next)
+    }
+
+    func unhidePerson(_ personID: String) {
+        var next = lookbackConfig
+        next.hiddenPeople = next.hiddenPeople.filter { $0 != personID }
+        saveLookback(next)
+    }
+
+    func clearNarrativeNotice() {
+        narrativeNotice = nil
+    }
+
+    // MARK: 导出包（设置窗「叙事层」段）
+
+    /// 默认文件名 `MangoZ-export-<yyyyMMdd>.mangozpack`。
+    func suggestedExportFilename(now: Date = Date()) -> String {
+        let day = Timestamp.dayString(from: now).replacingOccurrences(of: "-", with: "")
+        return "MangoZ-export-\(day).mangozpack"
+    }
+
+    /// 导出到用户选的路径：默认带朋友与承诺、不带 blobs。返回 nil 成功 / 失败短因。
+    func exportArchive(to url: URL, includeBlobs: Bool) async -> String? {
+        guard let session else { return "还没准备好，稍后再试" }
+        exportingArchive = true
+        defer { exportingArchive = false }
+        let root = session.root
+        let options = ArchiveOptions(people: true, prospects: true, blobs: includeBlobs)
+        do {
+            let report = try await Task.detached(priority: .userInitiated) {
+                try ArchiveBundle.export(root: root, options: options, clock: SystemClock())
+            }.value
+            try report.data.write(to: url, options: .atomic)
+            return nil
+        } catch {
+            return "导出失败：\(error)"
         }
     }
 
