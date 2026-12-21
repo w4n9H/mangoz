@@ -46,7 +46,11 @@ final class LedgerCodecTests: XCTestCase {
             "tool_call", "tool_result", "approval", "prospect", "growth", "correction",
             "forget", "episode", "nightly", "system",
         ])
-        XCTAssertEqual(EventSource.allCases.count, 9)
+        XCTAssertEqual(EventSource.allCases.count, 11)
+        XCTAssertEqual(Set(EventSource.allCases.map(\.rawValue)), [
+            "user", "assistant", "tool", "timer", "connector", "heartbeat",
+            "rhythm", "nightly", "system", "prospective_due", "self_scheduled",
+        ])
         for (offset, type) in EventType.allCases.enumerated() {
             let event = LedgerEvent(
                 seq: Int64(offset + 1), ts: sampleTS, turn: "t_0001", type: type, source: .system,

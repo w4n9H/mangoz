@@ -75,6 +75,50 @@ public struct ProjectedPointer: Equatable, Sendable {
     }
 }
 
+/// 自定唤醒读模型（`wakes` 表一行，P4 §8.2）。
+public struct ProjectedWake: Equatable, Sendable {
+    public let id: String
+    public let prospectiveID: String
+    public let because: String
+    public let check: String
+    public let dueAt: String
+    public let expireAt: String?
+    public let onReady: String
+    public let maxFires: Int
+    public let fires: Int
+    public let baseInterval: Int
+    /// `armed | fired | done | expired | cancelled`
+    public let status: String
+    public let createdSeq: Int64
+    public let firedSeq: Int64?
+    public let result: String?
+    public let updatedSeq: Int64
+
+    public init(
+        id: String, prospectiveID: String, because: String, check: String,
+        dueAt: String, expireAt: String? = nil, onReady: String = "speak",
+        maxFires: Int = 3, fires: Int = 0, baseInterval: Int = 1800,
+        status: String = "armed", createdSeq: Int64, firedSeq: Int64? = nil,
+        result: String? = nil, updatedSeq: Int64
+    ) {
+        self.id = id
+        self.prospectiveID = prospectiveID
+        self.because = because
+        self.check = check
+        self.dueAt = dueAt
+        self.expireAt = expireAt
+        self.onReady = onReady
+        self.maxFires = maxFires
+        self.fires = fires
+        self.baseInterval = baseInterval
+        self.status = status
+        self.createdSeq = createdSeq
+        self.firedSeq = firedSeq
+        self.result = result
+        self.updatedSeq = updatedSeq
+    }
+}
+
 /// SQLite 投影：**可以随时丢掉重建的派生数据**（真相在 JSONL 账本）。
 ///
 /// P1 只折 `events`（账本镜像）、`messages`（对话读模型）、`meta`（schema_version / last_seq / rebuilt_at）；
@@ -232,6 +276,40 @@ public final class Projector: @unchecked Sendable {
         return ApprovalPreview(json: json)
     }
 
+    /// 自定唤醒表全量（按 `due_at` 升序、同刻按 id）。
+    public func wakes() throws -> [ProjectedWake] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, prospective_id, because, check_text, due_at, expire_at, on_ready,
+                   max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq
+            FROM wakes ORDER BY due_at ASC, id ASC;
+            """).compactMap { row in
+            guard let id = row[0].stringValue, let prospectiveID = row[1].stringValue,
+                  let dueAt = row[4].stringValue, let onReady = row[6].stringValue,
+                  let status = row[10].stringValue, let createdSeq = row[11].intValue,
+                  let updatedSeq = row[14].intValue
+            else { return nil }
+            return ProjectedWake(
+                id: id, prospectiveID: prospectiveID,
+                because: row[2].stringValue ?? "", check: row[3].stringValue ?? "",
+                dueAt: dueAt, expireAt: row[5].stringValue,
+                onReady: onReady,
+                maxFires: Int(row[7].intValue ?? Int64(WakeLimits.targetMaxFires)),
+                fires: Int(row[8].intValue ?? 0),
+                baseInterval: Int(row[9].intValue ?? Int64(WakeLimits.defaultWakeInterval)),
+                status: status, createdSeq: createdSeq,
+                firedSeq: row[12].intValue, result: row[13].stringValue,
+                updatedSeq: updatedSeq
+            )
+        }
+    }
+
+    /// 仍 `armed` 的自定唤醒（按 `due_at` 升序），供调度使用。
+    public func armedWakes() throws -> [ProjectedWake] {
+        try wakes().filter { $0.status == "armed" }
+    }
+
     /// `messages` 全量，按 seq 升序（界面 / 上下文组装只读它，不读账本原文）。
     public func messages() throws -> [ProjectedMessage] {
         lock.lock()
@@ -330,6 +408,8 @@ public final class Projector: @unchecked Sendable {
             try applyGrowth(event)
         case .prospect:
             try applyProspect(event)
+        case .wake:
+            try applyWake(event)
         case .forget:
             try applyForget(event)
         case .system:
@@ -600,6 +680,53 @@ public final class Projector: @unchecked Sendable {
                 "UPDATE prospects SET remind_count = remind_count + 1, updated_seq=? WHERE id=?;",
                 [.int(event.seq), .text(payload.id)]
             )
+        default:
+            break
+        }
+    }
+
+    private func applyWake(_ event: LedgerEvent) throws {
+        let payload = WakePayload(json: event.payload)
+        guard !payload.id.isEmpty else { return }
+        switch payload.op {
+        case "schedule":
+            let onReady = (payload.onReady?.isEmpty == false) ? payload.onReady! : "speak"
+            try box.run("""
+                INSERT OR REPLACE INTO wakes(
+                    id, prospective_id, because, check_text, due_at, expire_at, on_ready,
+                    max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'armed', ?, NULL, NULL, ?);
+                """, [
+                .text(payload.id), .text(payload.prospectiveID ?? ""),
+                .text(payload.because ?? ""), .text(payload.check ?? ""),
+                .text(payload.dueAt ?? ""), nonEmptyText(payload.expireAt),
+                .text(onReady), .int(Int64(payload.maxFires ?? WakeLimits.targetMaxFires)),
+                .int(Int64(payload.baseInterval ?? Int(WakeLimits.defaultWakeInterval))),
+                .int(event.seq), .int(event.seq),
+            ])
+        case "fire":
+            try box.run("""
+                UPDATE wakes SET fires = fires + 1, status = 'fired',
+                    fired_seq = ?, updated_seq = ? WHERE id = ?;
+                """, [.int(event.seq), .int(event.seq), .text(payload.id)])
+        case "done", "expired", "cancel":
+            let status = payload.op == "cancel" ? "cancelled" : payload.op
+            try box.run("""
+                UPDATE wakes SET status = ?, result = COALESCE(?, result), updated_seq = ?
+                WHERE id = ?;
+                """, [
+                .text(status), payload.result.map { .text($0) } ?? .null,
+                .int(event.seq), .text(payload.id),
+            ])
+        case "result":
+            // 只对已 fired 行回填 result 并收口为 done；armed / expired / cancelled 行不动
+            try box.run("""
+                UPDATE wakes SET result = ?, status = 'done', updated_seq = ?
+                WHERE id = ? AND status = 'fired';
+                """, [
+                payload.result.map { .text($0) } ?? .text(""),
+                .int(event.seq), .text(payload.id),
+            ])
         default:
             break
         }

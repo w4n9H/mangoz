@@ -288,7 +288,7 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 |---|---|---|
 | P4.1 | 纯函数层：`WakeTypes`（七路 / 常量 / priority）、`WakeGate`（三门 + 预算快照）、`WakeSchedule`（心跳格、静默、1h、退避 1×→3×→6×、expire、合盖合并计划）；`WakeTableTests` / `WakeGateTests` / `WakeScheduleTests`（先红后绿） | ✅ 2026-12-21（`Wake/WakeTypes.swift` / `WakeGate.swift` / `WakeSchedule.swift`；24 例：表 4 / 门 10 / 节律 10） |
 | P4.2 | 侧账 `TickLedger`（追加 / 读 / 7 天轮转 / 坏行容忍 / 写失败不致命）+ `TickLedgerTests` | ✅ 2026-12-21（`Wake/TickLedger.swift` + `AppPaths.ticksFile`；7 例） |
-| P4.3 | 事件与投影 v4：`WakePayloads`、`EventSource` 追加值、`Schema` v4 `wakes`、`Projector` 折叠、`ProjectedWake` / `armedWakes`；`WakeProjectionTests` + Golden / v3 迁移 / 重建相等 | ⏳ 未开工 |
+| P4.3 | 事件与投影 v4：`WakePayloads`、`EventSource` 追加值、`Schema` v4 `wakes`、`Projector` 折叠、`ProjectedWake` / `armedWakes`；`WakeProjectionTests` + Golden / v3 迁移 / 重建相等 | ✅ 2026-12-21（`Wake/WakePayloads.swift`、`Schema` v4、`Projector.applyWake/wakes/armedWakes`、`appendWake/appendDecision`；9 例 + `LedgerCodecTests`/`ProjectionTests` 同步 v4） |
 | P4.4 | `wake.schedule` 工具点亮：`ToolRegistry` enabled（17 / 19、conventions）、`WakeScheduling` 协议 + `WakeScheduler` handler、5 次/天 + 单目标 3 + 退避 + expire、第 6 次审批卡、`WakeToolTests` | ⏳ 未开工 |
 | P4.5 | 醒来回合：`AgentRuntime.runWake`（只读工具、speak / quiet、门 3 evidence、不写 user_message）、`ContextAssembler.wake` 注入、`WakeScheduler` 七路分派 + 门 1/2/3 接线 + 主动消息投影刷新；`WakeSchedulerTests` 主套件 | ⏳ 未开工 |
 | P4.6 | 节律与补账：心跳预筛 / 判定 / 退避 / 31 格、清晨简报、夜间整理接管、合盖补账（due 必补 / self 只追一次 / heartbeat 合并 / connector 重评 / nightly 幂等补跑）、连接器注入接口；`WakeSchedulerTests` 24h 模拟套件 | ⏳ 未开工 |

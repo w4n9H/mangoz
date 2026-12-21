@@ -30,6 +30,9 @@ public enum EventSource: String, CaseIterable, Codable, Sendable {
     case rhythm
     case nightly
     case system
+    /// P4：到期前瞻 / 自定唤醒（编码与新 raw 值固定，旧 9 个值不变）
+    case prospectiveDue = "prospective_due"
+    case selfScheduled = "self_scheduled"
 }
 
 /// 事件信封：固定 8 字段（`v`, `seq`, `ts`, `turn`, `type`, `source`, `origin_seq`, `payload`）。

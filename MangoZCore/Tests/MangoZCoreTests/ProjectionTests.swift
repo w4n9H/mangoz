@@ -80,17 +80,17 @@ final class ProjectionTests: XCTestCase {
         for table in [
             "meta", "events", "messages", "episodes", "facts",
             "people", "procedures", "prospects", "growth_proposals", "recall_fts",
-            "approvals", "pointers",
+            "approvals", "pointers", "wakes",
         ] {
             XCTAssertTrue(names.contains(table), "缺表 \(table)")
         }
-        for index in ["idx_events_type_ts", "idx_events_turn", "idx_messages_turn", "idx_prospects_due"] {
+        for index in ["idx_events_type_ts", "idx_events_turn", "idx_messages_turn", "idx_prospects_due", "idx_wakes_due"] {
             XCTAssertTrue(names.contains(index), "缺索引 \(index)")
         }
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 3)
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 4)
         XCTAssertEqual(try projector.box.scalar("PRAGMA journal_mode;").stringValue?.lowercased(), "wal")
         XCTAssertEqual(try projector.box.scalar("PRAGMA foreign_keys;").intValue, 1)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "3")
+        XCTAssertEqual(try projector.metaValue("schema_version"), "4")
         XCTAssertEqual(try projector.lastSeq(), 0)
         let messageColumns = try projector.box.rows("PRAGMA table_info(messages);")
             .compactMap { $0[1].stringValue }
@@ -104,10 +104,10 @@ final class ProjectionTests: XCTestCase {
 
     func testSchemaTooNewIsRejected() throws {
         let projector = try Projector(databaseURL: dbURL)
-        try projector.box.execute("PRAGMA user_version = 4;")
+        try projector.box.execute("PRAGMA user_version = 5;")
         projector.close()
         XCTAssertThrowsError(try Projector(databaseURL: dbURL)) { error in
-            XCTAssertEqual(error as? ProjectionError, .schemaTooNew(found: 4, supported: 3))
+            XCTAssertEqual(error as? ProjectionError, .schemaTooNew(found: 5, supported: 4))
         }
     }
 
@@ -124,8 +124,8 @@ final class ProjectionTests: XCTestCase {
         raw.close()
 
         let projector = try Projector(databaseURL: dbURL)
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 3)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "3")
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 4)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "4")
         XCTAssertEqual(try projector.messages(), [
             ProjectedMessage(seq: 1, turn: "t_1", role: "user", kind: "chat",
                              text: "早", ts: ts(1), ctxHash: nil, blob: nil),
@@ -151,8 +151,8 @@ final class ProjectionTests: XCTestCase {
         raw.close()
 
         let projector = try Projector(databaseURL: dbURL)
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 3)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "3")
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 4)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "4")
         XCTAssertEqual(try projector.messages().map(\.text), ["早"])
         XCTAssertEqual(try projector.approvals(), [])
         XCTAssertEqual(try projector.pointers(), [])

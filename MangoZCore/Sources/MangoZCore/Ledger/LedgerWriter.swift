@@ -237,6 +237,34 @@ public actor LedgerWriter {
         )
     }
 
+    // MARK: P4 wake / decision 事件
+
+    @discardableResult
+    public func appendWake(
+        _ payload: WakePayload,
+        source: EventSource = .assistant,
+        turn: String? = nil,
+        originSeq: Int64? = nil
+    ) throws -> LedgerEvent {
+        try append(
+            type: .wake, source: source, turn: turn, originSeq: originSeq,
+            payload: payload.json
+        )
+    }
+
+    @discardableResult
+    public func appendDecision(
+        _ payload: DecisionPayload,
+        source: EventSource = .assistant,
+        turn: String? = nil,
+        originSeq: Int64? = nil
+    ) throws -> LedgerEvent {
+        try append(
+            type: .decision, source: source, turn: turn, originSeq: originSeq,
+            payload: payload.json
+        )
+    }
+
     @discardableResult
     public func appendForget(op: String, ids: [String], source: EventSource = .user) throws -> LedgerEvent {
         try append(type: .forget, source: source, payload: ForgetPayload(op: op, ids: ids).json)
