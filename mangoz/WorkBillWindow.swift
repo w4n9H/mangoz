@@ -54,7 +54,7 @@ final class WorkBillWindowController: NSObject, NSWindowDelegate {
         win.isReleasedWhenClosed = false
         win.tabbingMode = .disallowed
         win.appearance = NSAppearance(named: .aqua)
-        win.backgroundColor = NSColor(srgbRed: 0xFA / 255.0, green: 0xF3 / 255.0, blue: 0xE4 / 255.0, alpha: 1) // ZTheme.paper
+        win.backgroundColor = NSColor(srgbRed: 0xFC / 255.0, green: 0xF7 / 255.0, blue: 0xEE / 255.0, alpha: 1) // ZTheme.paper
         win.minSize = Self.minSize
         win.maxSize = Self.maxSize
         win.delegate = self

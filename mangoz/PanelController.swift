@@ -331,7 +331,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    /// 贴右缘的浮层面板：宽 400 pt，高 560–740 pt（上限 740 / 约 72% 可视高），垂直居中。
+    /// 贴右缘的浮层面板：宽 380 pt，高 520–700 pt（上限 700 / 约 66% 可视高），垂直居中。
     private func openFrameM(for screen: NSScreen?) -> NSRect {
         let scr = screen ?? NSScreen.main
         let visible = scr?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -339,7 +339,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let width = ZLayout.mPanelWidth + ZLayout.mPanelShadowLeft
         let cardHeight = min(
             ZLayout.mPanelMaxHeight,
-            max(ZLayout.mPanelMinHeight, visible.height * 0.72)
+            max(ZLayout.mPanelMinHeight, visible.height * 0.66)
         )
         let height = cardHeight + ZLayout.mPanelShadowVertical * 2
         return NSRect(

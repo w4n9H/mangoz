@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import MangoZCore
 
-/// M 贴边面板（宽 400 pt，对齐 `docs/raw/mangoz-ui-prototype-v0.2.html` `.m-panel`）。
+/// M 贴边面板（宽 380 pt，对齐 `docs/raw/mangoz-ui-prototype-v0.2.html` `.m-panel`）。
 /// 头部（头像 / MangoZ / 状态 / 工具）· 消息流（按日分隔 / 用户右绿泡 / AI 左白泡）· 输入条 · 底栏。
 /// P1 无审批卡 / 主动提醒 / 来源按钮（P2+ 接）；麦克风 / 图片按钮 P2a 加。
 struct MView: View {
