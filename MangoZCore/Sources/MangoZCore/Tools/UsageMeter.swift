@@ -25,6 +25,22 @@ public struct UsagePolicy: Equatable, Sendable {
 public actor UsageMeter {
     public static let askDailyLimit = 2
     public static let askPolicy = UsagePolicy(limit: askDailyLimit, period: .day)
+    /// P4：自定唤醒（第 6 次起走审批卡，批准后计入溢出仍计数）。
+    public static let selfWakePolicy = UsagePolicy(limit: WakeLimits.selfWakeDailyLimit, period: .day)
+    /// P4：主动开口预算（`proactive` + `brief` 合计 3/天）。
+    public static let proactiveSpeakPolicy = UsagePolicy(limit: WakeLimits.proactiveSpeakDailyLimit, period: .day)
+    /// P4：清晨简报 1 份/天。
+    public static let morningBriefPolicy = UsagePolicy(limit: WakeLimits.morningBriefDailyLimit, period: .day)
+    /// P4：静默时段紧急到期例外 1 条/天。
+    public static let urgentReminderPolicy = UsagePolicy(limit: WakeLimits.urgentReminderDailyLimit, period: .day)
+
+    public static let defaultPolicies: [String: UsagePolicy] = [
+        "ask": askPolicy,
+        "self_wake": selfWakePolicy,
+        "proactive_speak": proactiveSpeakPolicy,
+        "morning_brief": morningBriefPolicy,
+        "urgent_reminder": urgentReminderPolicy,
+    ]
 
     private let clock: Clock
     private let timeZone: TimeZone
@@ -37,11 +53,11 @@ public actor UsageMeter {
     public init(
         clock: Clock = SystemClock(),
         timeZone: TimeZone = .current,
-        policies: [String: UsagePolicy] = ["ask": UsageMeter.askPolicy]
+        policies: [String: UsagePolicy]? = nil
     ) {
         self.clock = clock
         self.timeZone = timeZone
-        self.policies = policies
+        self.policies = UsageMeter.defaultPolicies.merging(policies ?? [:]) { _, new in new }
     }
 
     public func policy(for kind: String) -> UsagePolicy? {
@@ -76,6 +92,23 @@ public actor UsageMeter {
         let key = bucketKey(period: .day, at: now)
         buckets[kind, default: [:]][key, default: 0] += 1
         return true
+    }
+
+    /// 无条件记一次（不设 / 不受上限拦截）：P4 审批批准的溢出也计入当日用量。
+    public func record(_ kind: String) {
+        let now = clock.now()
+        let period = policies[kind]?.period ?? .day
+        let key = bucketKey(period: period, at: now)
+        buckets[kind, default: [:]][key, default: 0] += 1
+    }
+
+    /// 启动回填：把当前周期已用次数抬到 `used`（只增不减；用于重启后从主账 / 投影恢复预算）。
+    public func hydrate(kind: String, used: Int) {
+        let now = clock.now()
+        let period = policies[kind]?.period ?? .day
+        let key = bucketKey(period: period, at: now)
+        let current = buckets[kind]?[key] ?? 0
+        buckets[kind, default: [:]][key] = max(current, max(0, used))
     }
 
     /// 记一笔人民币花费（按自然日累加；不设上限）。

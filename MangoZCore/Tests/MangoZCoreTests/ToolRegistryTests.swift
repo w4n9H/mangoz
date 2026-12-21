@@ -10,6 +10,7 @@ final class ToolRegistryTests: XCTestCase {
         "web.search", "web.fetch",
         "ask",
         "ledger.read", "narrative.recall", "narrative.project", "pointer",
+        "wake.schedule",
         "generate_image",
     ]
 
@@ -19,6 +20,7 @@ final class ToolRegistryTests: XCTestCase {
         "shell.run", "job.start", "job.status", "job.cancel",
         "ask",
         "ledger.read", "narrative.recall", "narrative.project", "pointer",
+        "wake.schedule",
         "generate_image",
     ]
 
@@ -37,14 +39,14 @@ final class ToolRegistryTests: XCTestCase {
         XCTAssertEqual(Set(all.map(\.spec.name)).count, 33, "名字必须唯一")
 
         let byAvailability = Dictionary(grouping: all, by: \.availability)
-        XCTAssertEqual(byAvailability[.enabled]?.count, 18)
+        XCTAssertEqual(byAvailability[.enabled]?.count, 19)
         XCTAssertEqual(byAvailability[.mechanism]?.count, 1)
-        XCTAssertEqual(byAvailability.map { $0.key.isPlanned ? $0.value.count : 0 }.reduce(0, +), 14)
+        XCTAssertEqual(byAvailability.map { $0.key.isPlanned ? $0.value.count : 0 }.reduce(0, +), 13)
     }
 
     func testRequestSpecsAreEnabledResidentToolsOnly() {
         XCTAssertEqual(ToolRegistry.requestNames(webEnabled: true), expectedRequestNames)
-        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: true).count, 18)
+        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: true).count, 19)
         XCTAssertTrue(ToolRegistry.requestSpecs(webEnabled: true).allSatisfy { $0.schema.lint().isEmpty })
         XCTAssertEqual(ToolRegistry.onDemandNames, expectedOnDemandNames)
         XCTAssertEqual(ToolRegistry.enabledOnDemandNames, [], "P3 不启用任何按需能力")
@@ -52,7 +54,7 @@ final class ToolRegistryTests: XCTestCase {
 
     func testWebToolsAreConditionalOnDeepSeekKey() {
         XCTAssertEqual(ToolRegistry.requestNames(webEnabled: false), expectedFixedSixteen)
-        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: false).count, 16)
+        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: false).count, 17)
         XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web.search"))
         XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web.fetch"))
         // 目录里 web 2 项仍登记为 enabled（按条件启用，不是 planned）
@@ -97,7 +99,7 @@ final class ToolRegistryTests: XCTestCase {
 
     func testAvailabilityStages() {
         let byName = Dictionary(uniqueKeysWithValues: ToolRegistry.catalog.map { ($0.spec.name, $0) })
-        XCTAssertEqual(byName["wake.schedule"]?.availability, .planned("P4"))
+        XCTAssertEqual(byName["wake.schedule"]?.availability, .enabled, "P4.4 点亮")
         XCTAssertEqual(byName["skill.load"]?.availability, .planned("P6"))
         XCTAssertEqual(byName["connector.list"]?.availability, .planned("P7"))
         XCTAssertEqual(byName["screen.capture"]?.availability, .planned("不上线"))

@@ -665,7 +665,8 @@ public final class Projector: @unchecked Sendable {
                 """, [
                 .text(payload.id), .text(kind), .text(payload.title ?? ""),
                 nonEmptyText(payload.dueAt), nonEmptyText(payload.expireAt),
-                .int(event.seq), .int(event.seq), .int(event.seq),
+                // P4：`wake.schedule` 新建前瞻用 `origin_seq` 绑 user_message.seq；旧行 nil 回落 event.seq
+                .int(event.originSeq ?? event.seq), .int(event.seq), .int(event.seq),
             ])
         case "done", "dropped", "expire":
             guard !payload.id.isEmpty else { return }

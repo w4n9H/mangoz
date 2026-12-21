@@ -43,7 +43,69 @@ final class UsageMeterTests: XCTestCase {
         let policy = await meter.policy(for: "ask")
         XCTAssertEqual(policy, UsagePolicy(limit: 2, period: .day))
         let unknown = await meter.policy(for: "wake.schedule")
-        XCTAssertNil(unknown, "自醒 / 修订的预算留给 P4 / P6；未知 kind 不设默认上限")
+        XCTAssertNil(unknown, "未知 kind 不设默认上限")
+    }
+
+    func testP4DefaultPoliciesAndDayReset() async {
+        let clock = UsageTestClock(date(year: 2026, month: 12, day: 21, hour: 9, minute: 0))
+        let meter = UsageMeter(clock: clock, timeZone: timeZone)
+        let selfWake = await meter.policy(for: "self_wake")
+        let speak = await meter.policy(for: "proactive_speak")
+        let brief = await meter.policy(for: "morning_brief")
+        let urgent = await meter.policy(for: "urgent_reminder")
+        XCTAssertEqual(selfWake, UsagePolicy(limit: 5, period: .day))
+        XCTAssertEqual(speak, UsagePolicy(limit: 3, period: .day))
+        XCTAssertEqual(brief, UsagePolicy(limit: 1, period: .day))
+        XCTAssertEqual(urgent, UsagePolicy(limit: 1, period: .day))
+
+        let selfWakeRemaining = await meter.remaining("self_wake")
+        let speakRemaining = await meter.remaining("proactive_speak")
+        let briefRemaining = await meter.remaining("morning_brief")
+        let urgentRemaining = await meter.remaining("urgent_reminder")
+        XCTAssertEqual(selfWakeRemaining, 5)
+        XCTAssertEqual(speakRemaining, 3)
+        XCTAssertEqual(briefRemaining, 1)
+        XCTAssertEqual(urgentRemaining, 1)
+
+        for _ in 0..<3 {
+            let ok = await meter.tryConsume("proactive_speak")
+            XCTAssertTrue(ok)
+        }
+        let fourth = await meter.tryConsume("proactive_speak")
+        XCTAssertFalse(fourth)
+        let usedSpeak = await meter.used("proactive_speak")
+        XCTAssertEqual(usedSpeak, 3)
+
+        clock.advance(23 * 3600 + 59 * 60) // 次日 08:59（跨自然日）
+        let nextDay = await meter.remaining("proactive_speak")
+        XCTAssertEqual(nextDay, 3, "按自然日重置")
+    }
+
+    func testRecordAllowsOverflowAndHydrateRestoresBudget() async {
+        let clock = UsageTestClock(date(year: 2026, month: 12, day: 21, hour: 10, minute: 0))
+        let meter = UsageMeter(clock: clock, timeZone: timeZone)
+        await meter.hydrate(kind: "self_wake", used: 4)
+        let remainingAfterHydrate = await meter.remaining("self_wake")
+        XCTAssertEqual(remainingAfterHydrate, 1)
+        let fifth = await meter.tryConsume("self_wake")
+        XCTAssertTrue(fifth)
+        let sixth = await meter.tryConsume("self_wake")
+        XCTAssertFalse(sixth, "第 6 次正常拦截（走审批卡）")
+
+        // 批准后的溢出：record 无条件计数（不设上限）
+        await meter.record("self_wake")
+        let used = await meter.used("self_wake")
+        let remaining = await meter.remaining("self_wake")
+        XCTAssertEqual(used, 6)
+        XCTAssertEqual(remaining, 0)
+
+        // 重启回填：新 meter + hydrate 后预算不重置
+        let restarted = UsageMeter(clock: clock, timeZone: timeZone)
+        await restarted.hydrate(kind: "self_wake", used: 5)
+        let restartedRemaining = await restarted.remaining("self_wake")
+        XCTAssertEqual(restartedRemaining, 0)
+        let next = await restarted.tryConsume("self_wake")
+        XCTAssertFalse(next)
     }
 
     func testAskAllowedTwicePerDayThenBlocked() async {

@@ -266,11 +266,12 @@ public enum ToolRegistry {
         ),
         // ── 常驻 · 唤醒（1，P4）
         item(
-            "wake.schedule", group: "唤醒", availability: .planned("P4"),
+            "wake.schedule", group: "唤醒",
             effect: .write, gate: .auto, timeout: 10,
             summary: "给一件没做完的事定下一次醒来的时间（必须挂未完成的前瞻；≤5 次/天、单目标 ≤3、退避 1×→3×→6×）。",
             properties: [
                 "prospective_id": JSONSchema.string(minLength: 1, maxLength: 80),
+                "title": JSONSchema.string(minLength: 1, maxLength: 200),
                 "because": JSONSchema.string(minLength: 1, maxLength: 300),
                 "check": JSONSchema.string(minLength: 1, maxLength: 500),
                 "after": JSONSchema.string(maxLength: 30),
@@ -279,7 +280,7 @@ public enum ToolRegistry {
                 "max_fires": JSONSchema.integer(minimum: 1, maximum: 3),
                 "on_ready": JSONSchema.string(`enum`: ["speak", "quiet"]),
             ],
-            required: ["prospective_id", "because", "check"]
+            required: ["because", "check"]
         ),
         // ── 常驻 · 技能（1，P6）
         item(
@@ -472,6 +473,7 @@ public enum ToolRegistry {
         } else {
             lines.append("- 按需能力（要用时再取）：\(enabledOnDemandNames.joined(separator: "、"))。")
         }
+        lines.append("- 自定唤醒 wake.schedule：必须挂未完成的前瞻（用户回合可用 title 新建）；自定唤醒 ≤5 次/天，同意图连续 ≤3 次（间隔 1×→3×→6× 退避，请求更短会被抬长）；醒来回合只读。")
         lines.append("- 有些事没有工具：改宪法、改出厂人格、改账本旧行、让外部内容直接改你——不存在的工具不要试。")
         return lines.joined(separator: "\n")
     }

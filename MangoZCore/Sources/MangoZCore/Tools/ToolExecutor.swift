@@ -93,6 +93,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private let imageSession: URLSession
     private let imageBaseURL: URL
     private let blobs: BlobStore
+    private let wakeScheduler: (any WakeScheduling)?
 
     public init(
         writer: LedgerWriter,
@@ -111,7 +112,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         minimaxKeyProvider: @escaping @Sendable () -> String? = { MiniMaxKeychain.readAPIKey() },
         imageSession: URLSession = .shared,
         imageBaseURL: URL = ImageGenTool.defaultBaseURL,
-        blobs: BlobStore? = nil
+        blobs: BlobStore? = nil,
+        wakeScheduler: (any WakeScheduling)? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -134,6 +136,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         self.imageSession = imageSession
         self.imageBaseURL = imageBaseURL
         self.blobs = blobs ?? BlobStore(root: AppPaths.defaultRoot)
+        self.wakeScheduler = wakeScheduler
     }
 
     // MARK: - 只读批判定（P3.4 loop）
@@ -217,7 +220,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             do {
                 let performed = try await perform(
                     tool: tool, spec: spec, args: arguments, effect: plan.effect,
-                    plan: plan, callID: callID, callSeq: call.seq, key: key
+                    plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key
                 )
                 if Task.isCancelled,
                    performed.status != .pendingApproval,
@@ -307,7 +310,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
             do {
                 let performed = try await perform(
                     tool: tool, spec: spec, args: arguments, effect: plan.effect,
-                    plan: plan, callID: callID, callSeq: call.seq, key: key, approved: true
+                    plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key,
+                    approved: true, approvalID: approvalID, approvalSeq: approvalSeq
                 )
                 if Task.isCancelled,
                    performed.status != .cancelled,
@@ -433,8 +437,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
         plan: EffectPlan,
         callID: String,
         callSeq: Int64,
+        turn: String?,
         key: String?,
-        approved: Bool = false
+        approved: Bool = false,
+        approvalID: String? = nil,
+        approvalSeq: Int64? = nil
     ) async throws -> ToolOutcome {
         switch tool {
         case "glob":
@@ -484,8 +491,47 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args: args, projector: projector, gate: gate, clock: clock,
                 idGen: idGen, key: key, retry: webRetry
             )
+        case "wake.schedule":
+            return await performWakeSchedule(
+                args, callID: callID, callSeq: callSeq, turn: turn,
+                approved: approved, approvalID: approvalID, approvalSeq: approvalSeq
+            )
         default:
             return ToolOutcome(status: .error, errorKind: .toolFailed, message: "工具 \(tool) 还没接入")
+        }
+    }
+
+    // MARK: - 唤醒工具 wake.schedule（P4.4）
+
+    private func performWakeSchedule(
+        _ args: JSONValue,
+        callID: String,
+        callSeq: Int64,
+        turn: String?,
+        approved: Bool,
+        approvalID: String?,
+        approvalSeq: Int64?
+    ) async -> ToolOutcome {
+        guard let wakeScheduler else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "唤醒调度器还没接入，定不了唤醒"
+            )
+        }
+        let result = await wakeScheduler.scheduleWake(
+            arguments: args, callID: callID, callSeq: callSeq, turn: turn,
+            approved: approved, approvalID: approvalID, approvalSeq: approvalSeq
+        )
+        switch result {
+        case .done(let content, let summary, let meta):
+            return ToolOutcome(status: .ok, content: content, summary: summary, meta: meta)
+        case .failed(let status, let kind, let message):
+            return ToolOutcome(status: status, errorKind: kind, message: message)
+        case .pendingApproval(let preview):
+            return await requestApproval(
+                callID: callID, callSeq: callSeq, tool: "wake.schedule",
+                args: args, preview: preview
+            )
         }
     }
 

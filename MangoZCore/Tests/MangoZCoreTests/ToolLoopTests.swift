@@ -632,7 +632,7 @@ final class ToolLoopTests: XCTestCase {
         let off = try await runtimeOff.send("没配 key")
 
         let digestOff = ToolRegistry.digest(webEnabled: false)
-        XCTAssertEqual(plain.requests[0].tools.count, 16)
+        XCTAssertEqual(plain.requests[0].tools.count, 17)
         let systemOff = plain.requests[0].messages[0].content
         XCTAssertTrue(systemOff.contains("# 工具约定"))
         XCTAssertTrue(systemOff.contains("200 步"))
@@ -648,7 +648,7 @@ final class ToolLoopTests: XCTestCase {
         let on = try await runtimeOn.send("配了 key")
 
         let digestOn = ToolRegistry.digest(webEnabled: true)
-        XCTAssertEqual(keyed.requests[0].tools.count, 18)
+        XCTAssertEqual(keyed.requests[0].tools.count, 19)
         let systemOn = keyed.requests[0].messages[0].content
         XCTAssertTrue(systemOn.contains("web.search"))
         XCTAssertTrue(systemOn.contains("web.fetch"))
