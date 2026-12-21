@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import MangoZCore
+import MangoZKit
 
 /// P3.8：当前（或刚结束）回合的实时活动——只在内存，不落账。
 struct LiveActivity: Equatable {
@@ -98,12 +99,17 @@ private final class ReasoningCoalescer: @unchecked Sendable {
     }
 }
 
-/// P5.7 叙事层四段（M 的第二层，不新开窗）。
+/// P5.8 叙事层八页签（M 的第二层，不新开窗）：高频前四 + 右侧三角滑出后四。
+/// 顺序即展示顺序：今天 / 承诺 / 朋友 / 状态 / 用户模型 / 情景 / 程序 / 工作。
 enum NarrativeTab: String, CaseIterable, Equatable {
     case today
     case commitments
     case people
     case states
+    case userModel = "user_model"
+    case episodes
+    case procedures
+    case work
 
     var title: String {
         switch self {
@@ -111,6 +117,10 @@ enum NarrativeTab: String, CaseIterable, Equatable {
         case .commitments: return "承诺"
         case .people: return "朋友"
         case .states: return "状态"
+        case .userModel: return "用户模型"
+        case .episodes: return "情景"
+        case .procedures: return "程序"
+        case .work: return "工作"
         }
     }
 }
@@ -160,11 +170,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var focusCardID: String?
     @Published private(set) var focusCardTick = 0
 
-    // MARK: - P5.7 叙事层（第二层：今天 / 承诺 / 朋友 / 状态）
+    // MARK: - P5.7 / P5.8 叙事层（第二层：八页签）
 
     /// 是否在叙事层（false = 对话层）
     @Published var narrativeOpen = false
-    /// 当前段的 tab（`今天` / `承诺` / `朋友` / `状态`）
+    /// 当前段的 tab（八页签，默认 `今天`）
     @Published var narrativeTab: NarrativeTab = .today
     /// 折叠事流（按日分组，只读）
     @Published private(set) var narrativeDays: [FeedDay] = []
@@ -178,6 +188,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var lookbackConfig = LookbackConfig.default
     /// 8 个状态页的实时命中集合
     @Published private(set) var liveStatusKinds: Set<StatusPageKind> = []
+    /// P5.8 用户模型（`facts(about: "self")` active 行）
+    @Published private(set) var userModelBoard = UserModelBoard()
+    /// P5.8 情景（`episodes` active 行）
+    @Published private(set) var episodesBoard = EpisodesBoard()
+    /// P5.8 程序（`procedures` active 行）
+    @Published private(set) var proceduresBoard = ProceduresBoard()
+    /// P5.8 原始档案概览（「今天」顶部：账本卷数 / 最后 seq / 路径）
+    @Published private(set) var archiveOverview = ArchiveOverview()
     /// 合盖补账摘要（内存，来自 `WakeScheduler.reconcileSummary`）
     @Published private(set) var reconcileSummary: ReconcileSummary?
     /// 主权动作 / 配置保存失败原因（叙事层顶部短提示）
@@ -942,6 +960,13 @@ final class AppModel: ObservableObject {
         liveStatusKinds = StatusPages.liveStates(
             now: now, events: events, reconcileSummary: reconcileSummary, timeZone: .current
         )
+        userModelBoard = (try? UserModelBoard.build(
+            projector: session.projector, timeZone: .current
+        )) ?? UserModelBoard()
+        episodesBoard = (try? EpisodesBoard.build(projector: session.projector)) ?? EpisodesBoard()
+        proceduresBoard = (try? ProceduresBoard.build(projector: session.projector)) ?? ProceduresBoard()
+        let lastSeq = events.last?.seq ?? (try? session.projector.lastSeq()) ?? 0
+        archiveOverview = ArchiveOverview.build(root: session.root, lastSeq: lastSeq)
     }
 
     /// 原文卡：按 seq 找事件（账本原文在 `narrativeEvents`）。
@@ -1054,6 +1079,11 @@ final class AppModel: ObservableObject {
 
     func clearNarrativeNotice() {
         narrativeNotice = nil
+    }
+
+    /// 叙事层头部导出等动作的短提示（nil 清除）。
+    func showNarrativeNotice(_ text: String?) {
+        narrativeNotice = text
     }
 
     // MARK: 导出包（设置窗「叙事层」段）

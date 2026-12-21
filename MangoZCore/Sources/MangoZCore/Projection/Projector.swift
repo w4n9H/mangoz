@@ -210,6 +210,58 @@ public struct ProjectedPerson: Equatable, Sendable {
     }
 }
 
+/// 情景读模型（`episodes` 表一行，P5.8）。
+public struct ProjectedEpisode: Equatable, Sendable {
+    public let id: String
+    /// `yyyy-MM-dd`（本地日历日）
+    public let day: String
+    public let title: String
+    public let body: String
+    public let fromSeq: Int64
+    public let toSeq: Int64
+    public let createdSeq: Int64
+    /// `active | expired | deleted`
+    public let status: String
+
+    public init(
+        id: String, day: String, title: String, body: String,
+        fromSeq: Int64, toSeq: Int64, createdSeq: Int64, status: String = "active"
+    ) {
+        self.id = id
+        self.day = day
+        self.title = title
+        self.body = body
+        self.fromSeq = fromSeq
+        self.toSeq = toSeq
+        self.createdSeq = createdSeq
+        self.status = status
+    }
+}
+
+/// 程序读模型（`procedures` 表一行，P5.8；`stepsText` 为 JSON 数组原文，由上层解码）。
+public struct ProjectedProcedure: Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let whenToUse: String
+    public let stepsText: String
+    public let sourceSeq: Int64?
+    public let status: String
+    public let updatedSeq: Int64
+
+    public init(
+        id: String, name: String, whenToUse: String, stepsText: String,
+        sourceSeq: Int64?, status: String = "active", updatedSeq: Int64
+    ) {
+        self.id = id
+        self.name = name
+        self.whenToUse = whenToUse
+        self.stepsText = stepsText
+        self.sourceSeq = sourceSeq
+        self.status = status
+        self.updatedSeq = updatedSeq
+    }
+}
+
 /// 事件表只读行（P5 读模型用：卡片回执用时 / 放弃备注从投影取，不重读账本）。
 public struct ProjectedEvent: Equatable, Sendable {
     public let seq: Int64
@@ -520,6 +572,47 @@ public final class Projector: @unchecked Sendable {
             return ProjectedPerson(
                 id: id, name: name, rel: row[2].stringValue, privacy: privacy,
                 createdSeq: createdSeq, updatedSeq: updatedSeq
+            )
+        }
+    }
+
+    /// 情景表 active 行（按 `created_seq` 降序、`id` 升序；P5.8 §9.1）。
+    public func episodes() throws -> [ProjectedEpisode] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, day, title, body, from_seq, to_seq, created_seq, status
+            FROM episodes WHERE status = 'active'
+            ORDER BY created_seq DESC, id ASC;
+            """).compactMap { row in
+            guard let id = row[0].stringValue, let day = row[1].stringValue,
+                  let title = row[2].stringValue, let body = row[3].stringValue,
+                  let fromSeq = row[4].intValue, let toSeq = row[5].intValue,
+                  let createdSeq = row[6].intValue, let status = row[7].stringValue
+            else { return nil }
+            return ProjectedEpisode(
+                id: id, day: day, title: title, body: body,
+                fromSeq: fromSeq, toSeq: toSeq, createdSeq: createdSeq, status: status
+            )
+        }
+    }
+
+    /// 程序表 active 行（按 `updated_seq` 降序、`id` 升序；P5.8 §9.1）。
+    public func procedures() throws -> [ProjectedProcedure] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, name, when_to_use, steps, source_seq, status, updated_seq
+            FROM procedures WHERE status = 'active'
+            ORDER BY updated_seq DESC, id ASC;
+            """).compactMap { row in
+            guard let id = row[0].stringValue, let name = row[1].stringValue,
+                  let whenToUse = row[2].stringValue, let stepsText = row[3].stringValue,
+                  let status = row[5].stringValue, let updatedSeq = row[6].intValue
+            else { return nil }
+            return ProjectedProcedure(
+                id: id, name: name, whenToUse: whenToUse, stepsText: stepsText,
+                sourceSeq: row[4].intValue, status: status, updatedSeq: updatedSeq
             )
         }
     }

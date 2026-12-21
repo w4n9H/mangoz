@@ -646,23 +646,16 @@ struct SettingsView: View {
     // MARK: - 动作
 
     private func exportArchive() {
-        let panel = NSSavePanel()
-        panel.title = "导出包"
-        panel.prompt = "导出"
-        panel.nameFieldStringValue = model.suggestedExportFilename()
-        panel.canCreateDirectories = true
-        if let type = UTType(filenameExtension: "mangozpack") {
-            panel.allowedContentTypes = [type]
-        }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let includeBlobs = exportIncludeBlobs
-        exportStatus = nil
-        Task { @MainActor in
-            let error = await model.exportArchive(to: url, includeBlobs: includeBlobs)
-            if let error {
-                exportStatus = "导出失败：\(error)"
-            } else {
-                exportStatus = "已导出：\(url.path)"
+        ExportPanel.chooseDestination(model: model) { url in
+            let includeBlobs = exportIncludeBlobs
+            exportStatus = nil
+            Task { @MainActor in
+                let error = await model.exportArchive(to: url, includeBlobs: includeBlobs)
+                if let error {
+                    exportStatus = error
+                } else {
+                    exportStatus = "已导出：\(url.path)"
+                }
             }
         }
     }
@@ -741,5 +734,23 @@ struct SettingsView: View {
         Task { @MainActor in
             workspaceError = await model.setWorkspaceRoots(roots)
         }
+    }
+}
+
+/// P5.8：设置窗「叙事层」段与叙事层头部共用的导出包保存面板。
+@MainActor
+enum ExportPanel {
+    /// 弹保存面板；用户确认后回调目标 URL（取消不回调）。
+    static func chooseDestination(model: AppModel, onPicked: @escaping (URL) -> Void) {
+        let panel = NSSavePanel()
+        panel.title = "导出包"
+        panel.prompt = "导出"
+        panel.nameFieldStringValue = model.suggestedExportFilename()
+        panel.canCreateDirectories = true
+        if let type = UTType(filenameExtension: "mangozpack") {
+            panel.allowedContentTypes = [type]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        onPicked(url)
     }
 }

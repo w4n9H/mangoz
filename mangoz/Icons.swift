@@ -12,6 +12,7 @@ struct ZIcon: View {
         case stop
         case waveform
         case image
+        case export
     }
 
     let kind: Kind
@@ -106,6 +107,17 @@ private struct IconShape: Shape {
             path.addLine(to: p(13, 16))
             path.addLine(to: p(16, 13.5))
             path.addLine(to: p(20, 17))
+        case .export:
+            // 导出：托盘 + 向上箭头
+            path.move(to: p(4, 14.5))
+            path.addLine(to: p(4, 20))
+            path.addLine(to: p(20, 20))
+            path.addLine(to: p(20, 14.5))
+            path.move(to: p(12, 15))
+            path.addLine(to: p(12, 3.5))
+            path.move(to: p(7, 8.5))
+            path.addLine(to: p(12, 3.5))
+            path.addLine(to: p(17, 8.5))
         }
         return path
     }
