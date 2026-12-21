@@ -205,11 +205,18 @@ struct MView: View {
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .modifier(InitialBottomAnchor())
             .onAppear {
                 if let id = model.focusCardID {
                     scrollToCard(proxy, id: id, animated: false)
                 } else {
                     scrollToBottom(proxy, animated: false)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        scrollToBottom(proxy, animated: false)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+                        scrollToBottom(proxy, animated: false)
+                    }
                 }
             }
             .onChange(of: model.messages.count) { _, _ in scrollToBottom(proxy, animated: true) }
@@ -311,7 +318,7 @@ struct MView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     aiName
-                    bubbleText(message, baseColor: ZTheme.ink)
+                    aiBubbleContent(message)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -412,6 +419,51 @@ struct MView: View {
         cornerRadii: .init(topLeading: 13, bottomLeading: 5, bottomTrailing: 13, topTrailing: 13),
         style: .continuous
     )
+
+    /// AI 气泡：块级 Markdown 渲染（单段纯文字仍走内联 + 同一行时间尾注；多块列表 / 代码 / 表格等用块排版）。
+    @ViewBuilder
+    private func aiBubbleContent(_ message: ProjectedMessage) -> some View {
+        let blocks = MDParser.parseCached(message.text)
+        let time = TimeText.hhmm(fromISO: message.ts)
+        if blocks.isEmpty {
+            bubbleText(message, baseColor: ZTheme.ink)
+        } else if blocks.count == 1, case .paragraph(let text) = blocks[0] {
+            inlineBubble(message, text: text, time: time)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                MarkdownBlocksView(blocks: blocks)
+                if !time.isEmpty {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        Text(time)
+                            .font(ZTheme.mono(9))
+                            .foregroundStyle(ZTheme.muted)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .help("账本第 \(message.seq) 行")
+        }
+    }
+
+    private func inlineBubble(
+        _ message: ProjectedMessage, text: String, time: String
+    ) -> some View {
+        var attr = MDInline.attributed(text)
+        if !time.isEmpty {
+            var stamp = AttributedString("  \(time)")
+            stamp.font = ZTheme.mono(9)
+            stamp.foregroundColor = ZTheme.muted
+            attr.append(stamp)
+        }
+        return Text(attr)
+            .font(ZTheme.sans(12))
+            .foregroundStyle(ZTheme.ink)
+            .lineSpacing(3)
+            .multilineTextAlignment(.leading)
+            .textSelection(.enabled)
+            .help("账本第 \(message.seq) 行")
+    }
 
     private func bubbleText(_ message: ProjectedMessage, baseColor: Color) -> some View {
         var attr = AttributedString(message.text)
@@ -1188,6 +1240,17 @@ struct MView: View {
         }
         let id: String
         let kind: Kind
+    }
+}
+
+/// 打开 M 时初始滚动位置在底部（`initialOffset` 不改变内容不足一屏时的顶部对齐；macOS 14 回退旧行为 + 延时滚底）。
+private struct InitialBottomAnchor: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            content.defaultScrollAnchor(nil)
+        }
     }
 }
 

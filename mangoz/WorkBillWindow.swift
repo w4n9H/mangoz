@@ -67,6 +67,7 @@ final class WorkBillWindowController: NSObject, NSWindowDelegate {
         let root = AnyView(
             WorkBillView(turn: turn)
                 .environmentObject(model)
+                .environmentObject(model.liveReasoningStore)
                 .id(turn)
         )
         if let host {

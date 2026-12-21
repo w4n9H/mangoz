@@ -12,9 +12,74 @@ struct LiveActivity: Equatable {
 }
 
 /// P3.8：当前（或刚结束）回合的思考原文——只在内存，不落账 / 不进快照 / 不写历史。
-struct TurnReasoning: Equatable {
-    var turn: String
-    var text: String
+/// 单独做成 ObservableObject：只有「工作账单」窗观察它；思考增量不再触发 M 时间流重算。
+@MainActor
+final class LiveReasoningStore: ObservableObject {
+    @Published private(set) var turn: String?
+    @Published private(set) var text: String = ""
+
+    func append(turn: String, text piece: String) {
+        if self.turn != turn {
+            self.turn = turn
+            text = ""
+        }
+        text += piece
+    }
+
+    func reset() {
+        guard turn != nil || !text.isEmpty else { return }
+        turn = nil
+        text = ""
+    }
+}
+
+/// 把逐块到达的思考增量在后台合并（≤ 80 ms 一次），避免每个 token 都开一次主线程 Task。
+private final class ReasoningCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var turn = ""
+    private var pending = ""
+    private var scheduled = false
+    private let deliver: @Sendable (String, String) -> Void
+
+    init(deliver: @escaping @Sendable (String, String) -> Void) {
+        self.deliver = deliver
+    }
+
+    func push(turn: String, text: String) {
+        lock.lock()
+        if self.turn != turn {
+            self.turn = turn
+            pending = ""
+        }
+        pending += text
+        if scheduled {
+            lock.unlock()
+            return
+        }
+        scheduled = true
+        lock.unlock()
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard let self else { return }
+            let drained = self.drain()
+            if !drained.text.isEmpty { self.deliver(drained.turn, drained.text) }
+        }
+    }
+
+    private func drain() -> (turn: String, text: String) {
+        lock.lock(); defer { lock.unlock() }
+        let t = turn
+        let p = pending
+        pending = ""
+        scheduled = false
+        return (t, p)
+    }
+
+    func reset() {
+        lock.lock(); defer { lock.unlock() }
+        turn = ""
+        pending = ""
+    }
 }
 
 @MainActor
@@ -47,7 +112,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var feedEvents: [LedgerEvent] = []
     /// P3.8：实时进度（当前 / 刚结束回合；只在内存）
     @Published private(set) var liveActivity: LiveActivity?
-    @Published private(set) var liveReasoning: TurnReasoning?
+    /// P3.8：思考原文（仅「工作账单」观察；与 AppModel 的发布面拆开，流式 token 不再刷新 M）
+    let liveReasoningStore = LiveReasoningStore()
     /// P3.7：设置窗「生图」档位（`meta.image`，缺省 fast）
     @Published private(set) var imageQuality: ImageQuality = .fast
     /// P3.7：设置窗「工作区」根列表（`meta.workspace`，缺省三目录存在者）
@@ -66,6 +132,7 @@ final class AppModel: ObservableObject {
     private var booted = false
     private var approvalRefreshTask: Task<Void, Never>?
     private var progressRefreshScheduled = false
+    private var reasoningCoalescer: ReasoningCoalescer?
     private var sendAppended = false
     /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
     private(set) var persona: PersonaSpec?
@@ -165,6 +232,13 @@ final class AppModel: ObservableObject {
                 ttl: ttl
             )
             approvalCenter = center
+            // P3.8 抖动修复：正文增量不落地（不为主线程造任务）；思考增量在后台合并后再送主线程
+            let coalescer = ReasoningCoalescer { [weak self] turn, text in
+                Task { @MainActor [weak self] in
+                    self?.liveReasoningStore.append(turn: turn, text: text)
+                }
+            }
+            reasoningCoalescer = coalescer
             runtime = AgentRuntime(
                 root: root,
                 writer: session.writer,
@@ -174,8 +248,16 @@ final class AppModel: ObservableObject {
                 recall: SQLiteRecallIndex(projector: session.projector),
                 approvalCenter: center,
                 onProgress: { [weak self] event in
-                    Task { @MainActor [weak self] in
-                        self?.handleProgress(event)
+                    switch event {
+                    case .textDelta:
+                        // 正文不显示流式草稿，不为每个 chunk 往主线程丢 Task
+                        return
+                    case .reasoningDelta(let turn, let text):
+                        coalescer.push(turn: turn, text: text)
+                    case .stepStarted, .toolSettled, .finished:
+                        Task { @MainActor [weak self] in
+                            self?.handleProgress(event)
+                        }
                     }
                 }
             )
@@ -319,7 +401,8 @@ final class AppModel: ObservableObject {
         sendAppended = false
         // P3.8：新回合开始，清掉上一回合的实时计数 / 思考原文（思考原文只在内存、下一回合即无）
         liveActivity = nil
-        liveReasoning = nil
+        reasoningCoalescer?.reset()
+        liveReasoningStore.reset()
         do {
             let result = try await runtime.send(
                 text, channel: channel, image: image, answeringAsk: answeringAsk
@@ -384,7 +467,8 @@ final class AppModel: ObservableObject {
                 }
                 status = .writing
                 liveActivity = nil
-                liveReasoning = nil
+                reasoningCoalescer?.reset()
+                liveReasoningStore.reset()
                 _ = try await runtime.runApproved(approvalID: approvalID)
                 keyRejected = false
                 hasStoredKey = true
@@ -621,14 +705,8 @@ final class AppModel: ObservableObject {
             } else {
                 liveActivity = LiveActivity(turn: turn, thinkingCount: step, toolCount: 0)
             }
-        case .reasoningDelta(let turn, let text):
-            if liveReasoning?.turn == turn {
-                liveReasoning?.text += text
-            } else {
-                liveReasoning = TurnReasoning(turn: turn, text: text)
-            }
-        case .textDelta:
-            // 正文流式草稿不显示；最终以落账 assistant_message 为准（P3 §6.1）
+        case .reasoningDelta, .textDelta:
+            // 思考原文走 liveReasoningStore（独立观察）；正文不显示流式草稿（P3 §6.1）
             break
         case .toolSettled(let turn):
             if liveActivity?.turn == turn {
@@ -638,7 +716,7 @@ final class AppModel: ObservableObject {
             }
             scheduleProgressRefresh()
         case .finished:
-            // 不清 liveActivity / liveReasoning：本回合弹窗在回复结束后仍可看；下一回合开始（send / approve）才重置
+            // 不清 liveActivity / liveReasoningStore：本回合弹窗在回复结束后仍可看；下一回合开始（send / approve）才重置
             break
         }
     }

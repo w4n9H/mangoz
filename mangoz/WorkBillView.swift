@@ -5,6 +5,8 @@ import MangoZCore
 /// 数据源：账本按回合折出的 `TurnBill` + `AppModel` 内存里的实时计数 / 思考原文（运行中实时长出）。
 struct WorkBillView: View {
     @EnvironmentObject private var model: AppModel
+    /// P3.8：思考原文单独观察（M 时间流不因思考增量重算）
+    @EnvironmentObject private var reasoningStore: LiveReasoningStore
     let turn: String
 
     @State private var failedOnly = false
@@ -43,10 +45,10 @@ struct WorkBillView: View {
     }
 
     private var reasoning: String? {
-        guard let reasoning = model.liveReasoning, reasoning.turn == turn,
-              !reasoning.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard reasoningStore.turn == turn,
+              !reasoningStore.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
-        return reasoning.text
+        return reasoningStore.text
     }
 
     private var isRunning: Bool {
