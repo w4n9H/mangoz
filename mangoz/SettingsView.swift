@@ -648,7 +648,7 @@ struct SettingsView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("打开主面板的六题编辑（预填当前答案，保存写一条新的 onboarding）")
+                .help("打开主面板的七题编辑（预填当前答案，保存写一条新的 onboarding）")
                 .accessibilityLabel("改关系初始")
             }
             .padding(.top, 10)

@@ -158,7 +158,8 @@ public struct Narrative: Sendable {
 
     // MARK: - 渲染
 
-    /// 关系初始（P6 §4.4）：跳过 / 空字段不渲染；静默时段与主动程度总是渲染实际生效值。
+    /// 关系初始（P6 §4.4 / 7 题版）：文本跳过 / 空不渲染；选项、静默时段与主动程度总是渲染实际生效值。
+    /// 旧字段 `avoid` / `ritual` 仅兼容解码，不再渲染。
     static func renderRelationInitial(_ answers: OnboardingAnswers) -> [String] {
         let skipped = Set(answers.skipped)
         var lines: [String] = []
@@ -168,13 +169,10 @@ public struct Narrative: Sendable {
         if let focus = answers.focus, !skipped.contains("focus") {
             lines.append("- 在忙：\(focus)")
         }
-        if let avoid = answers.avoid, !skipped.contains("avoid") {
-            lines.append("- 别碰的话题：\(avoid)")
-        }
+        lines.append("- 沟通风格：\(answers.replyStyle.label)")
+        lines.append("- 回答长度：\(answers.answerLength.label)")
+        lines.append("- 存在感：\(answers.presence.label)")
         lines.append("- 静默时段：\(answers.quietStart)–\(answers.quietEnd)")
-        if let ritual = answers.ritual, !skipped.contains("ritual") {
-            lines.append("- 第一个仪式：\(ritual)")
-        }
         lines.append("- 主动程度：\(answers.proactive.label)（每天最多 \(answers.proactive.dailyProactiveLimit) 次主动开口）")
         return lines
     }

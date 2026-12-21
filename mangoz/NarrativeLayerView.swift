@@ -1294,11 +1294,18 @@ struct NarrativeLayerView: View {
         if let focus = answers.focus { summary += " · 在忙：\(focus)" }
         summary += " · 主动：\(answers.proactive.label)"
         var detailLines: [String] = []
+        if !skipped.contains("reply_style") {
+            detailLines.append("沟通：\(answers.replyStyle.label)")
+        }
+        if !skipped.contains("answer_length") {
+            detailLines.append("回答：\(answers.answerLength.label)")
+        }
+        if !skipped.contains("presence") {
+            detailLines.append("存在感：\(answers.presence.label)")
+        }
         if !skipped.contains("quiet_start"), !skipped.contains("quiet_end") {
             detailLines.append("静默：\(answers.quietStart)–\(answers.quietEnd)")
         }
-        if let ritual = answers.ritual { detailLines.append("仪式：\(ritual)") }
-        if let avoid = answers.avoid { detailLines.append("别碰：\(avoid)") }
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text("关系初始")

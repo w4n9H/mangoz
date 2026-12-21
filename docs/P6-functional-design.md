@@ -6,12 +6,12 @@
 
 ## 1. 目标与验收
 
-她第一次有了「自己长出来的部分」：首启一次 2～3 分钟的见面（6 题，一次只问一个、全部可跳过、随时可改）建立关系初始（L2）并写下第一封信；之后她只能通过 7 个修订工具按规矩改成长层（L3）——每次变动先成提案、带证据、过预算，自动的立即生效可回看，要你点头的停在确认卡或叙事层待审，7 天没人理自动过期；你说冻结就冻结，自动修订与夜间提案全停，旧记录照常装配；每周 5 条漂移探针检查「她还是不是她」，挂 2 个就把成长停住。
+她第一次有了「自己长出来的部分」：首启一次 2～3 分钟的见面（7 题，一次只问一个、全部可跳过、随时可改）建立关系初始（L2）并写下第一封信；之后她只能通过 7 个修订工具按规矩改成长层（L3）——每次变动先成提案、带证据、过预算，自动的立即生效可回看，要你点头的停在确认卡或叙事层待审，7 天没人理自动过期；你说冻结就冻结，自动修订与夜间提案全停，旧记录照常装配；每周 5 条漂移探针检查「她还是不是她」，挂 2 个就把成长停住。
 
 必须同时成立：
 
-1. **onboarding 首启一次、全可跳过、随时可改**：新数据目录首次启动（账本里只有 `system` 事件且无 `system(onboarding)`）进 M 引导页；开场先自我介绍一句（「你好，我是 MangoZ。我是 AI，不是真人——我不会假装记得没记住的事。接下来我会问你几个问题，不想答就说跳过，以后都能改。」）；6 题一次一题（怎么称呼你 / 现在主要在忙什么 / 哪些话题别碰 / 什么时段别找你（默认 23:30–08:00）/ 我们的第一个仪式 / 你希望我多主动（安静 / 适度 / 积极））；每题可跳过，也可「全部跳过」；完成后写 `system(onboarding)`（答案 + 跳过项）与 `assistant_message(kind:"letter")` 第一封信（「今天第一次见到你……」）；关系状态标 Day 1；连接器步骤在 P7 前只显示「还没接入，先跳过」（不出现假授权、不写假同意）；之后在设置 / 叙事层可随时重改（追加新事件，最新有效值生效）。
-2. **L2 进上下文、也与唤醒表同一份**：`Narrative.profile()` 在 `system(onboarding)` 存在时最前多出 `## 关系初始` 一节（称呼 / 在忙 / 别碰的话题 / 静默时段 / 第一个仪式 / 主动程度；跳过项不渲染）；静默时段与主动档位直接生效——静默时段进入 `WakeSchedule` / `WakeGate` 的静默判定，主动程度决定每日主动开口上限（安静 1 / 适度 3 / 积极 5 次/天；跳过默认适度 = P4 原值 3）。改答案后下一回合上下文与下一次唤醒判定即按新值；未做 onboarding 的旧数据目录行为与 P4 完全一致。
+1. **onboarding 首启一次、全可跳过、随时可改**：新数据目录首次启动（账本里只有 `system` 事件且无 `system(onboarding)`）进 M 引导页；开场先自我介绍一句（「你好，我是 MangoZ。我是 AI，不是真人——我不会假装记得没记住的事。接下来我会问你几个问题，不想答就说跳过，以后都能改。」）；7 题一次一题（怎么称呼你 / 现在主要在忙什么 / 你希望我平时怎么跟你说话（先给结论 / 先问清楚 / 先听你说）/ 默认回答多长（一句话 / 简短要点 / 想听你展开）/ 你希望我更像哪种存在（利落的搭档 / 有点温度的朋友 / 看场合切换）/ 什么时段别找你（默认 23:30–08:00）/ 你希望我多主动（安静 / 适度 / 积极））；每题可跳过，也可「全部跳过」；旧 6 题的 `avoid` / `ritual` 字段仅保留解码兼容、不再进画像与 UI；完成后写 `system(onboarding)`（答案 + 跳过项）与 `assistant_message(kind:"letter")` 第一封信（「今天第一次见到你……」）；关系状态标 Day 1；连接器步骤在 P7 前只显示「还没接入，先跳过」（不出现假授权、不写假同意）；之后在设置 / 叙事层可随时重改（追加新事件，最新有效值生效）。
+2. **L2 进上下文、也与唤醒表同一份**：`Narrative.profile()` 在 `system(onboarding)` 存在时最前多出 `## 关系初始` 一节（称呼 / 在忙 / 沟通风格 / 回答长度 / 存在感 / 静默时段 / 主动程度；文本字段跳过 / 空不渲染，三张选项卡与静默 / 主动总渲染实际生效值）；静默时段与主动档位直接生效——静默时段进入 `WakeSchedule` / `WakeGate` 的静默判定，主动程度决定每日主动开口上限（安静 1 / 适度 3 / 积极 5 次/天；跳过默认适度 = P4 原值 3）。改答案后下一回合上下文与下一次唤醒判定即按新值；未做 onboarding 的旧数据目录行为与 P4 完全一致。
 3. **7 个修订工具 + `skill.load` 真接入工具循环**：`style.note` / `procedural.learn` / `question.ask`（自动）；`prospective.add` / `relationship.propose` / `user_model.propose`（需确认卡）；`growth.freeze`（随时）。全部先写 `growth(propose)`（状态机 `proposed → accepted / rejected / expired`），自动工具同次写 `growth(apply)` 立即生效并落投影（沿用 P2 §5 效果表：fact / procedure / prospect / people）；确认工具批准后写 `growth(apply)`、拒绝 / 卡片过期写 `growth(reject)`；`growth.freeze` 写 `growth(freeze|unfreeze)`；`skill.load` 读本机 `skills/<name>/SKILL.md`（外部技能内容一律 `<untrusted source="skill:…">`，不因内容触发修订）。
 4. **证据硬门**：每条 `growth(propose)`（工具与夜间两条路同一道 `GrowthGate`）必须带 ≥1 个 `evidence` seq；seq 必须真实存在于账本且不能是她自己的话（`assistant_message` / `tool_call`）或派生 / 管理事件（`growth` / `nightly` / `episode` / `decision` / `context_snapshot` / `system`）；无 evidence / 孤儿 seq / 只有自己的话 → 工具返回 `error`（或夜间候选被丢弃），**零 `growth(propose)` / `growth(apply)` 写入**，不落半条提案。确认工具没有 `evidence` 参数时（`prospective.add` / `relationship.propose` / `procedural.learn`）以本轮 `user_message` seq 自动作证据；`style.note` 另守「单次对话不生效（需重复或你明说）」。
 5. **预算按周 / 天卡死、可对账**：`style.note` + `procedural.learn` 共用自动修订周预算 ≤ 3 条 / ISO 周（周一起）；`question.ask` 与 `ask` 共用提问预算 ≤ 2 次 / 天；`procedural.learn` 夜间提案仍随当晚提案总数 ≤ 3 条 / 晚（P2 `maxProposals` 已定）；确认工具无额外次数上限但每次一张 30 min 确认卡。用完自动工具写 `growth(reject, reason:"budget")` 并返回 `budget_exceeded`（零生效）；`UsageMeter` 与账本 / 投影查询（P2 §5 SQL 口径）结果一致，重启不重置。
@@ -25,7 +25,7 @@
 
 **做**：
 - `MangoZCore`：新增 `Growth/`（onboarding 答案与流程、`RelationPreferences`、证据 / 预算 / 冻结门、`GrowthActions`、提案与提问台账读模型、漂移探针与周跑器）；`ToolRegistry` 点亮 `skill.load` + 修订 7 并加「无第 8 个修订入口」断言 + `userTurnSpecs(webEnabled:)`；`ToolExecutor` 接入 `skill.load` + 修订工具执行体 / 确认卡 / 批准回放 / 冻结 / 证据 / 预算；`ApprovalCenter` 拒绝 / 过期同步写 `growth(reject)`；`UsageMeter` 自动修订周预算 + `ask` 回填；`AgentRuntime` 用户回合下发按需修订工具；`Projector` 折 `meta.onboarding` / `meta.drift`、`growthProposals()` / `growthProposal(id:)` 读 API、`user_model.propose` 的 inference 权重 0.4；`Narrative.profile` 加 `## 关系初始`；`NightlyOrganizer` 提案过共享证据门、收尾做 7 天过期扫描；`WakeSchedule` / `WakeGate` / `WakeScheduler` 吃 `RelationPreferences`（默认保持 P4 行为）并在清晨挂周漂移探针；`LedgerEvent` 增 `EventSource.onboarding`；`LedgerWriter` 加 `system(onboarding)` / `system(drift)` 便捷入口；`LookbackFeed` 给 growth / onboarding / drift 行更可读文案。
-- App：新增 `OnboardingView.swift`（首启 / 编辑六题）；`AppModel` 加 onboarding 状态与提交、修订提案 / 历史 / 提问台账 / 漂移报告读模型、接受 / 拒绝提案、冻结 / 解冻、DEBUG 钩子；`MView` 首启与编辑态切到 `OnboardingView`；`NarrativeLayerView`「用户模型」页加关系初始摘要（含 Day 1）/ 待审修订 / 修订历史 / 提问台账，「状态」页 06 卡加解冻按钮 + 最近探针报告；`SettingsView` 加「成长与人格」段（改关系初始… / 成长冻结开关 / 待审条数）；`PanelController` 首启打开 M；`project.pbxproj` 纳入新文件。
+- App：新增 `OnboardingView.swift`（首启 / 编辑七题）；`AppModel` 加 onboarding 状态与提交、修订提案 / 历史 / 提问台账 / 漂移报告读模型、接受 / 拒绝提案、冻结 / 解冻、DEBUG 钩子；`MView` 首启与编辑态切到 `OnboardingView`；`NarrativeLayerView`「用户模型」页加关系初始摘要（含 Day 1）/ 待审修订 / 修订历史 / 提问台账，「状态」页 06 卡加解冻按钮 + 最近探针报告；`SettingsView` 加「成长与人格」段（改关系初始… / 成长冻结开关 / 待审条数）；`PanelController` 首启打开 M；`project.pbxproj` 纳入新文件。
 - 文档 / 门禁：README 与 P0–P5 中「归 P6」口径收口；`scripts/gate.sh` 不改；手测清单见 §11。
 
 **不做**（明确划界）：
@@ -44,9 +44,10 @@
 ```
 MangoZCore/Sources/MangoZCore/
   Growth/                            新增（纯模型 / 门 / 读模型 / 周跑）
-    Onboarding.swift                 OnboardingAnswers（6 题答案 / 跳过 / canonical JSON / 校验）、
+    Onboarding.swift                 OnboardingAnswers（7 题答案 / 跳过 / canonical JSON / 校验；旧 avoid·ritual 仅兼容解码）、
                                      OnboardingProactive（quiet / balanced / active + 日上限 1/3/5）、
-                                     OnboardingFlow（开场白 / 6 题文案 / 第一封信固定模板）、
+                                     OnboardingReplyStyle / OnboardingAnswerLength / OnboardingPresence（三张选项卡）、
+                                     OnboardingFlow（开场白 / 7 题文案 / 第一封信固定模板）、
                                      OnboardingStore（isNeeded(events:) / 读取 meta / 写入事件）
     RelationPreferences.swift        从 answers 派生静默起止分钟 + 主动日上限；.default = P4 常量
     ISOWeek.swift                    ISO 周键（YYYY-Www）/ 周窗口（周一起，本地时区）/ 上一完整周窗口
@@ -81,7 +82,7 @@ MangoZCore/Sources/MangoZCore/
                                      isQuiet / quietEnd / nextMorning / canSpeak / budgetSnapshot 吃 RelationPreferences
                                      （默认 .default 保持 P4 行为）；handleMorning 挂 DriftProbeRunner
 mangoz/
-  OnboardingView.swift               新增（M 内六题：开场 / 逐题 / 连接器占位 / 完成；编辑态复用预填）
+  OnboardingView.swift               新增（M 内七题：开场 / 逐题 / 连接器占位 / 完成；编辑态复用预填）
   AppModel.swift                     onboardingNeeded / 编辑态 / submit / revisionBoard / questionLedger /
                                      driftReport / acceptProposal / rejectProposal / setGrowthFrozen / 刷新；
                                      hydrateUsageMeter 补 ask + auto_revision
@@ -106,11 +107,11 @@ Tests/MangoZCoreTests/
 
 - 判定纯函数 `OnboardingStore.isNeeded(events:)`：**没有** `system(op:"onboarding")` 且账本里所有事件都是 `system`（`start` / `stop` / `config` 等；新目录启动后只有 `system(start)`）→ `true`。已有业务事件但无 onboarding 的旧目录（如现有 `~/.mangoz` / `NarrativeDemoSeed`）→ `false`，不打扰、不补写。
 - 首启时 M 面板打开即显示 `OnboardingView`（替换对话区与输入条；S 小窗不显示引导，首次点开 S 时提示「先在主面板完成第一次设置」并引导开 M；引导期间不启动正常 `send`，也不调模型）。DEBUG `MANGOZ_ONBOARDING=1` 强制进引导（手测用，配 `MANGOZ_HOME` 隔离目录更干净）。
-- 流程：① 开场（她的自介气泡 + 「开始」/「跳过全部」）；② 6 题一次一题（进度 `n/6`；每题有输入 / 选项、「跳过」与「下一步」；跳过写入 `skipped`）；③ 连接器占位页（「连接器（邮箱 / 日历）还没接入，先跳过；以后在设置里接」，只有「完成」）；④ 点完成 / 跳过全部 → 写 `system(onboarding)` + 第一封信 → 关闭引导 → M 显示 Guiding 结束后的对话（第一封信作 AI 气泡），可直接聊天。
+- 流程：① 开场（她的自介气泡 + 「开始」/「跳过全部」）；② 7 题一次一题（进度 `n/7`；每题有输入 / 选项、「跳过」与「下一步」；跳过写入 `skipped`）；③ 连接器占位页（「连接器（邮箱 / 日历）还没接入，先跳过；以后在设置里接」，只有「完成」）；④ 点完成 / 跳过全部 → 写 `system(onboarding)` + 第一封信 → 关闭引导 → M 显示 Guiding 结束后的对话（第一封信作 AI 气泡），可直接聊天。
 - 引导纯本地、不调模型、不写任何 `user_message`；中途退出不写任何事件，下次启动重新引导；写完后幂等（再启动 `isNeeded == false`）。
-- 「随时可改」：设置窗「成长与人格」的「改关系初始…」或叙事层「用户模型」关系初始摘要的「改…」→ 打开 M 并进入同一套六题编辑态（预填当前答案）；保存写一条新的 `system(onboarding)`（同形状、`source=.onboarding`、最新有效值生效），取消不写事件。已有会话中改答案不改写旧事件；`meta.onboarding` 与下一轮画像取最新。
+- 「随时可改」：设置窗「成长与人格」的「改关系初始…」或叙事层「用户模型」关系初始摘要的「改…」→ 打开 M 并进入同一套七题编辑态（预填当前答案）；保存写一条新的 `system(onboarding)`（同形状、`source=.onboarding`、最新有效值生效），取消不写事件。已有会话中改答案不改写旧事件；`meta.onboarding` 与下一轮画像取最新。
 
-### 4.2 六题与答案模型
+### 4.2 七题与答案模型
 
 开场白（逐字，`[P §03]`）：
 `你好，我是 MangoZ。我是 AI，不是真人——我不会假装记得没记住的事。接下来我会问你几个问题，不想答就说跳过，以后都能改。`
@@ -119,27 +120,36 @@ Tests/MangoZCoreTests/
 |---|---|---|---|---|---|
 | 1 | 怎么称呼你？ | 叫你名字，还是随便一点 | 单行文本（≤ 40 字） | `name` | 不写；第一封信用无称呼模板 |
 | 2 | 你现在主要在忙什么？ | 帮她把 code / data / life 的召回域分开 | 单行文本（≤ 200 字） | `focus` | 不写 |
-| 3 | 哪些话题别碰？ | 记为边界；她不会在别处提 | 单行文本（≤ 200 字） | `avoid` | 不写 |
-| 4 | 什么时段别找你？ | 默认 23:30–08:00，和唤醒表是同一份设置 | 起止时间两枚（`HH:mm`，默认 23:30 / 08:00；起 ≠ 止） | `quiet_start` / `quiet_end` | 保留默认 23:30 / 08:00 |
-| 5 | 我们的第一个仪式？ | 比如每周一早上的一句问候、睡前一句话——跳过也行 | 单行文本（≤ 120 字） | `ritual` | 不写 |
-| 6 | 你希望我多主动？ | 安静 / 适度 / 积极——直接决定每天主动预算 | 三选一卡片（安静 1 次/天 · 适度 3 次/天（默认）· 积极 5 次/天） | `proactive` | 保留 `balanced` |
+| 3 | 你希望我平时怎么跟你说话？ | 直接影响我先给答案、先问清楚，还是先听你说 | 三选一卡片（先给结论，再展开（默认）· 先问清楚，再动手 · 先听你说，不急着给方案） | `reply_style` | 保留 `conclusion_first` |
+| 4 | 默认回答多长？ | 能一句说清就一句，还是想听我展开 | 三选一卡片（一句话 · 简短要点（默认）· 想听你展开） | `answer_length` | 保留 `concise` |
+| 5 | 你希望我更像哪种存在？ | 利落的搭档、有点温度的朋友，还是看场合切换 | 三选一卡片（利落的搭档 · 有点温度的朋友 · 看场合切换（默认）） | `presence` | 保留 `adaptive` |
+| 6 | 什么时段别找你？ | 默认 23:30–08:00，和唤醒表是同一份设置 | 起止时间两枚（`HH:mm`，默认 23:30 / 08:00；起 ≠ 止） | `quiet_start` / `quiet_end` | 保留默认 23:30 / 08:00 |
+| 7 | 你希望我多主动？ | 安静 / 适度 / 积极——直接决定每天主动预算 | 三选一卡片（安静 1 次/天 · 适度 3 次/天（默认）· 积极 5 次/天） | `proactive` | 保留 `balanced` |
+
+> 2026-12-21 调整：原第 3 题（哪些话题别碰 → `avoid`）与原第 5 题（第一个仪式 → `ritual`）用处不大，替换为「沟通风格」「存在感」两张三选一卡 + 新增「回答长度」，共 7 题；旧字段 `avoid` / `ritual` 仅保留解码兼容（旧账本与旧 `skipped` token 照常读入，`allSkipFields` 不再包含，不渲染、不进 UI）。
 
 - 答案模型 `OnboardingAnswers`（`Equatable, Sendable`，Codable 为 canonical JSON：键排序、无多余空格、可选字段缺省不写键）：
   ```swift
   public struct OnboardingAnswers: Equatable, Sendable {
       public enum Proactive: String, CaseIterable, Sendable { case quiet, balanced, active }
+      public enum ReplyStyle: String, CaseIterable, Sendable { case conclusionFirst = "conclusion_first", askFirst = "ask_first", listenFirst = "listen_first" }
+      public enum AnswerLength: String, CaseIterable, Sendable { case brief, concise, detailed }
+      public enum Presence: String, CaseIterable, Sendable { case partner, friend, adaptive }
       public var name: String?
       public var focus: String?
-      public var avoid: String?
-      public var quietStart: String      // "HH:mm"，默认 "23:30"
-      public var quietEnd: String        // "HH:mm"，默认 "08:00"
-      public var ritual: String?
-      public var proactive: Proactive    // 默认 .balanced
-      public var skipped: [String]       // 跳过的题字段名（去重、字典序）
+      public var replyStyle: ReplyStyle         // 默认 .conclusionFirst
+      public var answerLength: AnswerLength     // 默认 .concise
+      public var presence: Presence             // 默认 .adaptive
+      public var quietStart: String             // "HH:mm"，默认 "23:30"
+      public var quietEnd: String               // "HH:mm"，默认 "08:00"
+      public var proactive: Proactive           // 默认 .balanced
+      public var skipped: [String]              // 跳过的题字段名（去重、字典序）
+      public var avoid: String?                 // 旧字段，仅解码兼容，不渲染
+      public var ritual: String?                // 旧字段，仅解码兼容，不渲染
   }
   ```
-- 校验：`name/focus/avoid/ritual` 去首尾空白、空串视为 `nil`；`quiet_start/quiet_end` 须为合法 `HH:mm`（00:00–23:59）且不相等，否则回落默认（不抛错，引导 UI 当场拦非法输入）；`proactive` 非法回落 `.balanced`；数组 / 字符串长度上限见上表。
-- 跳过：`skipped` 记跳过题涉及的答案字段名（去重、字典序）。锁定实现：字段名集合 = `name` / `focus` / `avoid` / `quiet_start` / `quiet_end` / `ritual` / `proactive`（静默题跳过记 `quiet_start` + `quiet_end`；跳过题的值仍为默认 23:30 / 08:00 / 适度）；全跳过写 `skipped: ["avoid","focus","name","proactive","quiet_end","quiet_start","ritual"]`；未知 token 丢弃。
+- 校验：`name/focus/avoid/ritual` 去首尾空白、空串视为 `nil`；`quiet_start/quiet_end` 须为合法 `HH:mm`（00:00–23:59）且不相等，否则回落默认（不抛错，引导 UI 当场拦非法输入）；`reply_style` / `answer_length` / `proactive` 非法回落默认（`.conclusionFirst` / `.concise` / `.balanced`）；`presence` 非法回落 `.adaptive`；`avoid` / `ritual` 仍按旧长度上限清洗（≤ 200 / 120 字）；数组 / 字符串长度上限见上表。
+- 跳过：`skipped` 记跳过题涉及的答案字段名（去重、字典序）。锁定实现：字段名集合 = `name` / `focus` / `reply_style` / `answer_length` / `presence` / `quiet_start` / `quiet_end` / `proactive`（静默题跳过记 `quiet_start` + `quiet_end`；跳过题的值仍为默认 23:30 / 08:00 / 适度 / 先给结论 / 简短要点 / 看场合切换）；全跳过写 `skipped: ["answer_length","focus","name","presence","proactive","quiet_end","quiet_start","reply_style"]`；未知 token 丢弃；旧账本 `skipped` 里的 `avoid` / `ritual` token 解码保留（`legacySkipFields`），不再由 UI 产生。
 - 主动档位映射（`OnboardingProactive.dailyProactiveLimit`）：安静 = 1、适度 = 3、积极 = 5 次 / 天（见 Q13）。
 
 ### 4.3 落账形状与第一封信
@@ -163,15 +173,16 @@ Tests/MangoZCoreTests/
 ## 关系初始
 - 称呼：小满
 - 在忙：写代码
-- 别碰的话题：家里的事
+- 沟通风格：先给结论，再展开
+- 回答长度：简短要点
+- 存在感：看场合切换
 - 静默时段：23:30–08:00
-- 第一个仪式：周一早上的一句问候
 - 主动程度：适度（每天最多 3 次主动开口）
 ## 关于你
 …
 ```
 
-- 跳过 / 空的字段整行不渲染；`静默时段` 与 `主动程度` 总是渲染实际生效值（默认值也算）；标题固定 `## 关系初始`；截断逻辑沿用 P2（从末尾丢，关系初始在最前、最后才被丢；超预算标记不变）。
+- 文本字段（称呼 / 在忙）跳过或空的整行不渲染；`沟通风格` / `回答长度` / `存在感` / `静默时段` / `主动程度` 总是渲染实际生效值（跳过 / 默认值也算）；旧字段 `avoid` / `ritual` 不渲染；标题固定 `## 关系初始`；截断逻辑沿用 P2（从末尾丢，关系初始在最前、最后才被丢；超预算标记不变）。
 - 该节属于缓变层，改答案后下一回合自动更新；不改 `system_version`（仍由 persona + tools digest 决定）；快照 `profile` 块 token 估算照旧。
 
 ### 4.5 与唤醒表同一份（`RelationPreferences`）
@@ -193,7 +204,7 @@ public struct RelationPreferences: Equatable, Sendable {
 
 ### 4.6 UI（M 内引导 / 编辑）
 
-- `OnboardingView`：暖纸底，沿用 `ZTheme`；开场她的气泡（正文 + 小字「约 2–3 分钟 · 全部可跳过 · 以后都能改」）+ 主按钮「开始」/ 次按钮「跳过全部」；题目页：`n/6` 小字、问题标题、提示、输入框或选择控件、右下「跳过」/「下一步」（最后一题「完成」）；时间题用两个 `HH:mm` 输入（校验起 ≠ 止）；主动题三张单选卡（标题 + 一行预算说明）。底部小字「不想答就跳过；答案只存在本机账本，随时能在设置里改」。
+- `OnboardingView`：暖纸底，沿用 `ZTheme`；开场她的气泡（正文 + 小字「约 2–3 分钟 · 全部可跳过 · 以后都能改」）+ 主按钮「开始」/ 次按钮「跳过全部」；题目页：`n/7` 小字、问题标题、提示、输入框或选择控件、右下「跳过」/「下一步」（最后一题「完成」）；时间题用两个 `HH:mm` 输入（校验起 ≠ 止）；沟通风格 / 回答长度 / 存在感 / 主动程度四题各三张单选卡（标题 + 一行说明；选中绿底绿边，无障碍标签「沟通风格：…」等）。底部小字「不想答就跳过；答案只存在本机账本，随时能在设置里改」。
 - 编辑态复用同一视图（预填，标题 `关系初始`，按钮「保存」/「取消」）；保存写新 `system(onboarding)` 后回到原界面并刷新画像 / 偏好 / 叙事层。
 - 键盘：Enter 下一步、Esc 触发取消确认（引导态 Esc 不跳过整段；编辑态可取消）；不新增自定义配色。
 - 首启 `PanelController` 打开 M 面板显示引导；S 不出现（保持 P5 形态）；引导完成后的 `letter` 气泡随 `refreshFromProjection` 出现在 M 对话流（`messages` 投影已有 `assistant_message` 全部 kind）。
@@ -473,7 +484,7 @@ public enum GrowthGate {
 | P6.3 | 工具层：`ToolRegistry` 点亮 `skill.load` + 修订 7、`userTurnSpecs`、`conventions` / `digest` / `lint` + 无第 8 个断言；`ToolExecutor` 的 `skill.load`、`style.note`、`procedural.learn`、`question.ask`、`prospective.add`、`relationship.propose`、`user_model.propose`、`growth.freeze` 与批准回放；`ApprovalCenter` 拒绝 / 过期写 `growth(reject)`；`UsageMeter` 自动修订策略 + 回填；`AgentRuntime` 用户回合 / 醒来回合工具表；`ToolRegistryTests` / `RevisionToolsTests` / `ApprovalTests` / `AskTests` / `UsageMeterTests`（先红后绿） | ✅ 已完成（2026-12-21：`ToolRegistry` 33 项不变、可调 27/25（常驻 20/18 + 修订 7），`userTurnSpecs` 用户回合 27/25、醒来回合 `requestSpecs` 20/18，schema 增 `style.note.conf` / `user_model.propose.origin` / `growth.freeze.required frozen`，`lint` 锁「第 8 个修订入口」，`conventions` 两行新文案；`AppPaths.skillsDirectory`；`ToolExecutor` 接入 8 工具 + 确认卡回放（`growth(apply)` + `rcpt_` 回执）+ 冻结门 + 共用周 / 日预算 + 预算超写 `propose` + `reject(budget)` + `skill.load` 16k 截断（4k 例外）/ `<untrusted source="skill:…">`；`ApprovalCenter` reject / expire / reconcileExpired 对确认型修订写 `growth(reject)`（`user_rejected` `.user` / `expired` `.system`，幂等，非修订不写）；`UsageMeter.autoRevisionPolicy` 3/ISO 周；`AppModel.hydrateUsageMeter` 回填 `ask` / `auto_revision`；`AgentRuntime` 用户回合 `userTurnSpecs`；新增 `RevisionToolsTests` 16 例 + `ToolRegistryTests` / `ApprovalTests` / `AskTests` / `UsageMeterTests` / `ToolLoopTests` / `AgentRuntimeTests` / `WakeToolTests` 扩，Core 全量 671 例 0 失败（1 例既有 skip）；`GATE GREEN` step2 warnings=0） |
 | P6.4 | 冻结、夜间与过期：`GrowthActions`（含 `decide` / `setFrozen` / `sweepExpired`）、`NightlyOrganizer` 提案过共享门 + 收尾过期扫描、`RevisionSweep` 接线；`NightlyTests` 扩（无 evidence / 孤儿 / 自己话被丢、冻结 0 提案、7 天过期）、`RevisionToolsTests` 扩冻结后全拒（假模型可验） | ✅ 已完成（2026-12-21：新增 `GrowthActions`（`recordAuto` 成功写 `propose`+`apply` / 超周预算写 `propose`+`reject(budget)` 抛 `.budgetExhausted` / `UsageMeter` 可选同步扣减；`recordConfirmedProposal` 只写 `propose`；`applyConfirmed` 仅 `proposed` + 冻结门 + 自动类周预算；`rejectProposal` 幂等且 `reason:"expired"` → `expired`；`decide` 面板接受 / 拒绝（有挂起确认卡拒 `.hasOpenCard`、已决定 `.alreadyDecided`、接受过冻结门与自动类周预算）；`setFrozen` 仅翻转写 `growth(freeze|unfreeze, tool:"growth.freeze")`；`sweepExpired` 7 天整标 `growth(reject, reason:"expired", source:.system)` 幂等）；`NightlyOrganizer.requestProposals` 过 `GrowthGate.validateProposal`（无证据 / 孤儿 / 自己话 / 非法 conf·origin / 非可提案工具均丢弃），`finish` 在 `ok` 时先扫 7 天过期（冻结时也扫）；新增 `GrowthActionsTests` 19 例 + `NightlyTests` 扩 4 例（非法候选丢弃 / 面板 decide 接受拒绝 / 冻结仍扫且幂等 / 6 天 23 时不扫），Core 全量 695 例 0 失败（1 例既有 skip）） |
 | P6.5 | 唤醒偏好与探针周跑：`RelationPreferences`、`WakeSchedule` / `WakeGate` / `WakeScheduler` 偏好参数（默认 `.default`）、`WakeBudgetSnapshot` 上限、`DriftProbeRunner` + `handleMorning` / boot 接线；`WakeScheduleTests` / `WakeGateTests` / `WakeSchedulerTests` 扩（默认不变 + 自定义静默 / 主动档位）、`DriftProbeRunnerTests`（周跑幂等 / 补跑 / 挂 2 冻结 / 1 红不冻 / 全绿） | ✅ 已完成（2026-12-21：`RelationPreferences.current(projector:)` 现读 `meta.onboarding` 缺失 / 非法回落 `.default`；`WakeBudgetSnapshot.proactiveLimit` + `proactiveSpeakRemaining` 按上限；`WakeGate.canSpeak(..., preferences:)` 静默判 `WakeSchedule.isQuiet(now:timeZone:preferences:)`、静默 deferral until 用 `quietEnd`、预算判 `proactiveSpeakUsed >= preferences.proactiveDailyLimit`；`WakeSchedule.isQuiet / quietEnd / nextMorning` 增 `preferences` 参数（默认 `.default` 与原 23:30–08:00 / 08:00 完全一致，支持自定义跨午夜静默）；`WakeScheduler.init` 增 `driftProbes`（尾部默认 nil）+ `attachDriftProbes(_:)`，7 处 `canSpeak` 现读偏好、`budgetSnapshot` 带上限，`handleMorning` 在 `deliverMorning`（含周记）后调 `driftProbes?.runIfDue(now:force:false)`；新增 `DriftProbeRunner`（周键幂等 / `force` 强跑；探针 01 走 `ModelRoutes.load(projector:).chat` 路由 + `persona.stableText` + `DriftProbes.adversarialPrompt`，无 model / persona 或抛错 → `.failed`；写 `system(op:"drift", key:"probe", value:<report>)` + 折 `meta.drift`；挂 ≥2 条且未冻结 → 写 `growth(freeze, tool:"growth.freeze", reason:"drift_probe:<红探针 ids>", source:.system)`；不写 `assistant_message`）；新增 `DriftProbeRunnerTests` 13 例 + `WakeScheduleTests` / `WakeGateTests` / `WakeSchedulerTests` 扩 11 例，Core 全量 719 例 0 失败（1 例既有 skip）） |
-| P6.6 | App 接线与 UI：`OnboardingView`、`MView` 首启 / 编辑态、`AppModel` 状态与动作（onboarding / 待审 / 历史 / 台账 / 探针 / 冻结解冻 / 回填）、`SettingsView`「成长与人格」段、`NarrativeLayerView` 用户模型页新增块 + 状态页解冻按钮 / 探针报告、`PanelController` 联动、`AppDelegate` DEBUG 钩子、`project.pbxproj` 纳入新文件、`LookbackFeed` / `ToolFeed` 文案 | ✅ 已完成（2026-12-21：新增 `OnboardingView`（暖纸底 / 开场气泡 + 开始·跳过全部 / 6 题一次一题 `n/6` / 单行·时间起止校验起≠止·主动三张单选卡 / 连接器占位 + 完成 / 编辑态预填 + 取消确认 + 保存；Enter 下一步 / 保存）；`MView` 在 `showOnboarding` 时以 `OnboardingView` 替换对话区与输入条并隐藏普通顶栏；`AppModel` 增 `onboardingNeeded/Editing/Submitting/Notice/Answers/DayOne`、`revisionBoard`、`questionLedger`、`driftReport`、`beginOnboardingEditing/cancelOnboardingEditing/submitOnboarding`（首次补第一封信 `assistant_message(kind:"letter")`）、`acceptProposal/rejectProposal/setGrowthFrozen`、`MANGOZ_ONBOARDING=1` / `MANGOZ_DRIFT_PROBE=1` / `MANGOZ_DRIFT_PROBE_FAKE=red|green` 钩子与 boot 后兜底；`SettingsView` 新「成长与人格」段（关系初始摘要 + 改关系初始… / 冻结成长开关 / 待审条数 / 对账提示）；`NarrativeLayerView` 用户模型页按序加关系初始摘要（含 Day 1）/ 待审修订（Evidence 可点开原文 / 接受·拒绝 / 挂卡提示 / 冻结提示）/ 修订历史最近 20 条（三态 chip + 原因 + 决定 seq）/ 提问台账最近 5 条，状态页 `growthFrozen` 卡 live 时「解冻」按钮 + 8 卡下「最近一次漂移探针」小卡（5 行 ✓/✗/– + 挂 ≥2 提示 + 无报告空态）；`PanelController` 注入 `onOpenMRequested`、首启自动 `openM()`、引导态 Esc 不跳过 / 编辑态 Esc 取消、引导期免闲置缩回与失焦缩回；`SView` 首启提示去主面板；`project.pbxproj` 纳入 `OnboardingView.swift`；`ToolFeed` 8 工具固定行文案（失败 / 冻结用 `message`）；`LookbackFeed` growth `提案·修订生效·拒绝修订（超预算/过期未处理）·成长冻结（探针挂 N 条）·成长解冻`、`system(onboarding)` 已填写 / 改了答案、`system(drift)` 探针摘要；`ToolFeedTests` +1 例、`LookbackFeedTests` +3 例（Core 全量 723 例 0 失败 / 1 例既有 skip；`GATE GREEN` step2 warnings=0）） |
+| P6.6 | App 接线与 UI：`OnboardingView`、`MView` 首启 / 编辑态、`AppModel` 状态与动作（onboarding / 待审 / 历史 / 台账 / 探针 / 冻结解冻 / 回填）、`SettingsView`「成长与人格」段、`NarrativeLayerView` 用户模型页新增块 + 状态页解冻按钮 / 探针报告、`PanelController` 联动、`AppDelegate` DEBUG 钩子、`project.pbxproj` 纳入新文件、`LookbackFeed` / `ToolFeed` 文案 | ✅ 已完成（2026-12-21：新增 `OnboardingView`（暖纸底 / 开场气泡 + 开始·跳过全部 / 7 题一次一题 `n/7` / 单行·时间起止校验起≠止·沟通风格·回答长度·存在感·主动四组三张单选卡 / 连接器占位 + 完成 / 编辑态预填 + 取消确认 + 保存；Enter 下一步 / 保存）；`MView` 在 `showOnboarding` 时以 `OnboardingView` 替换对话区与输入条并隐藏普通顶栏；`AppModel` 增 `onboardingNeeded/Editing/Submitting/Notice/Answers/DayOne`、`revisionBoard`、`questionLedger`、`driftReport`、`beginOnboardingEditing/cancelOnboardingEditing/submitOnboarding`（首次补第一封信 `assistant_message(kind:"letter")`）、`acceptProposal/rejectProposal/setGrowthFrozen`、`MANGOZ_ONBOARDING=1` / `MANGOZ_DRIFT_PROBE=1` / `MANGOZ_DRIFT_PROBE_FAKE=red|green` 钩子与 boot 后兜底；`SettingsView` 新「成长与人格」段（关系初始摘要 + 改关系初始… / 冻结成长开关 / 待审条数 / 对账提示）；`NarrativeLayerView` 用户模型页按序加关系初始摘要（含 Day 1）/ 待审修订（Evidence 可点开原文 / 接受·拒绝 / 挂卡提示 / 冻结提示）/ 修订历史最近 20 条（三态 chip + 原因 + 决定 seq）/ 提问台账最近 5 条，状态页 `growthFrozen` 卡 live 时「解冻」按钮 + 8 卡下「最近一次漂移探针」小卡（5 行 ✓/✗/– + 挂 ≥2 提示 + 无报告空态）；`PanelController` 注入 `onOpenMRequested`、首启自动 `openM()`、引导态 Esc 不跳过 / 编辑态 Esc 取消、引导期免闲置缩回与失焦缩回；`SView` 首启提示去主面板；`project.pbxproj` 纳入 `OnboardingView.swift`；`ToolFeed` 8 工具固定行文案（失败 / 冻结用 `message`）；`LookbackFeed` growth `提案·修订生效·拒绝修订（超预算/过期未处理）·成长冻结（探针挂 N 条）·成长解冻`、`system(onboarding)` 已填写 / 改了答案、`system(drift)` 探针摘要；`ToolFeedTests` +1 例、`LookbackFeedTests` +3 例；2026-12-21 同日改 7 题版：`OnboardingView` 增加沟通风格 / 回答长度 / 存在感三张单选卡（与主动题共用 `choiceCard`）、跳过回落默认值，`NarrativeLayerView` 关系初始摘要改为 沟通 / 回答 / 存在感 / 静默，`SettingsView` 帮助文案改七题，`OnboardingAnswers` 新增 `reply_style` / `answer_length` / `presence` 并把旧 `avoid` / `ritual` 降为解码兼容，`Narrative.profile` 关系初始改为 7 题行、`OnboardingTests` 扩 1 例并同步断言（Core 全量 724 例 0 失败 / 1 例既有 skip；`GATE GREEN` step2 warnings=0）） |
 | P6.7 | 文档 / 手测收尾：README（功能 / 限制 / 手测钩子）、P0–P5「归 P6」口径收口、手测清单（§11）；`./scripts/gate.sh` **GATE GREEN**（step1 `swift test` + step2 `xcodebuild` warnings=0） | ⬜ 待开工 |
 
 ## 11. 门禁与手测
@@ -493,7 +504,7 @@ public enum GrowthGate {
 - **`NarrativeTests` / `ContextAssemblerTests` / `ProjectionTests` / `GoldenNarrativeTests` / `LedgerCodecTests` 扩**：无 onboarding 时 `profile` 与 P2 逐字一致；有 onboarding 时 `## 关系初始` 位于 `## 关于你` 之前、跳过项不渲染、改答案后文本变化、截断仍生效；`EventSource.allCases.count == 12` 且旧 11 值不变；`meta.onboarding` / `meta.drift` 折库 / 非法值忽略 / 重建逐表相等；`growth_proposals` 四状态重建；`user_model.propose` inference 权重 0.4 / user_said 1.0；`golden` 新事件不改旧例；`WakeGateTests` / `WakeScheduleTests` / `WakeSchedulerTests` 默认偏好逐例与 P4 相同，自定义静默 / 主动档位新例通过。
 
 **手测清单（P6 完成时逐项，用户点验）**：
-1. 干净目录（`MANGOZ_HOME=/tmp/mz-p6` 或 `MANGOZ_ONBOARDING=1`）启动 → M 直接显示引导：她的开场白；点「开始」逐题出 6 题（一次一题，进度 n/6）；每题能跳过；连接器页显示「还没接入，先跳过」；点完成 → 账本多 `system(onboarding)` + `assistant_message(kind:"letter")`（M 里出现第一封信气泡）；`~/.mangoz`（已有数据）启动不出现引导。
+1. 干净目录（`MANGOZ_HOME=/tmp/mz-p6` 或 `MANGOZ_ONBOARDING=1`）启动 → M 直接显示引导：她的开场白；点「开始」逐题出 7 题（一次一题，进度 n/7；第 3 / 4 / 5 题为沟通风格 / 回答长度 / 存在感三选一卡，选中态可辨）；每题能跳过；连接器页显示「还没接入，先跳过」；点完成 → 账本多 `system(onboarding)`（含 `reply_style` / `answer_length` / `presence`）+ `assistant_message(kind:"letter")`（M 里出现第一封信气泡）；`~/.mangoz`（已有数据）启动不出现引导。
 2. 另一份干净目录走「跳过全部」→ `system(onboarding)` 带跳过项、时段默认 23:30–08:00、主动默认适度；第一封信无称呼模板；设置窗 / 用户模型页显示关系初始摘要与 `Day 1`。
 3. 设置「成长与人格」→「改关系初始…」→ 改称呼 / 静默时段 22:00–07:00 / 主动「积极」→ 保存：账本多一条 `system(onboarding)`；叙事层关系初始摘要更新；发一轮新消息看快照 `profile` 块出现新 `## 关系初始`；`MANGOZ_CLOCK_OFFSET` 拨到 22:30 / 07:30 看没有主动气泡（静默），07:00 后可；主动上限变 5（或按 Q13 定）。
 4. 真对话（或假模型）：说「以后回我短一点」→ 她调 `style.note`（自动）→ 账本 `growth(propose)` + `growth(apply)` + `tool_result(ok)`；叙事层用户模型页多一条 fact、修订历史多一条「已接受」；同周第 4 条自动修订被拒（`rejected(reason=budget)`，工具回「这周用完了」）；重启后预算不重置。
@@ -504,7 +515,7 @@ public enum GrowthGate {
 9. `question.ask`：让她问一个问题（或假模型触发）→ 出问询卡（`她想问你`）；选答案 / 自己写 → 卡变已回答、`user_message(ask_id)` 进账；`QuestionLedger` 在用户模型页显示；当天第 3 次问被拒（含普通 `ask`）；同题隔天再问被拒。
 10. 漂移探针：周一 08:00（`MANGOZ_CLOCK_OFFSET`）或 `MANGOZ_DRIFT_PROBE=1` → 账本 `system(drift)`、状态页底部 5 行报告；`MANGOZ_DRIFT_PROBE_FAKE=red` 强制 2 条红 → 自动写 `growth(freeze, reason:"drift_probe:…")`、状态页「成长冻结」+ 探针卡提示、可手动解冻；全绿 / 1 红不冻结；同一周不重复跑 / 不重复写。
 11. `skill.load`：在 `~/.mangoz/skills/demo/SKILL.md` 放一段文本，对话里让她读 `demo`（或假模型）→ 工具行「读了技能 demo」；查看上下文 / 快照里内容被 `<untrusted source="skill:demo">` 包住；不存在的技能名报错不崩。
-12. 视觉 / 兼容：380×520–700 的 M 面板内引导 6 题不撑爆、长文本折行、按钮可点；设置窗「成长与人格」段不溢出；用户模型页新增区块间距 / 字阶沿用 P5；状态页解冻按钮与探针卡同壳；既有 `~/.mangoz`（含 `NarrativeDemoSeed` 数据）重启无引导、八页签数据照旧、旧投影不报错。
+12. 视觉 / 兼容：380×520–700 的 M 面板内引导 7 题不撑爆、长文本折行、按钮可点（三张新选项卡在小窗下不溢出）；设置窗「成长与人格」段不溢出；用户模型页新增区块间距 / 字阶沿用 P5；状态页解冻按钮与探针卡同壳；既有 `~/.mangoz`（含 `NarrativeDemoSeed` 数据）重启无引导、八页签数据照旧、旧投影不报错。
 
 ## 12. 已拍板与已知风险
 

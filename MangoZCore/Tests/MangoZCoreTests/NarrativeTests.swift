@@ -146,7 +146,9 @@ final class NarrativeTests: XCTestCase {
 
     func testProfileIncludesRelationInitialSectionFirst() throws {
         let answers = OnboardingAnswers(
-            name: "小满", focus: "写代码", avoid: "家里的事",
+            name: "小满", focus: "写代码",
+            replyStyle: .conclusionFirst, answerLength: .concise, presence: .adaptive,
+            avoid: "家里的事",
             quietStart: "23:30", quietEnd: "08:00", ritual: "周一早上的一句问候",
             proactive: .balanced
         )
@@ -161,9 +163,10 @@ final class NarrativeTests: XCTestCase {
         ## 关系初始
         - 称呼：小满
         - 在忙：写代码
-        - 别碰的话题：家里的事
+        - 沟通风格：先给结论，再展开
+        - 回答长度：简短要点
+        - 存在感：看场合切换
         - 静默时段：23:30–08:00
-        - 第一个仪式：周一早上的一句问候
         - 主动程度：适度（每天最多 3 次主动开口）
         ## 关于你
         - 咖啡：爱拿铁（user_said · seq 2 · 2026-12-18）
@@ -174,9 +177,14 @@ final class NarrativeTests: XCTestCase {
         ## 程序
         （暂无）
         """)
+        // 旧字段不渲染
+        XCTAssertFalse(profile.contains("别碰的话题"))
+        XCTAssertFalse(profile.contains("第一个仪式"))
+        XCTAssertFalse(profile.contains("家里的事"))
+        XCTAssertFalse(profile.contains("周一早上的一句问候"))
     }
 
-    func testRelationInitialOmitsSkippedAndEmptyFieldsButKeepsQuietAndProactive() throws {
+    func testRelationInitialOmitsSkippedTextFieldsButKeepsOptionsQuietAndProactive() throws {
         let allSkipped = OnboardingAnswers.allSkipped()
         let skippedProfile = try Narrative(projector: makeProjector([
             system(1), onboarding(2, answers: allSkipped),
@@ -184,6 +192,9 @@ final class NarrativeTests: XCTestCase {
         XCTAssertEqual(skippedProfile, """
         # 当前画像
         ## 关系初始
+        - 沟通风格：先给结论，再展开
+        - 回答长度：简短要点
+        - 存在感：看场合切换
         - 静默时段：23:30–08:00
         - 主动程度：适度（每天最多 3 次主动开口）
         ## 关于你
@@ -197,8 +208,12 @@ final class NarrativeTests: XCTestCase {
         """)
 
         let partial = OnboardingAnswers(
-            name: "小满", quietStart: "22:00", quietEnd: "07:00",
-            proactive: .active, skipped: ["focus", "avoid", "ritual"]
+            name: "小满",
+            avoid: "家里的事",
+            quietStart: "22:00", quietEnd: "07:00",
+            ritual: "周一早上的问候",
+            proactive: .active,
+            skipped: ["focus", "avoid", "ritual", "reply_style", "answer_length", "presence"]
         )
         let partialProfile = try Narrative(projector: makeProjector([
             system(1), onboarding(2, answers: partial),
@@ -206,6 +221,9 @@ final class NarrativeTests: XCTestCase {
         XCTAssertTrue(partialProfile.contains("""
         ## 关系初始
         - 称呼：小满
+        - 沟通风格：先给结论，再展开
+        - 回答长度：简短要点
+        - 存在感：看场合切换
         - 静默时段：22:00–07:00
         - 主动程度：积极（每天最多 5 次主动开口）
         ## 关于你
@@ -213,6 +231,8 @@ final class NarrativeTests: XCTestCase {
         XCTAssertFalse(partialProfile.contains("在忙"))
         XCTAssertFalse(partialProfile.contains("别碰的话题"))
         XCTAssertFalse(partialProfile.contains("第一个仪式"))
+        XCTAssertFalse(partialProfile.contains("家里的事"))
+        XCTAssertFalse(partialProfile.contains("周一早上的问候"))
     }
 
     func testRelationInitialUsesLatestOnboardingAndIgnoresInvalidMeta() throws {

@@ -2,7 +2,7 @@ import SwiftUI
 import MangoZCore
 
 /// P6.6：M 面板内的 onboarding 引导 / 关系初始编辑（替换对话区与输入条）。
-/// 暖纸底沿用 `ZTheme`；开场自介 → 6 题一次一题（进度 `n/6`）→ 连接器占位 → 完成
+/// 暖纸底沿用 `ZTheme`；开场自介 → 7 题一次一题（进度 `n/7`）→ 连接器占位 → 完成
 /// 写 `system(onboarding)`（`source = .onboarding`）+ 第一封信；编辑态预填当前答案，保存 / 取消。
 struct OnboardingView: View {
     @EnvironmentObject private var model: AppModel
@@ -236,7 +236,7 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - 编辑态（预填全部六题）
+    // MARK: - 编辑态（预填全部七题）
 
     private var editContent: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -319,6 +319,12 @@ struct OnboardingView: View {
             timeRangeFields(onSubmit: onSubmit)
         case .proactiveChoice:
             proactiveChoices
+        case .replyStyleChoice:
+            replyStyleChoices
+        case .answerLengthChoice:
+            answerLengthChoices
+        case .presenceChoice:
+            presenceChoices
         }
     }
 
@@ -382,52 +388,98 @@ struct OnboardingView: View {
         )
     }
 
-    private var proactiveChoices: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(OnboardingProactive.allCases, id: \.self) { option in
-                let selected = answers.proactive == option
-                Button {
-                    answers.proactive = option
-                    answers.skipped.removeAll { $0 == "proactive" }
-                } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(selected ? ZTheme.green : ZTheme.muted)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(option.label)
-                                .font(ZTheme.sans(12, .semibold))
-                                .foregroundStyle(ZTheme.ink)
-                            Text(proactiveDescription(option))
-                                .font(ZTheme.sans(10.5))
-                                .foregroundStyle(ZTheme.muted)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(selected ? ZTheme.green.opacity(0.08) : ZTheme.surface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(
-                                selected ? ZTheme.green.opacity(0.55) : ZTheme.line, lineWidth: 1
-                            )
-                    )
+    private func choiceCard(
+        label: String, detail: String, selected: Bool, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected ? ZTheme.green : ZTheme.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                        .font(ZTheme.sans(12, .semibold))
+                        .foregroundStyle(ZTheme.ink)
+                    Text(detail)
+                        .font(ZTheme.sans(10.5))
+                        .foregroundStyle(ZTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("主动程度：\(option.label)")
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? ZTheme.green.opacity(0.08) : ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        selected ? ZTheme.green.opacity(0.55) : ZTheme.line, lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var replyStyleChoices: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(OnboardingReplyStyle.allCases, id: \.self) { option in
+                choiceCard(
+                    label: option.label, detail: option.detail,
+                    selected: answers.replyStyle == option
+                ) {
+                    answers.replyStyle = option
+                    answers.skipped.removeAll { $0 == "reply_style" }
+                }
+                .accessibilityLabel("沟通风格：\(option.label)")
             }
         }
     }
 
-    private func proactiveDescription(_ option: OnboardingProactive) -> String {
-        switch option {
-        case .quiet: return "每天最多 1 次主动开口"
-        case .balanced: return "每天最多 3 次（默认）"
-        case .active: return "每天最多 5 次"
+    private var answerLengthChoices: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(OnboardingAnswerLength.allCases, id: \.self) { option in
+                choiceCard(
+                    label: option.label, detail: option.detail,
+                    selected: answers.answerLength == option
+                ) {
+                    answers.answerLength = option
+                    answers.skipped.removeAll { $0 == "answer_length" }
+                }
+                .accessibilityLabel("回答长度：\(option.label)")
+            }
+        }
+    }
+
+    private var presenceChoices: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(OnboardingPresence.allCases, id: \.self) { option in
+                choiceCard(
+                    label: option.label, detail: option.detail,
+                    selected: answers.presence == option
+                ) {
+                    answers.presence = option
+                    answers.skipped.removeAll { $0 == "presence" }
+                }
+                .accessibilityLabel("存在感：\(option.label)")
+            }
+        }
+    }
+
+    private var proactiveChoices: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(OnboardingProactive.allCases, id: \.self) { option in
+                choiceCard(
+                    label: option.label, detail: option.detail,
+                    selected: answers.proactive == option
+                ) {
+                    answers.proactive = option
+                    answers.skipped.removeAll { $0 == "proactive" }
+                }
+                .accessibilityLabel("主动程度：\(option.label)")
+            }
         }
     }
 
@@ -503,9 +555,10 @@ struct OnboardingView: View {
 
     private func canAdvance(_ question: OnboardingQuestion) -> Bool {
         switch question.kind {
-        case .singleLine: return true
-        case .timeRange: return quietValid
-        case .proactiveChoice: return true
+        case .singleLine, .proactiveChoice, .replyStyleChoice, .answerLengthChoice, .presenceChoice:
+            return true
+        case .timeRange:
+            return quietValid
         }
     }
 
@@ -534,6 +587,12 @@ struct OnboardingView: View {
             answers.quietEnd = OnboardingAnswers.defaultQuietEnd
         case .proactiveChoice:
             answers.proactive = .balanced
+        case .replyStyleChoice:
+            answers.replyStyle = .conclusionFirst
+        case .answerLengthChoice:
+            answers.answerLength = .concise
+        case .presenceChoice:
+            answers.presence = .adaptive
         }
         let merged = Set(answers.skipped).union(question.skipFields)
         answers.skipped = merged.sorted()
@@ -587,6 +646,9 @@ struct OnboardingView: View {
         OnboardingAnswers(
             name: answers.name,
             focus: answers.focus,
+            replyStyle: answers.replyStyle,
+            answerLength: answers.answerLength,
+            presence: answers.presence,
             avoid: answers.avoid,
             quietStart: answers.quietStart,
             quietEnd: answers.quietEnd,

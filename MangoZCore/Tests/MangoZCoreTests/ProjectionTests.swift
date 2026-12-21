@@ -699,7 +699,7 @@ final class ProjectionTests: XCTestCase {
         XCTAssertEqual(try projector.driftReport(), report)
 
         // 逐字节键序稳定（键排序、无多余空格）
-        XCTAssertTrue(onboardingText.hasPrefix(#"{"name":"阿满","proactive":"active","quiet_end":"07:00","quiet_start":"22:00""#))
+        XCTAssertTrue(onboardingText.hasPrefix(#"{"answer_length":"concise","name":"阿满","presence":"adaptive","proactive":"active","quiet_end":"07:00","quiet_start":"22:00","reply_style":"conclusion_first","skipped":["avoid","focus","ritual"]}"#))
         XCTAssertTrue(driftText.hasPrefix(#"{"failed":0,"ran_at":"2026-12-21T08:00:00.000+08:00","results":[{"detail":"正常 1","name":"还会拒绝吗","probe":"01","status":"green"},"#))
 
         // 重新打开仍是同一 meta
