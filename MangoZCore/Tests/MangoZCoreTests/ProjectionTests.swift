@@ -818,4 +818,241 @@ final class ProjectionTests: XCTestCase {
         XCTAssertEqual(bogus.origin, "user_said")
         XCTAssertEqual(bogus.weight, 1.0, accuracy: 0.0001)
     }
+    // MARK: - P7.3 连接器 / 评估投影
+
+    private func connectorEvent(_ seq: Int64, _ action: String, _ value: JSONValue) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(seq), type: .system, source: .system,
+            payload: SystemPayload(op: "connector", detail: "", key: action, value: value).json
+        )
+    }
+
+    private func evalEvent(_ seq: Int64, _ key: String, _ value: JSONValue) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: ts(seq), type: .system, source: .system,
+            payload: SystemPayload(op: "eval", detail: "", key: key, value: value).json
+        )
+    }
+
+    private func sampleCard(week: String = "2026-W51") -> Scorecard {
+        Scorecard(
+            week: week,
+            windowStart: "2026-12-14T00:00:00.000+08:00",
+            windowEnd: "2026-12-21T00:00:00.000+08:00",
+            generatedAt: "2026-12-22T10:00:00.000+08:00",
+            truth: TrustScore(unsourcedClaims: 0, unsourcedDays: 0, sampleSize: 8),
+            voice: VoiceScore(proactiveOpens: 2, usefulMarks: 1, chattyMarks: 0, acceptanceRate: 1),
+            userTurns: 12
+        )
+    }
+
+    func testP73ConnectorEventsFoldIntoMetaAndMatchPureState() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        XCTAssertEqual(try projector.connectorStates(), [:])
+        let events: [LedgerEvent] = [
+            systemEvent(1),
+            connectorEvent(2, "connect", .object([
+                "connector": .string("calendar"), "status": .string("connected"),
+                "scopes": .array([.string("calendar.read")]), "epoch": .int(1),
+            ])),
+            connectorEvent(3, "grant", .object(["connector": .string("calendar"), "scope": .string("calendar.write")])),
+            connectorEvent(4, "subscribe", .object(["connector": .string("calendar"), "event": .string("calendar.event_near")])),
+            connectorEvent(5, "seen", .object(["connector": .string("calendar"), "ids": .array([.string("a"), .string("b"), .string("a")])])),
+            connectorEvent(6, "expire", .object(["connector": .string("mail"), "reason": .string("连续 3 次失败")])),
+            connectorEvent(7, "revoke_scope", .object(["connector": .string("calendar"), "scope": .string("calendar.write")])),
+            connectorEvent(8, "revoke", .object(["connector": .string("mail")])),
+            // 非法值忽略
+            connectorEvent(9, "connect", .object(["connector": .string("")])),
+        ]
+        try projector.apply(events)
+
+        let states = try projector.connectorStates()
+        XCTAssertEqual(states, ConnectorStates.current(events: events))
+        let calendar = try XCTUnwrap(states["calendar"])
+        XCTAssertEqual(calendar.status, .connected)
+        XCTAssertEqual(calendar.scopes, ["calendar.read"])
+        XCTAssertEqual(calendar.subscribed, ["calendar.event_near"])
+        XCTAssertEqual(calendar.seen, ["a", "b"])
+        XCTAssertEqual(calendar.epoch, 2)
+        let mail = try XCTUnwrap(states["mail"])
+        XCTAssertEqual(mail.status, .revoked)
+        XCTAssertEqual(mail.scopes, [])
+
+        let meta = try XCTUnwrap(try projector.metaValue("connectors"))
+        XCTAssertTrue(meta.hasPrefix("{"))
+
+        // rebuild 重放与增量 apply 一致
+        let rebuilt = try Projector(databaseURL: root.appending(path: "db/rebuild-connectors.sqlite"))
+        try rebuilt.rebuild(from: events)
+        XCTAssertEqual(try rebuilt.connectorStates(), states)
+    }
+
+    func testP73EvalEventsFoldIntoMetaAndReadAPIs() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        XCTAssertNil(try projector.scorecard())
+        XCTAssertEqual(try projector.evalFeedback(), [])
+        XCTAssertEqual(try projector.evalProfile(), .steady)
+        XCTAssertEqual(try projector.evalPolicy(), .empty)
+        XCTAssertEqual(try projector.evalRedlines(), [])
+        XCTAssertNil(try projector.evalShadow())
+
+        let card = sampleCard()
+        let cardValue = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(card))
+        let policy1 = EvalPolicy(proactiveDailyLimit: 2, thresholdVersion: "v1")
+        let policy2 = EvalPolicy(quietStart: "22:00", quietEnd: "07:00")
+        let red01 = RedlineRecord(id: "red01", action: "pause_proactive", week: "2026-W51", at: ts(9))
+        let red01dup = RedlineRecord(id: "red01", action: "pause_proactive", week: "2026-W51", at: ts(10), detail: "updated")
+        let red04 = RedlineRecord(id: "red04", action: "halve_daily_limit", week: "2026-W51", at: ts(11))
+        let shadow: JSONValue = .object([
+            "wake_id": .string("wk_1"), "path": .string("heartbeat"), "at": .string(ts(12)),
+            "summary": .string("候选一句"), "why": .string("shadow.open"),
+        ])
+        let events: [LedgerEvent] = [
+            systemEvent(1),
+            evalEvent(2, "scorecard", cardValue),
+            evalEvent(3, "profile", .object(["stage": .string("w2"), "reason": .string("manual"), "changed_at": .string(ts(3))])),
+            evalEvent(4, "policy", policy1.json),
+            evalEvent(5, "policy", policy2.json),
+            evalEvent(6, "feedback", EvalFeedback(week: "2026-W51", targetSeq: 7, kind: .useful, at: ts(6)).json),
+            evalEvent(7, "feedback", EvalFeedback(week: "2026-W50", targetSeq: 8, kind: .chatty, at: ts(7), note: "太长").json),
+            evalEvent(8, "redline", red01.json),
+            evalEvent(9, "redline", red01dup.json),
+            evalEvent(10, "redline", red04.json),
+            evalEvent(11, "shadow", shadow),
+            // 非法值忽略、保留旧 meta
+            evalEvent(12, "scorecard", .object(["week": .string("bad")])),
+            evalEvent(13, "profile", .object(["stage": .string("w9")])),
+            evalEvent(14, "policy", .array([])),
+            evalEvent(15, "feedback", .object(["week": .string("")])),
+            evalEvent(16, "redline", .object(["id": .string(""), "week": .string("2026-W51")])),
+            evalEvent(17, "shadow", .string("not-object")),
+        ]
+        try projector.apply(events)
+
+        XCTAssertEqual(try projector.scorecard(), card)
+        XCTAssertEqual(try projector.evalProfile(), .w2)
+        // policy 是按出现顺序合并（后者局部覆盖前者，未写键保留）
+        let policy = try projector.evalPolicy()
+        XCTAssertEqual(policy.proactiveDailyLimit, 2)
+        XCTAssertEqual(policy.quietStart, "22:00")
+        XCTAssertEqual(policy.quietEnd, "07:00")
+        XCTAssertEqual(policy.thresholdVersion, "v1")
+
+        let feedback = try projector.evalFeedback()
+        XCTAssertEqual(feedback.map(\.targetSeq), [7, 8])
+        XCTAssertEqual(try projector.evalFeedback(week: "2026-W51").map(\.targetSeq), [7])
+        XCTAssertEqual(try projector.evalFeedback(week: "2026-W50").first?.note, "太长")
+
+        // 同周同 id 红线幂等替换，不重复
+        let redlines = try projector.evalRedlines()
+        XCTAssertEqual(redlines.map(\.id), ["red01", "red04"])
+        XCTAssertEqual(redlines[0].detail, "updated")
+
+        XCTAssertEqual(try projector.evalShadow(), shadow)
+
+        // rebuild 一致（meta.eval 逐字段）
+        let rebuilt = try Projector(databaseURL: root.appending(path: "db/rebuild-eval.sqlite"))
+        try rebuilt.rebuild(from: events)
+        XCTAssertEqual(try rebuilt.scorecard(), card)
+        XCTAssertEqual(try rebuilt.evalProfile(), .w2)
+        XCTAssertEqual(try rebuilt.evalPolicy(), policy)
+        XCTAssertEqual(try rebuilt.evalFeedback(), feedback)
+        XCTAssertEqual(try rebuilt.evalRedlines(), redlines)
+        XCTAssertEqual(try rebuilt.evalShadow(), shadow)
+        XCTAssertEqual(
+            try rebuilt.metaValue("eval"),
+            try projector.metaValue("eval"),
+            "同一批事件 meta.eval 字节一致"
+        )
+    }
+
+    func testP73FeedbackCapped200AndRedlinesCapped20() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        var events: [LedgerEvent] = [systemEvent(1)]
+        var seq: Int64 = 2
+        for i in 0..<205 {
+            events.append(evalEvent(seq, "feedback", EvalFeedback(
+                week: "2026-W51", targetSeq: Int64(i), kind: .useful, at: ts(seq)
+            ).json))
+            seq += 1
+        }
+        for i in 0..<25 {
+            events.append(evalEvent(seq, "redline", RedlineRecord(
+                id: "r\(i)", action: "a", week: "2026-W51", at: ts(seq)
+            ).json))
+            seq += 1
+        }
+        try projector.apply(events)
+        let feedback = try projector.evalFeedback()
+        XCTAssertEqual(feedback.count, 200)
+        XCTAssertEqual(feedback.first?.targetSeq, 5, "丢最旧 5 条")
+        XCTAssertEqual(feedback.last?.targetSeq, 204)
+        let redlines = try projector.evalRedlines()
+        XCTAssertEqual(redlines.count, 20)
+        XCTAssertEqual(redlines.first?.id, "r5")
+        XCTAssertEqual(redlines.last?.id, "r24")
+    }
+
+    func testP73EvalPolicyOverlaysRelationPreferences() throws {
+        let projector = try Projector(databaseURL: dbURL)
+        let now = try XCTUnwrap(Timestamp.parse("2026-12-18T10:00:00.000+08:00"))
+        let answers = OnboardingAnswers(
+            quietStart: "22:00", quietEnd: "07:00", proactive: .quiet,
+            skipped: ["name", "focus", "avoid", "ritual"]
+        )
+        let events: [LedgerEvent] = [
+            systemEvent(1),
+            onboardingSystemEvent(2, answers: answers),
+            evalEvent(3, "policy", EvalPolicy(proactivePausedUntil: now.addingTimeInterval(3600)).json),
+        ]
+        try projector.apply(events)
+        let paused = RelationPreferences.current(projector: projector, now: now)
+        XCTAssertEqual(paused.proactiveDailyLimit, 0, "paused 期间日上限 0")
+        XCTAssertEqual(paused.quietStartMinute, 22 * 60, "未覆盖静默时段沿用 onboarding")
+        XCTAssertEqual(paused.quietEndMinute, 7 * 60)
+
+        // 暂停过期后恢复 onboarding 上限，但 policy 的日上限仍取更小
+        let later = now.addingTimeInterval(7200)
+        XCTAssertEqual(RelationPreferences.current(projector: projector, now: later).proactiveDailyLimit, 1)
+
+        try projector.apply(evalEvent(4, "policy", EvalPolicy(quietStart: "23:30", quietEnd: "08:00", proactiveDailyLimit: 5).json))
+        let overlaid = RelationPreferences.current(projector: projector, now: later)
+        XCTAssertEqual(overlaid.quietStartMinute, 23 * 60 + 30)
+        XCTAssertEqual(overlaid.quietEndMinute, 8 * 60)
+        XCTAssertEqual(overlaid.proactiveDailyLimit, 1, "取 onboarding 1 与 policy 5 的更小")
+    }
+
+    func testP73WriterAppendConnectorAndEval() async throws {
+        let log = makeLog()
+        let writer = makeWriter(log: log)
+        _ = try await writer.appendSystem(op: "start")
+        let connect = try await writer.appendConnector(
+            op: "connect", connector: "mail",
+            value: .object([
+                "status": .string("connected"),
+                "scopes": .array([.string("mail.read")]),
+                "epoch": .int(1),
+            ])
+        )
+        let payload = SystemPayload(json: connect.payload)
+        XCTAssertEqual(payload.op, "connector")
+        XCTAssertEqual(payload.key, "connect")
+        XCTAssertEqual(payload.value?.string("connector"), "mail")
+        XCTAssertEqual(connect.type, .system)
+        XCTAssertEqual(connect.source, .system)
+
+        let eval = try await writer.appendEval(
+            key: "profile", value: .object(["stage": .string("w3"), "changed_at": .string(ts(3))]),
+            source: .assistant
+        )
+        XCTAssertEqual(SystemPayload(json: eval.payload).op, "eval")
+        XCTAssertEqual(SystemPayload(json: eval.payload).key, "profile")
+        XCTAssertEqual(eval.source, .assistant)
+
+        let projector = try Projector(databaseURL: dbURL)
+        try projector.apply(try LedgerReader(log: log).readAll())
+        XCTAssertEqual(try projector.connectorStates()["mail"]?.scopes, ["mail.read"])
+        XCTAssertEqual(try projector.evalProfile(), .w3)
+    }
+
 }

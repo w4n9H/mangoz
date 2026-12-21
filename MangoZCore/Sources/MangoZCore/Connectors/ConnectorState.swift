@@ -94,64 +94,92 @@ public enum ConnectorStates {
                   let value = payload.value else { continue }
             let connector = value.string("connector")
             guard !connector.isEmpty else { continue }
-            var state = states[connector] ?? ConnectorState(id: connector)
-            let ts = event.ts
-            switch action {
-            case "connect":
-                state.status = .connected
-                let scopes = (value["scopes"]?.arrayValue ?? []).compactMap(\.stringValue)
-                state.scopes = scopes.isEmpty
-                    ? (ConnectorManifests.manifest(id: connector)?.defaultReadScopes ?? [])
-                    : scopes
-                state.epoch += 1
-                state.seen = []
-                state.connectedAt = value.optionalString("connected_at") ?? ts
-                state.lastError = nil
-            case "connect_result":
-                if value.string("status") == "denied" {
-                    state.status = .revoked
-                    state.lastError = value.optionalString("reason") ?? "denied"
-                }
-            case "grant":
-                if let scope = value.optionalString("scope"), !state.scopes.contains(scope) {
-                    state.scopes.append(scope)
-                }
-                if state.status == .expired { state.status = .connected }
-                state.lastError = nil
-            case "subscribe":
-                if let event = value.optionalString("event"), !state.subscribed.contains(event) {
-                    state.subscribed.append(event)
-                }
-            case "revoke_scope":
-                if let scope = value.optionalString("scope") {
-                    state.scopes.removeAll { $0 == scope }
-                }
-                state.epoch += 1
-            case "revoke":
-                state.status = .revoked
-                state.scopes = []
-                state.epoch += 1
-                state.subscribed = []
-            case "expire":
-                state.status = .expired
-                state.lastError = value.optionalString("reason") ?? "expired"
-            case "seen":
-                let incoming = (value["ids"]?.arrayValue ?? []).compactMap(\.stringValue)
-                var merged = state.seen
-                for id in incoming where !merged.contains(id) { merged.append(id) }
-                if merged.count > seenLimit {
-                    merged = Array(merged.suffix(seenLimit))
-                }
-                state.seen = merged
-            case "error":
-                state.lastError = value.optionalString("code") ?? value.optionalString("message")
-            default:
-                break
-            }
-            state.updatedAt = ts
-            states[connector] = state
+            apply(action: action, connector: connector, value: value, ts: event.ts, to: &states)
         }
         return states
+    }
+
+    /// 单条 `system(op:"connector")` 事件折叠到状态字典（Projector 增量投影与 `current(events:)` 共用同一条规则）。
+    public static func apply(
+        action: String, connector: String, value: JSONValue, ts: String,
+        to states: inout [String: ConnectorState]
+    ) {
+        guard !connector.isEmpty else { return }
+        var state = states[connector] ?? ConnectorState(id: connector)
+        switch action {
+        case "connect":
+            state.status = .connected
+            let scopes = (value["scopes"]?.arrayValue ?? []).compactMap(\.stringValue)
+            state.scopes = scopes.isEmpty
+                ? (ConnectorManifests.manifest(id: connector)?.defaultReadScopes ?? [])
+                : scopes
+            state.epoch += 1
+            state.seen = []
+            state.connectedAt = value.optionalString("connected_at") ?? ts
+            state.lastError = nil
+        case "connect_result":
+            if value.string("status") == "denied" {
+                state.status = .revoked
+                state.lastError = value.optionalString("reason") ?? "denied"
+            }
+        case "grant":
+            if let scope = value.optionalString("scope"), !state.scopes.contains(scope) {
+                state.scopes.append(scope)
+            }
+            if state.status == .expired { state.status = .connected }
+            state.lastError = nil
+        case "subscribe":
+            if let event = value.optionalString("event"), !state.subscribed.contains(event) {
+                state.subscribed.append(event)
+            }
+        case "revoke_scope":
+            if let scope = value.optionalString("scope") {
+                state.scopes.removeAll { $0 == scope }
+            }
+            state.epoch += 1
+        case "revoke":
+            state.status = .revoked
+            state.scopes = []
+            state.epoch += 1
+            state.subscribed = []
+        case "expire":
+            state.status = .expired
+            state.lastError = value.optionalString("reason") ?? "expired"
+        case "seen":
+            let incoming = (value["ids"]?.arrayValue ?? []).compactMap(\.stringValue)
+            var merged = state.seen
+            for id in incoming where !merged.contains(id) { merged.append(id) }
+            if merged.count > seenLimit {
+                merged = Array(merged.suffix(seenLimit))
+            }
+            state.seen = merged
+        case "error":
+            state.lastError = value.optionalString("code") ?? value.optionalString("message")
+        default:
+            break
+        }
+        state.updatedAt = ts
+        states[connector] = state
+    }
+
+    /// `meta.connectors` canonical JSON → 状态字典（坏值忽略）。
+    public static func decodeStates(canonicalJSON: String) -> [String: ConnectorState] {
+        guard let data = canonicalJSON.data(using: .utf8),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let object = value.objectValue
+        else { return [:] }
+        var out: [String: ConnectorState] = [:]
+        for (id, raw) in object {
+            if let state = ConnectorState(json: raw) { out[id] = state }
+        }
+        return out
+    }
+
+    /// 状态字典 → `meta.connectors` canonical JSON（键排序、确定性）。
+    public static func encodeStates(_ states: [String: ConnectorState]) -> String? {
+        var object: [String: JSONValue] = [:]
+        for (id, state) in states { object[id] = state.json }
+        return try? LedgerCodec.encodePayloadText(.object(object))
     }
 
     /// 某工具实际所需 scope（按 manifest 查）。

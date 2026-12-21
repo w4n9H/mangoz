@@ -26,6 +26,10 @@ public struct TickRecord: Equatable, Sendable {
     public var wakeID: String?
     /// 一旦该次醒来在主账落了后果，带主账 `seq` 便于两边对上；纯沉默为 nil。
     public var ledgerSeq: Int64?
+    /// P7.3：影子模式（W2）醒来只记候选不写 assistant_message，侧账标 `shadow: true`。
+    public var shadow: Bool?
+    /// P7.3：影子候选的去向 `"open"` / `"silent"`（非影子为 nil）。
+    public var would: String?
 
     public init(
         ts: String,
@@ -35,7 +39,9 @@ public struct TickRecord: Equatable, Sendable {
         why: String,
         ms: Int = 0,
         wakeID: String? = nil,
-        ledgerSeq: Int64? = nil
+        ledgerSeq: Int64? = nil,
+        shadow: Bool? = nil,
+        would: String? = nil
     ) {
         self.ts = ts
         self.kind = kind
@@ -45,6 +51,8 @@ public struct TickRecord: Equatable, Sendable {
         self.ms = ms
         self.wakeID = wakeID
         self.ledgerSeq = ledgerSeq
+        self.shadow = shadow
+        self.would = would
     }
 
     /// 宽松解码；`user_message` / 未知 kind / 未知 decision / 缺 ts 视为坏行（nil）。
@@ -65,6 +73,8 @@ public struct TickRecord: Equatable, Sendable {
         self.ms = json.int("ms")
         self.wakeID = json.optionalString("wake_id")
         self.ledgerSeq = json.optionalInt64("ledger_seq")
+        self.shadow = json["shadow"]?.boolValue
+        self.would = json.optionalString("would")
     }
 
     public var json: JSONValue {
@@ -81,6 +91,12 @@ public struct TickRecord: Equatable, Sendable {
         }
         if let ledgerSeq {
             object["ledger_seq"] = .int(ledgerSeq)
+        }
+        if let shadow {
+            object["shadow"] = .bool(shadow)
+        }
+        if let would {
+            object["would"] = .string(would)
         }
         return .object(object)
     }
@@ -103,7 +119,7 @@ public struct TickRecord: Equatable, Sendable {
 /// 侧账 `ledger/ticks.jsonl`（P4 §8.3）：不 fsync、不重建、可丢；
 /// 追加失败 / 磁盘错绝不抛给调用方；保留最近 7 个本地日，单文件 > 2 MB 裁最旧行。
 public final class TickLedger: @unchecked Sendable {
-    public static let retentionDays = 7
+    public static let retentionDays = 9
     public static let maxBytes = 2 * 1024 * 1024
 
     public let file: URL
@@ -132,7 +148,9 @@ public final class TickLedger: @unchecked Sendable {
         why: String,
         ms: Int = 0,
         wakeID: String? = nil,
-        ledgerSeq: Int64? = nil
+        ledgerSeq: Int64? = nil,
+        shadow: Bool? = nil,
+        would: String? = nil
     ) -> TickRecord {
         let record = TickRecord(
             ts: Timestamp.string(from: clock.now(), timeZone: timeZone),
@@ -142,7 +160,9 @@ public final class TickLedger: @unchecked Sendable {
             why: why,
             ms: ms,
             wakeID: wakeID,
-            ledgerSeq: ledgerSeq
+            ledgerSeq: ledgerSeq,
+            shadow: shadow,
+            would: would
         )
         append(record)
         return record

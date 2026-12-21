@@ -99,12 +99,12 @@ final class TickLedgerTests: XCTestCase {
         XCTAssertNil(second["ledger_seq"])
     }
 
-    // MARK: - 7 天轮转
+    // MARK: - 9 天轮转
 
-    func testEightDayOldLinesArePrunedAndRecentKept() {
+    func testNineDayRetentionPrunesOlderLines() {
         let clock = TestClock(date(2026, 12, 13, 9, 0))
         let ledger = TickLedger(root: root, clock: clock, timeZone: tz)
-        // 12-12 = 9 天前（相对 12-21），12-15 = 6 天前（窗口内），12-20 = 昨天
+        // P7.3：retentionDays = 9（窗口 = 最近 9 个本地日，含今天）；12-12 = 9 天前被清，12-13 = 8 天前保留
         for (ts, why) in [
             ("2026-12-12T09:00:00.000+08:00", "old_9d"),
             ("2026-12-13T09:00:00.000+08:00", "old_8d"),
@@ -125,8 +125,9 @@ final class TickLedgerTests: XCTestCase {
         )
 
         let whys = ledger.read().map(\.why)
-        XCTAssertEqual(whys, ["keep_6d", "keep_1d", "gate.empty_brief"],
-                       "8 天前被清、最近 7 个本地日（含今天）保留")
+        XCTAssertEqual(whys, ["old_8d", "keep_6d", "keep_1d", "gate.empty_brief"],
+                       "9 天前被清、最近 9 个本地日（含今天）保留")
+        XCTAssertEqual(TickLedger.retentionDays, 9)
     }
 
     // MARK: - 2 MB 裁剪
@@ -204,6 +205,40 @@ final class TickLedgerTests: XCTestCase {
         XCTAssertEqual(records.count, 1)
         XCTAssertEqual(records[0].slot, "10:30")
         XCTAssertEqual(records[0].ledgerSeq, 77)
+    }
+
+    func testShadowAndWouldFieldsRoundTrip() {
+        let json: JSONValue = .object([
+            "ts": .string("2026-12-21T10:00:00.000+08:00"),
+            "kind": .string("heartbeat"),
+            "slot": .string("10:00"),
+            "decision": .string("silent"),
+            "why": .string("shadow.open"),
+            "ms": .int(7),
+            "shadow": .bool(true),
+            "would": .string("open"),
+        ])
+        let record = TickRecord(json: json)
+        XCTAssertEqual(record?.shadow, true)
+        XCTAssertEqual(record?.would, "open")
+        XCTAssertEqual(record?.json["shadow"], .bool(true))
+        XCTAssertEqual(record?.json["would"], .string("open"))
+        let decoded = record.flatMap { TickRecord.decodeLine((try? TickRecord.encodeLine($0)) ?? "") }
+        XCTAssertEqual(decoded, record)
+
+        // 非影子行不写 shadow / would 键
+        let plain = TickRecord(ts: "t", kind: .heartbeat, slot: "-", decision: .silent, why: "x")
+        XCTAssertNil(plain.json["shadow"])
+        XCTAssertNil(plain.json["would"])
+
+        let ledger = TickLedger(root: root, clock: TestClock(date(2026, 12, 21, 10, 0)), timeZone: tz)
+        let written = ledger.append(
+            kind: .heartbeat, slot: "10:00", decision: .silent, why: "shadow.open",
+            ms: 9, shadow: true, would: "silent"
+        )
+        XCTAssertEqual(written.shadow, true)
+        XCTAssertEqual(written.would, "silent")
+        XCTAssertEqual(ledger.read(), [written])
     }
 
     func testKindRejectsUserMessageAndUnknownOnDecode() {

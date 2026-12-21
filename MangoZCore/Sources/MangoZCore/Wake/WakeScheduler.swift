@@ -127,7 +127,7 @@ public actor WakeScheduler: WakeScheduling {
 
     /// 每 tick / 每次判定现读关系偏好（编辑 onboarding 后下一次判定即生效）。
     private func relationPreferences() -> RelationPreferences {
-        RelationPreferences.current(projector: projector)
+        RelationPreferences.current(projector: projector, now: clock.now())
     }
 
     /// 连接器事件注入入口（P7 真适配器调用）：同 id 二次忽略；返回是否入队。

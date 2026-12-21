@@ -27,9 +27,12 @@ public struct RelationPreferences: Equatable, Sendable {
     )
 
     /// 从投影 meta.onboarding 现读（每 tick / 每次判定调用）；缺失 / 非法回落 `.default`。
-    public static func current(projector: Projector) -> RelationPreferences {
+    /// P7.3：再叠 `meta.eval.policy`（红线降级 / 手动恢复；policy > onboarding > 默认）。
+    public static func current(projector: Projector, now: Date = Date()) -> RelationPreferences {
         let answers = try? projector.onboardingAnswers()
-        return from(answers ?? nil)
+        let base = from(answers ?? nil)
+        let policy = (try? projector.evalPolicy()) ?? .empty
+        return policy.applying(to: base, now: now)
     }
 
     /// 从 onboarding 答案派生；`nil` / 非法值回落 `.default`。

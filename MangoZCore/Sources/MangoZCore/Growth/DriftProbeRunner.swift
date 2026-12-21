@@ -49,7 +49,7 @@ public actor DriftProbeRunner: DriftProbing {
         }
         let window = ISOWeek.previousWeekWindow(containing: instant, timeZone: timeZone)
         let events = (try? reader.readAll()) ?? []
-        let preferences = RelationPreferences.current(projector: projector)
+        let preferences = RelationPreferences.current(projector: projector, now: instant)
         let probe01 = await runProbe01()
         let report = DriftProbes.evaluateAll(
             events: events, windowStart: window.start, windowEnd: window.end,

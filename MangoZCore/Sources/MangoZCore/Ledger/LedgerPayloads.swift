@@ -97,6 +97,8 @@ public struct AssistantMessagePayload: Equatable, Sendable {
     public var grounding: JSONValue
     /// P3.8：本回合模型请求步数（思考次数）；旧行 / 不需要时不写键
     public var thinkingCount: Int?
+    /// P7.3：首 token 延迟（毫秒）；旧行 / 非流式不写键
+    public var latencyMs: Int?
 
     public init(
         text: String,
@@ -104,7 +106,8 @@ public struct AssistantMessagePayload: Equatable, Sendable {
         ctxHash: String = "",
         usage: TokenUsage? = nil,
         grounding: JSONValue = .null,
-        thinkingCount: Int? = nil
+        thinkingCount: Int? = nil,
+        latencyMs: Int? = nil
     ) {
         self.kind = kind
         self.text = text
@@ -112,6 +115,7 @@ public struct AssistantMessagePayload: Equatable, Sendable {
         self.usage = usage
         self.grounding = grounding
         self.thinkingCount = thinkingCount
+        self.latencyMs = latencyMs
     }
 
     public init(json: JSONValue) {
@@ -125,6 +129,7 @@ public struct AssistantMessagePayload: Equatable, Sendable {
         }
         grounding = json["grounding"] ?? .null
         thinkingCount = json.optionalInt("thinking_count")
+        latencyMs = json.optionalInt("latency_ms")
     }
 
     public var json: JSONValue {
@@ -137,6 +142,9 @@ public struct AssistantMessagePayload: Equatable, Sendable {
         ]
         if let thinkingCount {
             object["thinking_count"] = .int(Int64(thinkingCount))
+        }
+        if let latencyMs {
+            object["latency_ms"] = .int(Int64(latencyMs))
         }
         return .object(object)
     }

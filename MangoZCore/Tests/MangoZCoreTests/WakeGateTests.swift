@@ -249,4 +249,36 @@ final class WakeGateTests: XCTestCase {
         )
         XCTAssertEqual(WakeBudgetSnapshot(proactiveSpeakUsed: 1).proactiveLimit, 3)
     }
+    // MARK: - P7.3 评估策略叠加偏好
+
+    func testPausedPolicyZeroLimitBlocksProactiveSpeak() {
+        // RED01 降级后 policy 把日上限压到 0（当天不再主动开口）
+        let paused = RelationPreferences(proactiveDailyLimit: 0)
+        let now = date(2026, 12, 21, 14, 0)
+        let tomorrow = date(2026, 12, 22, 8, 0)
+        XCTAssertEqual(
+            WakeGate.canSpeak(
+                now: now, timeZone: tz,
+                budget: WakeBudgetSnapshot(proactiveSpeakUsed: 0), preferences: paused
+            ),
+            .deferred(.budget, until: tomorrow)
+        )
+        // RED04 减半后的上限 1 照样按预算走
+        let halved = RelationPreferences(proactiveDailyLimit: 1)
+        XCTAssertEqual(
+            WakeGate.canSpeak(
+                now: now, timeZone: tz,
+                budget: WakeBudgetSnapshot(proactiveSpeakUsed: 0), preferences: halved
+            ),
+            .pass
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(
+                now: now, timeZone: tz,
+                budget: WakeBudgetSnapshot(proactiveSpeakUsed: 1), preferences: halved
+            ),
+            .deferred(.budget, until: tomorrow)
+        )
+    }
+
 }

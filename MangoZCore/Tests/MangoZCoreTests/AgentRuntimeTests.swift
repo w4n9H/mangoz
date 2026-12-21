@@ -78,6 +78,21 @@ private final class MockModelClient: ModelClient, @unchecked Sendable {
     }
 }
 
+private final class StreamingMockModel: ModelClient, @unchecked Sendable {
+    func complete(_ request: ModelRequest) async throws -> ModelResponse {
+        ModelResponse(text: "早。", finishReason: "stop", usage: TokenUsage(prompt: 12, completion: 3))
+    }
+
+    func stream(
+        _ request: ModelRequest,
+        onDelta: @escaping @Sendable (String) -> Void
+    ) async throws -> ModelResponse {
+        onDelta("早")
+        onDelta("。")
+        return ModelResponse(text: "早。", finishReason: "stop", usage: TokenUsage(prompt: 12, completion: 3))
+    }
+}
+
 final class AgentRuntimeTests: XCTestCase {
     private var root: URL!
     private let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
@@ -421,4 +436,34 @@ final class AgentRuntimeTests: XCTestCase {
         XCTAssertEqual(events.map(\.type), [.userMessage])
         XCTAssertEqual(mock.requests.count, 0, "投影都失败了，不该发请求")
     }
+    // MARK: - P7.3 首 token 延迟
+
+    func testP73StreamingRecordsFirstTokenLatencyAndNonStreamingOmitsIt() async throws {
+        // 流式：首个 delta 到达即记 latency_ms（固定时钟下为 0，仍写键）
+        let log = makeLog()
+        let writer = makeWriter(log: log)
+        let projector = try makeProjector()
+        let runtime = makeRuntime(model: StreamingMockModel(), writer: writer, projector: projector)
+        _ = try await runtime.send("早", channel: "s")
+        let events = try LedgerReader(log: log).readAll()
+        let assistantEvent = try XCTUnwrap(events.first { $0.type == .assistantMessage })
+        let payload = AssistantMessagePayload(json: assistantEvent.payload)
+        XCTAssertEqual(payload.latencyMs, 0, "固定时钟 → 0 ms")
+        XCTAssertEqual(assistantEvent.payload["latency_ms"], .int(0))
+
+        // 非流式（默认 stream 回退 complete 不调 onDelta）：不写 latency_ms 键，旧行字节不变
+        let log2 = EventLog(directory: AppPaths.ledgerDirectory(root: root.appending(path: "second")))
+        let writer2 = makeWriter(log: log2)
+        let projector2 = try Projector(databaseURL: AppPaths.databaseURL(root: root.appending(path: "second")))
+        let mock = MockModelClient { _ in
+            ModelResponse(text: "早。", finishReason: "stop", usage: TokenUsage(prompt: 12, completion: 3))
+        }
+        let runtime2 = makeRuntime(model: mock, writer: writer2, projector: projector2)
+        _ = try await runtime2.send("早", channel: "s")
+        let events2 = try LedgerReader(log: log2).readAll()
+        let assistant2 = try XCTUnwrap(events2.first { $0.type == .assistantMessage })
+        XCTAssertNil(AssistantMessagePayload(json: assistant2.payload).latencyMs)
+        XCTAssertNil(assistant2.payload["latency_ms"])
+    }
+
 }

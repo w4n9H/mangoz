@@ -475,6 +475,7 @@ public actor AgentRuntime: WakeRunning {
         var lastSignature = initialLastSignature
         var repeatCount = initialRepeatCount
         let timeoutMinutes = max(1, Int(turnTimeout / 60))
+        let latencyProbe = FirstTokenProbe(startedAt: startedAt, clock: clock)
 
         while true {
             try Task.checkCancellation()
@@ -484,7 +485,7 @@ public actor AgentRuntime: WakeRunning {
                     wakeRequest: wakeRequest,
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                     ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-                    thinkingSteps: step
+                    thinkingSteps: step, firstTokenMs: latencyProbe.value
                 )
             }
             if clock.now().timeIntervalSince(startedAt) >= turnTimeout {
@@ -493,7 +494,7 @@ public actor AgentRuntime: WakeRunning {
                     wakeRequest: wakeRequest,
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                     ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-                    thinkingSteps: step
+                    thinkingSteps: step, firstTokenMs: latencyProbe.value
                 )
             }
             step += 1
@@ -507,6 +508,7 @@ public actor AgentRuntime: WakeRunning {
             let response = try await model.stream(
                 request,
                 onDelta: { delta in
+                    latencyProbe.mark()
                     progress?(.textDelta(turn: turn, text: delta))
                 },
                 onReasoning: { piece in
@@ -526,7 +528,7 @@ public actor AgentRuntime: WakeRunning {
                     reply: reply, wakeRequest: wakeRequest,
                     turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                     ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-                    thinkingSteps: step
+                    thinkingSteps: step, firstTokenMs: latencyProbe.value
                 )
             }
 
@@ -552,7 +554,7 @@ public actor AgentRuntime: WakeRunning {
                             reply: wrap, wakeRequest: wakeRequest,
                             turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                             ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-                            thinkingSteps: step
+                            thinkingSteps: step, firstTokenMs: latencyProbe.value
                         )
                     }
                     let allowed = tools.isReadOnly(tool: call.name, arguments: args)
@@ -627,7 +629,7 @@ public actor AgentRuntime: WakeRunning {
                             reply: wrapUp, wakeRequest: wakeRequest,
                             turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                             ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-                            thinkingSteps: step
+                            thinkingSteps: step, firstTokenMs: latencyProbe.value
                         )
                     }
                     try Task.checkCancellation()
@@ -639,7 +641,7 @@ public actor AgentRuntime: WakeRunning {
                         reply: wrapUp, wakeRequest: wakeRequest,
                         turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                         ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-                        thinkingSteps: step
+                        thinkingSteps: step, firstTokenMs: latencyProbe.value
                     )
                 }
 
@@ -653,7 +655,7 @@ public actor AgentRuntime: WakeRunning {
                         reply: wrap, wakeRequest: wakeRequest,
                         turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
                         ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-                        thinkingSteps: step
+                        thinkingSteps: step, firstTokenMs: latencyProbe.value
                     )
                 }
                 let execution = try await tools.execute(
@@ -898,7 +900,8 @@ public actor AgentRuntime: WakeRunning {
         usage: TokenUsage,
         recalled: [RecallHit],
         toolSeqs: [Int64],
-        thinkingSteps: Int
+        thinkingSteps: Int,
+        firstTokenMs: Int? = nil
     ) async throws -> TurnResult {
         try Task.checkCancellation()
         let assistantEvent = try await writer.appendAssistantMessage(
@@ -907,7 +910,8 @@ public actor AgentRuntime: WakeRunning {
             usage: usage,
             turn: turn,
             grounding: Self.groundingJSON(recalled: recalled, toolSeqs: toolSeqs),
-            thinkingCount: thinkingSteps > 0 ? thinkingSteps : nil
+            thinkingCount: thinkingSteps > 0 ? thinkingSteps : nil,
+            latencyMs: firstTokenMs
         )
         try projector.apply(assistantEvent)
         _ = try? snapshots.prune(now: clock.now())
@@ -956,7 +960,8 @@ public actor AgentRuntime: WakeRunning {
         usage: TokenUsage,
         recalled: [RecallHit],
         toolSeqs: [Int64],
-        thinkingSteps: Int
+        thinkingSteps: Int,
+        firstTokenMs: Int? = nil
     ) async throws -> LoopOutcome {
         if let wakeRequest {
             return try await finishWake(
@@ -967,7 +972,7 @@ public actor AgentRuntime: WakeRunning {
         let result = try await finishTurn(
             reply: reply, turn: turn, userSeq: userSeq, snapshotSeq: snapshotSeq,
             ctxHash: ctxHash, usage: usage, recalled: recalled, toolSeqs: toolSeqs,
-            thinkingSteps: thinkingSteps
+            thinkingSteps: thinkingSteps, firstTokenMs: firstTokenMs
         )
         return LoopOutcome(turnResult: result, wake: nil)
     }
@@ -1241,5 +1246,32 @@ public actor AgentRuntime: WakeRunning {
             // 所有权直接转给下一个等着的回合，busy 保持 true
             waiters.removeFirst().resume()
         }
+    }
+}
+
+
+/// P7.3：首 token 延迟探针（流式首个 text delta 到达时间；非流式 / 未收到 delta → nil）。
+private final class FirstTokenProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private let startedAt: Date
+    private let clock: Clock
+    private var ms: Int?
+
+    init(startedAt: Date, clock: Clock) {
+        self.startedAt = startedAt
+        self.clock = clock
+    }
+
+    func mark() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard ms == nil else { return }
+        ms = max(0, Int(clock.now().timeIntervalSince(startedAt) * 1000))
+    }
+
+    var value: Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ms
     }
 }

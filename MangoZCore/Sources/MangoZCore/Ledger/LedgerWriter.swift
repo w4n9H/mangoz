@@ -157,7 +157,8 @@ public actor LedgerWriter {
         originSeq: Int64? = nil,
         kind: String = "chat",
         grounding: JSONValue = .null,
-        thinkingCount: Int? = nil
+        thinkingCount: Int? = nil,
+        latencyMs: Int? = nil
     ) throws -> LedgerEvent {
         try append(
             type: .assistantMessage,
@@ -166,7 +167,7 @@ public actor LedgerWriter {
             originSeq: originSeq,
             payload: AssistantMessagePayload(
                 text: text, kind: kind, ctxHash: ctxHash, usage: usage,
-                grounding: grounding, thinkingCount: thinkingCount
+                grounding: grounding, thinkingCount: thinkingCount, latencyMs: latencyMs
             ).json
         )
     }
@@ -237,6 +238,35 @@ public actor LedgerWriter {
             payload: SystemPayload(
                 op: "drift", detail: "", key: "probe", value: report.json
             ).json
+        )
+    }
+
+    /// P7.3：连接器状态事件 `system(op:"connector", key:<op>, value:)`（source 默认 system）。
+    @discardableResult
+    public func appendConnector(
+        op: String,
+        connector: String,
+        value: JSONValue,
+        source: EventSource = .system
+    ) throws -> LedgerEvent {
+        var object = value.objectValue ?? [:]
+        if object["connector"] == nil { object["connector"] = .string(connector) }
+        return try append(
+            type: .system, source: source,
+            payload: SystemPayload(op: "connector", detail: "", key: op, value: .object(object)).json
+        )
+    }
+
+    /// P7.3：评估事件 `system(op:"eval", key:<scorecard|profile|policy|feedback|redline|shadow>, value:)`。
+    @discardableResult
+    public func appendEval(
+        key: String,
+        value: JSONValue,
+        source: EventSource = .system
+    ) throws -> LedgerEvent {
+        try append(
+            type: .system, source: source,
+            payload: SystemPayload(op: "eval", detail: "", key: key, value: value).json
         )
     }
 

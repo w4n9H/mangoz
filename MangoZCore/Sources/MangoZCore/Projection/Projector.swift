@@ -394,6 +394,145 @@ public final class Projector: @unchecked Sendable {
         return DriftProbeReport.decode(canonicalJSON: text)
     }
 
+    // MARK: - P7.3 连接器 / 评估（meta.connectors / meta.eval）
+
+    /// 连接器状态（读 `meta.connectors`；无则空字典）。
+    public func connectorStates() throws -> [String: ConnectorState] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try connectorStatesLocked()
+    }
+
+    /// 最近一份记分卡（读 `meta.eval.scorecard`）。
+    public func scorecard() throws -> Scorecard? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let raw = try evalMetaLocked()["scorecard"],
+              let text = try? LedgerCodec.encodePayloadText(raw)
+        else { return nil }
+        return Scorecard.decode(canonicalJSON: text)
+    }
+
+    /// 评估反馈（读 `meta.eval.feedback`，最近 200 条；`week` 非 nil 只取该周）。
+    public func evalFeedback(week: String? = nil) throws -> [EvalFeedback] {
+        lock.lock()
+        defer { lock.unlock() }
+        let list = (try evalMetaLocked()["feedback"]?.arrayValue ?? []).map { EvalFeedback(json: $0) }
+        guard let week else { return list }
+        return list.filter { $0.week == week }
+    }
+
+    /// 狗粮档位（读 `meta.eval.profile.stage`；缺失 / 非法 → `.steady`）。
+    public func evalProfile() throws -> DogfoodProfile {
+        lock.lock()
+        defer { lock.unlock() }
+        let raw = try evalMetaLocked()["profile"]?.string("stage") ?? ""
+        return DogfoodProfile(rawValue: raw) ?? .steady
+    }
+
+    /// 评估策略（读 `meta.eval.policy`；缺失 → `.empty`）。
+    public func evalPolicy() throws -> EvalPolicy {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let raw = try evalMetaLocked()["policy"], let policy = EvalPolicy(json: raw) else {
+            return .empty
+        }
+        return policy
+    }
+
+    /// 红线落账记录（读 `meta.eval.redlines`，最近 20 条，按写入顺序）。
+    public func evalRedlines() throws -> [RedlineRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return (try evalMetaLocked()["redlines"]?.arrayValue ?? []).map { RedlineRecord(json: $0) }
+    }
+
+    /// 最近一条影子候选（读 `meta.eval.shadow`；仅展示用）。
+    public func evalShadow() throws -> JSONValue? {
+        lock.lock()
+        defer { lock.unlock() }
+        return try evalMetaLocked()["shadow"]
+    }
+
+    /// `meta.eval` 原始对象（只读、给 P7.5/7.7 读 profile 的 reason / changed_at 等附加字段）。
+    public func evalMeta() throws -> JSONValue {
+        lock.lock()
+        defer { lock.unlock() }
+        return .object(try evalMetaLocked())
+    }
+
+    private func connectorStatesLocked() throws -> [String: ConnectorState] {
+        guard let text = try box.scalar(
+            "SELECT value FROM meta WHERE key = 'connectors';"
+        ).stringValue else { return [:] }
+        return ConnectorStates.decodeStates(canonicalJSON: text)
+    }
+
+    private func evalMetaLocked() throws -> [String: JSONValue] {
+        guard let text = try box.scalar(
+            "SELECT value FROM meta WHERE key = 'eval';"
+        ).stringValue,
+              let data = text.data(using: .utf8),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let object = value.objectValue
+        else { return [:] }
+        return object
+    }
+
+    private func setEvalMetaLocked(_ meta: [String: JSONValue]) throws {
+        let text = try LedgerCodec.encodePayloadText(.object(meta))
+        try setMetaLocked("eval", text)
+    }
+
+    private func applyConnectorMetaLocked(_ payload: SystemPayload, ts: String) throws {
+        guard let action = payload.key, let value = payload.value else { return }
+        let connector = value.string("connector")
+        guard !connector.isEmpty else { return }
+        var states = try connectorStatesLocked()
+        ConnectorStates.apply(action: action, connector: connector, value: value, ts: ts, to: &states)
+        guard let text = ConnectorStates.encodeStates(states) else { return }
+        try setMetaLocked("connectors", text)
+    }
+
+    private func applyEvalMetaLocked(_ payload: SystemPayload) throws {
+        guard let key = payload.key, let value = payload.value else { return }
+        var meta = try evalMetaLocked()
+        switch key {
+        case "scorecard":
+            guard let text = try? LedgerCodec.encodePayloadText(value),
+                  Scorecard.decode(canonicalJSON: text) != nil else { return }
+            meta["scorecard"] = value
+        case "profile":
+            guard DogfoodProfile(rawValue: value.string("stage")) != nil else { return }
+            meta["profile"] = value
+        case "policy":
+            guard case .object = value, let patch = EvalPolicy(json: value) else { return }
+            let current = meta["policy"].flatMap { EvalPolicy(json: $0) } ?? .empty
+            meta["policy"] = current.merged(with: patch).json
+        case "feedback":
+            let feedback = EvalFeedback(json: value)
+            guard !feedback.week.isEmpty else { return }
+            var list = meta["feedback"]?.arrayValue ?? []
+            list.append(feedback.json)
+            if list.count > 200 { list = Array(list.suffix(200)) }
+            meta["feedback"] = .array(list)
+        case "redline":
+            let record = RedlineRecord(json: value)
+            guard !record.id.isEmpty, !record.week.isEmpty else { return }
+            var list = (meta["redlines"]?.arrayValue ?? []).map { RedlineRecord(json: $0) }
+            list.removeAll { $0.week == record.week && $0.id == record.id }
+            list.append(record)
+            if list.count > 20 { list = Array(list.suffix(20)) }
+            meta["redlines"] = .array(list.map(\.json))
+        case "shadow":
+            guard case .object = value else { return }
+            meta["shadow"] = value
+        default:
+            break
+        }
+        try setEvalMetaLocked(meta)
+    }
+
     /// 审批 / 问询卡（按 `requested_seq` 升序；UI / 测试只读它）。
     public func approvals() throws -> [ProjectedApproval] {
         lock.lock()
@@ -821,6 +960,12 @@ public final class Projector: @unchecked Sendable {
                       let value = payload.value, let report = DriftProbeReport(json: value) {
                 // P6：漂移探针周报（非法值忽略、保留旧 meta）
                 try setMetaLocked("drift", report.canonicalJSON)
+            } else if payload.op == "connector" {
+                // P7.3：连接器状态（meta.connectors 按事件折叠）
+                try applyConnectorMetaLocked(payload, ts: event.ts)
+            } else if payload.op == "eval" {
+                // P7.3：评估（meta.eval：scorecard / profile / policy / feedback / redline / shadow）
+                try applyEvalMetaLocked(payload)
             }
         case .approval:
             try applyApproval(event)

@@ -278,4 +278,34 @@ final class NarrativeTests: XCTestCase {
         XCTAssertTrue(profile.hasSuffix(Narrative.truncatedMarker))
         XCTAssertLessThanOrEqual(Narrative.estimateTokens(profile), 2000)
     }
+    // MARK: - P7.3 评估事件不污染叙事画像
+
+    func testEvalMetaDoesNotAlterProfileRelationInitial() throws {
+        let answers = OnboardingAnswers(
+            quietStart: "22:00", quietEnd: "07:00", proactive: .quiet,
+            skipped: ["name", "focus", "avoid", "ritual"]
+        )
+        let events: [LedgerEvent] = [
+            system(1),
+            LedgerEvent(
+                seq: 2, ts: ts(1), type: .system, source: .system,
+                payload: SystemPayload(op: "onboarding", key: "answers", value: answers.json).json
+            ),
+            LedgerEvent(
+                seq: 3, ts: ts(2), type: .system, source: .system,
+                payload: SystemPayload(
+                    op: "eval", key: "policy",
+                    value: EvalPolicy(quietStart: "23:30", quietEnd: "08:00", proactiveDailyLimit: 0).json
+                ).json
+            ),
+        ]
+        let projector = try makeProjector(events)
+        let before = try Narrative(projector: projector).profile()
+        XCTAssertTrue(before.contains("## 关系初始"))
+        XCTAssertTrue(before.contains("22:00–07:00"))
+        XCTAssertEqual(try projector.evalPolicy().proactiveDailyLimit, 0)
+        // 叙事画像只读 onboarding，不被 eval policy 改写
+        XCTAssertEqual(try Narrative(projector: projector).profile(), before)
+    }
+
 }

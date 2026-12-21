@@ -142,4 +142,54 @@ final class LedgerCodecTests: XCTestCase {
         XCTAssertEqual(sparse.blocks, [])
         XCTAssertEqual(ContextSnapshotPayload(json: .object([:])).hash, "")
     }
+    // MARK: - P7.3 新 system 行 / latency_ms
+
+    func testP73ConnectorAndEvalSystemLinesRoundTrip() throws {
+        XCTAssertEqual(EventType.allCases.count, 15, "P7 不新增事件类型")
+        XCTAssertEqual(EventSource.allCases.count, 12, "P7 不新增事件来源")
+
+        let connector = SystemPayload(
+            op: "connector", detail: "",
+            key: "connect",
+            value: .object([
+                "connector": .string("calendar"),
+                "status": .string("connected"),
+                "scopes": .array([.string("calendar.read")]),
+                "epoch": .int(1),
+            ])
+        )
+        let eval = SystemPayload(
+            op: "eval", detail: "", key: "feedback",
+            value: .object(["week": .string("2026-W51"), "target_seq": .int(42), "kind": .string("useful"), "at": .string("t")])
+        )
+        for payload in [connector, eval] {
+            let event = LedgerEvent(
+                seq: 1, ts: "2026-12-18T09:31:00.000+08:00", type: .system, source: .system,
+                payload: payload.json
+            )
+            let line = try LedgerCodec.encodeLine(event)
+            let decoded = try LedgerCodec.decodeLine(line)
+            XCTAssertEqual(decoded.type, .system)
+            XCTAssertEqual(decoded.source, .system)
+            let decodedPayload = SystemPayload(json: decoded.payload)
+            XCTAssertEqual(decodedPayload.op, payload.op)
+            XCTAssertEqual(decodedPayload.key, payload.key)
+            XCTAssertEqual(decodedPayload.value, payload.value)
+        }
+    }
+
+    func testP73AssistantLatencyMsOptional() throws {
+        let without = AssistantMessagePayload(text: "嗯", kind: "chat", ctxHash: "")
+        XCTAssertNil(without.latencyMs)
+        XCTAssertNil(without.json["latency_ms"], "旧行 / 未记录不写键")
+        XCTAssertNil(AssistantMessagePayload(json: without.json).latencyMs)
+
+        let with = AssistantMessagePayload(text: "嗯", kind: "chat", ctxHash: "", latencyMs: 850)
+        XCTAssertEqual(with.json["latency_ms"], .int(850))
+        XCTAssertEqual(AssistantMessagePayload(json: with.json).latencyMs, 850)
+        let event = LedgerEvent(seq: 1, ts: "t", type: .assistantMessage, source: .assistant, payload: with.json)
+        let decoded = try LedgerCodec.decodeLine(try LedgerCodec.encodeLine(event))
+        XCTAssertEqual(AssistantMessagePayload(json: decoded.payload).latencyMs, 850)
+    }
+
 }
