@@ -92,7 +92,7 @@ mangoz.app/Contents/Resources/persona/
 | `episode` | nightly | `id`, `day`, `title`, `body`, `from_seq`, `to_seq` | 夜间情景摘要；`id = ep_xxxx`（写入方 `IDGen` 生成）；事件 seq 即 `episodes.created_seq` |
 | `nightly` | nightly | `day`, `status: "ok" \| "failed"`, `proposals`, `episodes`, `usage: {prompt, completion, calls}`, `audit: {checked, unsupported, citations_wrong, snapshot_missing}`, `due: [id]`, `error?` | 一天至多一条 `ok`；每次失败一条 `failed`（带短因，不吞） |
 | `growth` | nightly（`propose`）· 你 / P6（`apply/reject/freeze/unfreeze`） | `op`, `tool`, `proposal_id`, `args`, `evidence: [seq]`, `reason?` | P2 只写 `propose`；`apply/reject` 的投影效果在 P2 折好（给 P6 用），`freeze/unfreeze` P2 只读 |
-| `prospect` | tool / nightly | `op: add \| done \| dropped \| remind \| expire`, `id`, `kind?`, `title?`, `due_at?`, `expire_at?`, `note?` | P2 只写 `expire`；`add/done/dropped/remind` 归 P6 / P4 |
+| `prospect` | tool / nightly / 你（P5） | `op: add \| done \| dropped \| remind \| expire \| reschedule`（`reschedule` 为 P5 新增 op 值，不新增 payload 字段）, `id`, `kind?`, `title?`, `due_at?`, `expire_at?`, `note?` | P2 只写 `expire`；`add/done/dropped/remind` 归 P6 / P4；`reschedule` + 其余主权动作（P5 §7.2）由 P5 `LookbackActions` 写 |
 | `forget` | 你 / 命令 | `op: demote \| expire \| delete`, `ids: [id]` | P2 折投影态；`delete` 的账本换壳 / 清快照归 P5 `scrub` |
 | `correction` | 你 | `target_id?`, `about?`, `topic?`, `statement`, `source_seq`, `origin?` | 超集替换：新 fact `f_<event.seq>`；旧 fact `status=superseded, superseded_by=event.seq` |
 
@@ -119,6 +119,7 @@ mangoz.app/Contents/Resources/persona/
 | `prospect(add)` | prospects | 按 payload id 插入（status open，remind_count 0，source_seq=seq，created_seq=seq，updated_seq=seq） |
 | `prospect(done/dropped/expire)` | prospects | 目标行 `status=done|dropped|expired, closed_seq=seq, updated_seq=seq`；行不在则忽略（不出孤儿） |
 | `prospect(remind)` | prospects | `remind_count += 1, updated_seq=seq` |
+| `prospect(reschedule)`（P5） | prospects | 仅 `status='open'` 行：`due_at = payload.due_at`、`expire_at = COALESCE(payload.expire_at, 原值)`、`updated_seq=seq`；行不在 / 已关闭忽略 |
 | `forget(demote)` | facts | ids 里的 fact：`weight=0.3, updated_seq=seq`；其他 id 忽略 |
 | `forget(expire)` | facts / episodes / procedures | `status='expired', updated_seq=seq`（episodes / procedures 无 updated_seq 列则不动它） |
 | `forget(delete)` | facts / episodes / procedures | `status='deleted'` + 删该 ref 的 FTS 行（P5 `scrub` 再删行 + 换壳账本行 + 清 snapshots） |

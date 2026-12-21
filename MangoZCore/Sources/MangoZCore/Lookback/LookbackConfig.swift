@@ -76,6 +76,22 @@ public struct LookbackConfig: Equatable, Sendable {
         decode(metaText: try? projector.metaValue("lookback"))
     }
 
+    /// 写 `system(config, key:"lookback")`（P5 §7.3）：同值不写事件；异值一条并折 `meta.lookback`。
+    @discardableResult
+    public static func save(
+        _ config: LookbackConfig,
+        via writer: LedgerWriter,
+        projector: Projector
+    ) async throws -> LookbackActionOutcome {
+        let current = load(projector: projector)
+        guard config != current else {
+            return LookbackActionOutcome(events: [], refresh: false)
+        }
+        let event = try await writer.appendSystemConfig(key: "lookback", value: config.json)
+        try projector.apply(event)
+        return LookbackActionOutcome(events: [event], refresh: true)
+    }
+
     /// 去空串、去重保序。
     private static func normalized(_ ids: [String]) -> [String] {
         var seen = Set<String>()

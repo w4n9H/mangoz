@@ -1,4 +1,5 @@
 import XCTest
+import MangoZKit
 @testable import MangoZCore
 
 /// P5.2：`meta.lookback` 读模型（周记开关 / 朋友抽屉 / 隐藏的人）编解码。
@@ -111,5 +112,33 @@ final class LookbackConfigTests: XCTestCase {
                         [.text(stored.canonicalText)])
         }
         XCTAssertEqual(LookbackConfig.load(projector: projector), stored)
+    }
+
+    func testSaveWritesOnlyWhenDifferent() async throws {
+        let log = EventLog(directory: AppPaths.ledgerDirectory(root: root), maxVolumeBytes: 64 * 1024 * 1024)
+        let writer = LedgerWriter(log: log, clock: FixedClock(fixedDate), idGen: IDGen(turn: { "t_0001" }))
+        let projector = try makeProjector()
+        defer { projector.close() }
+
+        let same = try await LookbackConfig.save(.default, via: writer, projector: projector)
+        XCTAssertEqual(same.events, [], "同值不写事件")
+        XCTAssertFalse(same.refresh)
+        let seqAfterSame = await writer.nextSequence
+        XCTAssertEqual(seqAfterSame, 1)
+        XCTAssertNil(try projector.metaValue("lookback"))
+
+        let target = LookbackConfig(weekly: false, peopleHidden: true, hiddenPeople: ["p_1"])
+        let written = try await LookbackConfig.save(target, via: writer, projector: projector)
+        XCTAssertTrue(written.refresh)
+        XCTAssertEqual(written.events.count, 1)
+        XCTAssertEqual(written.events[0].type, .system)
+        XCTAssertEqual(SystemPayload(json: written.events[0].payload).key, "lookback")
+        XCTAssertEqual(try projector.metaValue("lookback"), target.canonicalText)
+        XCTAssertEqual(LookbackConfig.load(projector: projector), target)
+
+        let again = try await LookbackConfig.save(target, via: writer, projector: projector)
+        XCTAssertEqual(again.events, [], "再次同值不写")
+        let seqAfterRepeat = await writer.nextSequence
+        XCTAssertEqual(seqAfterRepeat, 2)
     }
 }

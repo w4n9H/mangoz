@@ -243,6 +243,21 @@ final class CommitmentBoardTests: XCTestCase {
         XCTAssertEqual(first, second)
     }
 
+    func testRescheduleChangesDueAndSortOrder() throws {
+        let projector = try makeProjector([
+            prospectEvent(1, op: "add", id: "p_a", kind: "promise", title: "甲", dueAt: day(11, 0)),
+            prospectEvent(2, op: "add", id: "p_b", kind: "promise", title: "乙", dueAt: day(12, 0)),
+            prospectEvent(3, op: "reschedule", id: "p_a", dueAt: day(15, 0)),
+        ])
+        let board = try CommitmentBoard.build(projector: projector, now: now, timeZone: tz)
+        XCTAssertEqual(board.open.map(\.id), ["p_b", "p_a"], "改期后按新 due 重排")
+        let cards = Dictionary(uniqueKeysWithValues: board.open.map { ($0.id, $0) })
+        XCTAssertEqual(cards["p_a"]?.dueLabel, "12-21 15:00")
+        XCTAssertEqual(cards["p_a"]?.isOverdue, false)
+        XCTAssertEqual(cards["p_a"]?.dueAt, day(15, 0))
+        XCTAssertEqual(cards["p_a"]?.closedSeq, nil)
+    }
+
     func testProjectorReadAPIsForProspectsAndEvents() throws {
         let projector = try makeProjector([
             prospectEvent(1, op: "add", id: "p_1", kind: "promise", title: "交房租",

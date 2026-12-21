@@ -464,20 +464,45 @@ public final class Projector: @unchecked Sendable {
             FROM facts
             WHERE about = ? AND status = 'active'
             ORDER BY source_seq DESC, observed_at DESC, id ASC;
-            """, [.text(about)]).compactMap { row in
-            guard let id = row[0].stringValue, let about = row[1].stringValue,
-                  let statement = row[3].stringValue, let origin = row[4].stringValue,
-                  let status = row[5].stringValue, let weight = row[6].doubleValue,
-                  let sourceSeq = row[7].intValue, let observedAt = row[8].stringValue,
-                  let updatedSeq = row[10].intValue
-            else { return nil }
-            return ProjectedFact(
-                id: id, about: about, topic: row[2].stringValue,
-                statement: statement, origin: origin, status: status, weight: weight,
-                sourceSeq: sourceSeq, observedAt: observedAt,
-                supersededBy: row[9].intValue, updatedSeq: updatedSeq
-            )
+            """, [.text(about)]).compactMap(Self.parseFactRow)
+    }
+
+    /// 单条事实（任意状态）；找不到 nil（P5.3 纠正 / 降权前校验）。
+    public func fact(id: String) throws -> ProjectedFact? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let row = try box.rows("""
+            SELECT id, about, topic, statement, origin, status, weight, source_seq,
+                   observed_at, superseded_by, updated_seq
+            FROM facts WHERE id = ?;
+            """, [.text(id)]).first else { return nil }
+        return Self.parseFactRow(row)
+    }
+
+    private static func parseFactRow(_ row: [SQLValue]) -> ProjectedFact? {
+        guard let id = row[0].stringValue, let about = row[1].stringValue,
+              let statement = row[3].stringValue, let origin = row[4].stringValue,
+              let status = row[5].stringValue, let weight = row[6].doubleValue,
+              let sourceSeq = row[7].intValue, let observedAt = row[8].stringValue,
+              let updatedSeq = row[10].intValue
+        else { return nil }
+        return ProjectedFact(
+            id: id, about: about, topic: row[2].stringValue,
+            statement: statement, origin: origin, status: status, weight: weight,
+            sourceSeq: sourceSeq, observedAt: observedAt,
+            supersededBy: row[9].intValue, updatedSeq: updatedSeq
+        )
+    }
+
+    /// 记忆目标是否存在（fact / episode / procedure 任一表；P5.3 失效 / 软删前校验）。
+    public func memoryTargetExists(id: String) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        for table in ["facts", "episodes", "procedures"] {
+            let count = try box.scalar("SELECT COUNT(*) FROM \(table) WHERE id = ?;", [.text(id)]).intValue ?? 0
+            if count > 0 { return true }
         }
+        return false
     }
 
     /// 人物表全量（按 `created_seq` 升序、id 升序；P5 §5.2）。
@@ -631,6 +656,11 @@ public final class Projector: @unchecked Sendable {
                 case "workspace":
                     if let config = WorkspaceConfig(json: value) {
                         try setMetaLocked("workspace", config.canonicalText)
+                    }
+                case "lookback":
+                    // P5.3：叙事层偏好（非法值忽略、读回默认）
+                    if let config = LookbackConfig(json: value) {
+                        try setMetaLocked("lookback", config.canonicalText)
                     }
                 default:
                     break
@@ -884,6 +914,16 @@ public final class Projector: @unchecked Sendable {
                 "UPDATE prospects SET remind_count = remind_count + 1, updated_seq=? WHERE id=?;",
                 [.int(event.seq), .text(payload.id)]
             )
+        case "reschedule":
+            // P5.3：仅 open 行改 due_at（expire_at 给了才改），已关闭行 / 无行忽略（不出孤儿）
+            guard !payload.id.isEmpty, let dueAt = payload.dueAt, !dueAt.isEmpty else { return }
+            try box.run("""
+                UPDATE prospects
+                SET due_at = ?, expire_at = COALESCE(?, expire_at), updated_seq = ?
+                WHERE id = ? AND status = 'open';
+                """, [
+                .text(dueAt), nonEmptyText(payload.expireAt), .int(event.seq), .text(payload.id),
+            ])
         default:
             break
         }
