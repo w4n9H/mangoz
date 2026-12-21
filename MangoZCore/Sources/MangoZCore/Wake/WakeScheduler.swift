@@ -20,6 +20,13 @@ public protocol WakeScheduling: Sendable {
     ) async -> WakeScheduleToolResult
 }
 
+/// 周记投递去向（P5.6；旧 `handleMorning` 静默分支复用同一套侧账码）。
+enum WeeklyDeliveryOutcome: Equatable, Sendable {
+    case sent(Int64)
+    case deferred(String)
+    case silent(String)
+}
+
 /// 唤醒调度器（actor，P4）：七路触发、三道门、自定唤醒、心跳 / 清晨 / 夜间、合盖补账。
 /// Core 内没有 Timer / sleep 循环；App 用 `WakeLoop` 按 `nextFireDate(after:)` 驱动 `tick(now:)`。
 public actor WakeScheduler: WakeScheduling {
@@ -49,6 +56,10 @@ public actor WakeScheduler: WakeScheduling {
     private var lastHeartbeatSlot: Date?
     private var lastHeartbeatEvaluatedAt: Date?
     private var morningPendingDay: String?
+    /// P5.6：周一清晨周记因门 2 延后，周一当天心跳格可再试（过 23:00 过期）。
+    private var weeklyPending = false
+    /// P5.6：最近一次合盖补账摘要（内存，不落账；状态页「睡眠回来」用）。
+    public private(set) var reconcileSummary: ReconcileSummary?
     private var lastNightSlot: Date?
     private var didHydrateBackoff = false
     /// 连接器队列（去重键 = event.id；已入队 / 已交付不再收）。
@@ -330,8 +341,41 @@ public actor WakeScheduler: WakeScheduling {
     }
 
     /// 合盖补账入口（App boot / 回前台）：与 `tick` 同一条补账路径，幂等可重复调。
+    /// P5.6：先算一份内存摘要（离开时长 / 到期承诺 / 其他待办）供状态页「睡眠回来」显示。
     public func reconcile(now: Date? = nil) async {
-        await tick(now: now)
+        let at = now ?? clock.now()
+        updateReconcileSummary(now: at)
+        await tick(now: at)
+    }
+
+    private func updateReconcileSummary(now: Date) {
+        let events = (try? reader.readAll()) ?? []
+        let messages = (try? projector.messages()) ?? []
+        let stamps = messages.compactMap { Timestamp.parse($0.ts) }
+            + events.compactMap { Timestamp.parse($0.ts) }
+        guard let last = stamps.max() else {
+            reconcileSummary = nil
+            return
+        }
+        let absence = now.timeIntervalSince(last)
+        guard absence >= 3600 else {
+            reconcileSummary = nil
+            return
+        }
+        let due = openProspects().filter { prospect in
+            guard prospect.remindCount == 0,
+                  let raw = prospect.dueAt, let dueAt = Timestamp.parse(raw)
+            else { return false }
+            return dueAt <= now
+        }.count
+        let approvals = ((try? projector.approvals()) ?? []).filter { $0.status == "requested" }.count
+        let other = approvals + pendingConnectors.count
+        let summary = ReconcileSummary(
+            absenceHours: Int(absence / 3600),
+            duePromises: due,
+            otherCount: other
+        )
+        reconcileSummary = summary.isEmpty ? nil : summary
     }
 
     /// 启动时从 `ticks.jsonl` 最近窗口尽力恢复退避状态（恢复不了从 30m 起）。
@@ -613,6 +657,22 @@ public actor WakeScheduler: WakeScheduling {
         let slotText = slotLabel(slot)
         lastHeartbeatSlot = slot
 
+        // P5.6：周一清晨周记因门 2 延后 → 周一当天 08:30–23:00 心跳格补投（过 23:00 过期）
+        if weeklyPending {
+            if isWeeklyRetryWindow(now) {
+                if let report = weeklyCandidate(now: now) {
+                    let outcome = await deliverWeekly(
+                        report, now: now, started: started, slot: slotText, lastChatAt: lastChatAt()
+                    )
+                    if case .sent = outcome { return }
+                } else {
+                    weeklyPending = false
+                }
+            } else {
+                weeklyPending = false
+            }
+        }
+
         // 退避：距上次判定不足当前档间隔 → 不调模型，该格记 backoff
         if !catchUp, let lastEval = lastHeartbeatEvaluatedAt {
             let interval = WakeSchedule.heartbeatInterval(consecutiveSilent: consecutiveSilentHeartbeats)
@@ -843,14 +903,47 @@ public actor WakeScheduler: WakeScheduling {
 
         let budget = await budgetSnapshot(now: now)
         let items = morningItems(now: now, urgentRemaining: budget.urgentReminderRemaining)
+        // 周记门 2 豁免：本次醒来刚发 brief 造成的 lastChatAt 不算「刚聊过」
+        let lastChatBefore = lastChatAt()
+
         guard !items.isEmpty else {
-            ticks.append(
-                kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
-                why: "gate.empty_brief", ms: elapsedMS(since: started)
-            )
+            // 周一：清晨简报为空但周记候选命中 → 走周记分支（侧账只记一条，不双写 gate.empty_brief）
+            guard let report = weeklyCandidate(now: now) else {
+                ticks.append(
+                    kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
+                    why: "gate.empty_brief", ms: elapsedMS(since: started)
+                )
+                return
+            }
+            await attemptWeekly(report, now: now, started: started, slot: "08:00", lastChatAt: lastChatBefore)
             return
         }
 
+        let briefSent = await deliverMorningBrief(
+            items: items, budget: budget, now: now, started: started
+        )
+        guard briefSent else { return }
+
+        // 周一：原清晨简报之后，同一次醒来内尝试周记
+        guard let report = weeklyCandidate(now: now) else { return }
+        await attemptWeekly(report, now: now, started: started, slot: "08:00", lastChatAt: lastChatBefore)
+    }
+
+    private func attemptWeekly(
+        _ report: WeeklyReport, now: Date, started: Date, slot: String, lastChatAt: Date?
+    ) async {
+        let outcome = await deliverWeekly(
+            report, now: now, started: started, slot: slot, lastChatAt: lastChatAt
+        )
+        if case .deferred = outcome {
+            weeklyPending = true
+        }
+    }
+
+    /// 原清晨简报逻辑（P4.6）；返回是否真的发出（未发时已写对应侧账）。
+    private func deliverMorningBrief(
+        items: [MorningItem], budget: WakeBudgetSnapshot, now: Date, started: Date
+    ) async -> Bool {
         // 门 2（清晨简报口径）
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
@@ -864,13 +957,13 @@ public actor WakeScheduler: WakeScheduling {
                 kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
                 why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
             )
-            return
+            return false
         case .deferred(let reason, _):
             ticks.append(
                 kind: .dayRhythmMorning, slot: "08:00", decision: .deferred,
                 why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
             )
-            return
+            return false
         }
 
         guard let runner else {
@@ -878,7 +971,7 @@ public actor WakeScheduler: WakeScheduling {
                 kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
                 why: "runner_missing", ms: elapsedMS(since: started)
             )
-            return
+            return false
         }
 
         let wakeID = idGen.entityID(prefix: "wk_")
@@ -891,7 +984,7 @@ public actor WakeScheduler: WakeScheduling {
                 kind: .dayRhythmMorning, slot: "08:00", decision: .silent,
                 why: "write_failed", ms: elapsedMS(since: started)
             )
-            return
+            return false
         }
 
         let evidence = items.map(\.refSeq)
@@ -918,7 +1011,7 @@ public actor WakeScheduler: WakeScheduling {
                 kind: .dayRhythmMorning, slot: "08:00", decision: .silent, why: "error",
                 ms: elapsedMS(since: started), wakeID: wakeID, ledgerSeq: fireSeq
             )
-            return
+            return false
         }
         if outcome.evidenceRejected {
             ticks.append(
@@ -926,7 +1019,7 @@ public actor WakeScheduler: WakeScheduling {
                 why: "gate.no_source", ms: elapsedMS(since: started),
                 wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? fireSeq
             )
-            return
+            return false
         }
         if let assistantSeq = outcome.assistantSeq {
             await usageMeter.record("proactive_speak")
@@ -944,7 +1037,7 @@ public actor WakeScheduler: WakeScheduling {
                 why: "gate.all_pass", ms: elapsedMS(since: started),
                 wakeID: wakeID, ledgerSeq: assistantSeq
             )
-            return
+            return true
         }
         let closeSeq = await appendWakeEvent(
             op: "result", id: wakeID, producer: .rhythm,
@@ -956,6 +1049,126 @@ public actor WakeScheduler: WakeScheduling {
             why: "gate.all_pass", ms: elapsedMS(since: started),
             wakeID: wakeID, ledgerSeq: outcome.decisionSeq ?? closeSeq
         )
+        return false
+    }
+
+    // MARK: 周记投递（P5.6 §9.2）
+
+    /// 周一清晨周记候选：本地周一、`meta.lookback.weekly == true`、本周尚无 weekly、
+    /// 上周有业务事件（`WeeklyReport.compose` 非 nil）。
+    private func weeklyCandidate(now: Date) -> WeeklyReport? {
+        let cal = Self.calendar(timeZone)
+        guard cal.component(.weekday, from: now) == 2 else { return nil }
+        guard LookbackConfig.load(projector: projector).weekly else { return nil }
+        let events = (try? reader.readAll()) ?? []
+        let weekStart = cal.startOfDay(for: now)
+        let alreadySent = events.contains { event in
+            guard event.type == .assistantMessage,
+                  AssistantMessagePayload(json: event.payload).kind == "weekly",
+                  let ts = Timestamp.parse(event.ts)
+            else { return false }
+            return ts >= weekStart
+        }
+        guard !alreadySent else { return nil }
+        return WeeklyReport.compose(events: events, now: now, timeZone: timeZone)
+    }
+
+    /// 上周（本地 `[上周一 00:00, 本周一 00:00)`）账本 seq 集（门 3 允许集合）。
+    private func weeklyAllowedSeqs(now: Date) -> Set<Int64> {
+        let cal = Self.calendar(timeZone)
+        let startOfToday = cal.startOfDay(for: now)
+        let weekday = cal.component(.weekday, from: now)
+        let daysSinceMonday = (weekday + 5) % 7
+        guard let thisMonday = cal.date(byAdding: .day, value: -daysSinceMonday, to: startOfToday),
+              let lastMonday = cal.date(byAdding: .day, value: -7, to: thisMonday)
+        else { return [] }
+        let events = (try? reader.readAll()) ?? []
+        var allowed = Set<Int64>()
+        for event in events {
+            guard let ts = Timestamp.parse(event.ts), ts >= lastMonday, ts < thisMonday else { continue }
+            allowed.insert(event.seq)
+        }
+        return allowed
+    }
+
+    /// 周一当天 08:00–23:00（含 23:00 格）；过点过期。
+    private func isWeeklyRetryWindow(_ now: Date) -> Bool {
+        let cal = Self.calendar(timeZone)
+        guard cal.component(.weekday, from: now) == 2 else { return false }
+        let parts = cal.dateComponents([.hour, .minute], from: now)
+        let minuteOfDay = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        return minuteOfDay <= WakeLimits.heartbeatEndMinute
+    }
+
+    /// 门 2 → 门 3 → 写 `assistant_message(kind:"weekly")` → 记 `proactive_speak` → 侧账。
+    /// 不调模型；`lastChatAt` 由调用方给（清晨豁免本次 brief）。
+    @discardableResult
+    func deliverWeekly(
+        _ report: WeeklyReport,
+        now: Date,
+        started: Date,
+        slot: String,
+        lastChatAt: Date?
+    ) async -> WeeklyDeliveryOutcome {
+        let budget = await budgetSnapshot(now: now)
+        let gate2 = WakeGate.canSpeak(
+            now: now, timeZone: timeZone, lastChatAt: lastChatAt,
+            budget: budget, userBusy: userBusy, isMorningBrief: false
+        )
+        switch gate2 {
+        case .pass:
+            break
+        case .deferred(let reason, _):
+            ticks.append(
+                kind: .dayRhythmMorning, slot: slot, decision: .deferred,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            return .deferred("gate.\(reason.rawValue)")
+        case .silent(let reason):
+            ticks.append(
+                kind: .dayRhythmMorning, slot: slot, decision: .silent,
+                why: "gate.\(reason.rawValue)", ms: elapsedMS(since: started)
+            )
+            weeklyPending = false
+            return .silent("gate.\(reason.rawValue)")
+        }
+
+        // 门 3：evidence 全在上周账本 seq 集内
+        let gate3 = WakeGate.evidence(
+            evidenceSeqs: report.evidenceSeqs, allowedSeqs: weeklyAllowedSeqs(now: now)
+        )
+        guard gate3.passed else {
+            weeklyPending = false
+            ticks.append(
+                kind: .dayRhythmMorning, slot: slot, decision: .silent,
+                why: "gate.no_source", ms: elapsedMS(since: started)
+            )
+            return .silent("gate.no_source")
+        }
+
+        let turn = await writer.newTurnID()
+        let grounding: JSONValue = .object([
+            "recall_seqs": .array([]),
+            "evidence_seqs": .array(report.evidenceSeqs.map { .int($0) }),
+        ])
+        guard let message = try? await writer.appendAssistantMessage(
+            text: report.text, ctxHash: "", usage: nil, turn: turn,
+            kind: "weekly", grounding: grounding
+        ) else {
+            ticks.append(
+                kind: .dayRhythmMorning, slot: slot, decision: .silent,
+                why: "write_failed", ms: elapsedMS(since: started)
+            )
+            return .silent("write_failed")
+        }
+        try? projector.apply(message)
+        await usageMeter.record("proactive_speak")
+        weeklyPending = false
+        ticks.append(
+            kind: .dayRhythmMorning, slot: slot, decision: .acted,
+            why: "weekly.sent", ms: elapsedMS(since: started), ledgerSeq: message.seq
+        )
+        return .sent(message.seq)
     }
 
     // MARK: 夜间整理（P4.6）
@@ -995,7 +1208,9 @@ public actor WakeScheduler: WakeScheduling {
         var proactive = 0
         var brief = 0
         for message in messages where message.role == "assistant" {
-            guard message.kind == "proactive" || message.kind == "brief" else { continue }
+            guard message.kind == "proactive" || message.kind == "brief" || message.kind == "weekly" else {
+                continue
+            }
             guard let ts = Timestamp.parse(message.ts),
                   calendar.isDate(ts, inSameDayAs: now)
             else { continue }

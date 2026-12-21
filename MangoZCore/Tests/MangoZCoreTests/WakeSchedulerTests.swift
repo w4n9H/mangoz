@@ -1332,4 +1332,224 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(used, 1)
         XCTAssertEqual(judge.connectorEvents.map(\.id), ["ev_irr", "ev_bad", "ev_rel"])
     }
+
+    // MARK: - P5.6 周记投递（周一 08:00，不调模型）
+
+    /// 上周四造业务事件（user + growth apply）→ 本周一（2026-12-21）可生成周记。
+    private func seedLastWeekActivity() async throws -> [LedgerEvent] {
+        clock.set(date(2026, 12, 17, 10, 0))
+        let user = try await appendUser("上周聊了重启计划")
+        let growth = try await writer.append(
+            type: .growth, source: .nightly, turn: nil, originSeq: nil,
+            payload: GrowthPayload(
+                op: "apply", tool: "style.note", proposalID: "gp_1",
+                args: .object(["note": .string("先给结论再说理由")]),
+                evidence: [user.seq]
+            ).json
+        )
+        try projector.apply(growth)
+        clock.set(date(2026, 12, 21, 7, 0))
+        return [user, growth]
+    }
+
+    private func weeklyMessages() throws -> [LedgerEvent] {
+        try assistantEvents().filter {
+            AssistantMessagePayload(json: $0.payload).kind == "weekly"
+        }
+    }
+
+    func testWeeklyDeliveredOnMondayMorningOnceAndDoesNotCallModel() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        _ = try await seedLastWeekActivity()
+
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+
+        let weekly = try weeklyMessages()
+        XCTAssertEqual(weekly.count, 1)
+        let payload = AssistantMessagePayload(json: weekly[0].payload)
+        XCTAssertEqual(payload.ctxHash, "")
+        XCTAssertTrue(payload.text.contains("上周：聊了 1 轮"), "正文：\(payload.text)")
+        XCTAssertTrue(payload.text.contains("这周我学到的事：先给结论再说理由"), "正文：\(payload.text)")
+        let evidence = payload.grounding["evidence_seqs"]?.arrayValue?.compactMap(\.intValue) ?? []
+        XCTAssertFalse(evidence.isEmpty, "grounding.evidence_seqs 非空")
+        XCTAssertEqual(payload.grounding["recall_seqs"]?.arrayValue?.count, 0)
+        let allSeqs = Set(try events().map(\.seq))
+        XCTAssertTrue(evidence.allSatisfy { allSeqs.contains($0) }, "evidence 全在账本")
+
+        let morningTicks = scheduler.ticks.read().filter { $0.kind == .dayRhythmMorning }
+        XCTAssertEqual(morningTicks.count, 1, "侧账只记一条（不双写 gate.empty_brief）")
+        XCTAssertEqual(morningTicks[0].slot, "08:00")
+        XCTAssertEqual(morningTicks[0].decision, .acted)
+        XCTAssertEqual(morningTicks[0].why, "weekly.sent")
+        XCTAssertEqual(morningTicks[0].ledgerSeq, weekly[0].seq)
+        XCTAssertFalse(morningTicks.contains { $0.why == "gate.empty_brief" })
+        let usedProactive = await meter.used("proactive_speak")
+        XCTAssertEqual(usedProactive, 1)
+        let usedBrief = await meter.used("morning_brief")
+        XCTAssertEqual(usedBrief, 0)
+        XCTAssertTrue(model.requests.isEmpty, "周记不调模型")
+
+        // 同日 08:30 / 09:00 心跳：幂等，不重发
+        clock.set(date(2026, 12, 21, 8, 30))
+        await scheduler.tick()
+        clock.set(date(2026, 12, 21, 9, 0))
+        await scheduler.tick()
+        XCTAssertEqual(try weeklyMessages().count, 1)
+        XCTAssertEqual(scheduler.ticks.read().filter { $0.why == "weekly.sent" }.count, 1)
+    }
+
+    func testWeeklyDisabledByConfigOrEmptyWeekOrNonMonday() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+
+        // 空周：上周无业务事件 → 不发
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+        XCTAssertTrue(try weeklyMessages().isEmpty, "空周不发")
+
+        // 配置关闭：weekly:false → 不发
+        _ = try await LookbackConfig.save(
+            LookbackConfig(weekly: false), via: writer, projector: projector
+        )
+        _ = try await seedLastWeekActivity()
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+        XCTAssertTrue(try weeklyMessages().isEmpty, "关闭后不发")
+    }
+
+    func testWeeklyNonMondayDoesNotSendAndTuesdayDoesNotCatchUp() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        _ = try await seedLastWeekActivity()
+
+        // 周二 08:00：不补
+        clock.set(date(2026, 12, 22, 8, 0))
+        await scheduler.tick()
+        XCTAssertTrue(try weeklyMessages().isEmpty, "周二不补")
+
+        // 周三 08:00（上周仍有事件）：非周一不发
+        clock.set(date(2026, 12, 23, 8, 0))
+        await scheduler.tick()
+        XCTAssertTrue(try weeklyMessages().isEmpty, "非周一不发")
+    }
+
+    func testWeeklyDeferredByRecentChatRetriesAtNextSlot() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        _ = try await seedLastWeekActivity()
+
+        clock.set(date(2026, 12, 21, 7, 30))
+        _ = try await appendUser("早起聊两句")
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+
+        XCTAssertTrue(try weeklyMessages().isEmpty, "07:30 刚聊过 → 08:00 延后")
+        let deferred = try XCTUnwrap(scheduler.ticks.read().last { $0.kind == .dayRhythmMorning })
+        XCTAssertEqual(deferred.decision, .deferred)
+        XCTAssertEqual(deferred.why, "gate.recent_chat")
+
+        // 09:00 心跳格再试 → 发出
+        clock.set(date(2026, 12, 21, 9, 0))
+        await scheduler.tick()
+        let weekly = try weeklyMessages()
+        XCTAssertEqual(weekly.count, 1)
+        let acted = try XCTUnwrap(scheduler.ticks.read().last { $0.kind == .dayRhythmMorning })
+        XCTAssertEqual(acted.slot, "09:00")
+        XCTAssertEqual(acted.decision, .acted)
+        XCTAssertEqual(acted.why, "weekly.sent")
+        XCTAssertEqual(acted.ledgerSeq, weekly[0].seq)
+        XCTAssertTrue(model.requests.isEmpty)
+    }
+
+    func testWeeklyStillSentAfterMorningBriefExemptsBriefCooldown() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        _ = try await seedLastWeekActivity()
+        clock.set(date(2026, 12, 21, 7, 0))
+        try await appendProspect(
+            id: "p_today", title: "交房租",
+            dueAt: "2026-12-21T10:00:00.000+08:00",
+            expireAt: "2026-12-21T23:00:00.000+08:00"
+        )
+        model.setHandler { _, _ in ModelResponse(text: "早上好，今天 10 点要交房租。") }
+
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+
+        let assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 2, "08:00 brief + 周记同一次醒来发出")
+        let kinds = assistants.map { AssistantMessagePayload(json: $0.payload).kind }
+        XCTAssertEqual(kinds, ["brief", "weekly"])
+        XCTAssertEqual(try weeklyMessages().count, 1)
+        XCTAssertEqual(model.requests.count, 1, "只有 brief 调模型")
+        let usedProactive = await meter.used("proactive_speak")
+        XCTAssertEqual(usedProactive, 2)
+        let usedBrief = await meter.used("morning_brief")
+        XCTAssertEqual(usedBrief, 1)
+        let morningTicks = scheduler.ticks.read().filter { $0.kind == .dayRhythmMorning }
+        XCTAssertEqual(morningTicks.map(\.decision), [.acted, .acted])
+        XCTAssertEqual(morningTicks.map(\.why), ["gate.all_pass", "weekly.sent"])
+    }
+
+    func testWeeklyDeferredByBudgetExpiresAfterMonday23() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        _ = try await seedLastWeekActivity()
+        // 当日已用满 3 条主动开口预算
+        for (index, minute) in [0, 5, 10].enumerated() {
+            clock.set(date(2026, 12, 21, 6, minute))
+            let message = try await writer.appendAssistantMessage(
+                text: "今日主动 \(index + 1)", ctxHash: "", usage: nil,
+                turn: "t_budget", kind: "proactive"
+            )
+            try projector.apply(message)
+        }
+
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+        XCTAssertTrue(try weeklyMessages().isEmpty, "预算已满 → 延后")
+        let deferred = try XCTUnwrap(scheduler.ticks.read().last { $0.kind == .dayRhythmMorning })
+        XCTAssertEqual(deferred.decision, .deferred)
+        XCTAssertEqual(deferred.why, "gate.budget")
+
+        // 过 23:00 过期；周二 08:00 不补（即使预算重置）
+        clock.set(date(2026, 12, 21, 23, 5))
+        await scheduler.tick()
+        clock.set(date(2026, 12, 22, 8, 0))
+        await scheduler.tick()
+        XCTAssertTrue(try weeklyMessages().isEmpty, "周一 23:00 后过期、周二不补")
+        XCTAssertEqual(try assistantEvents().count, 3)
+    }
+
+    func testWeeklyGateThreeRejectsEvidenceNotInLedger() async throws {
+        await wire()
+        let bogus = WeeklyReport(
+            weekStart: "2026-12-14", weekEnd: "2026-12-21",
+            turns: 1, actions: 0, proactive: 0, mistakes: 0, fixed: 0, promisesDone: 0,
+            learned: nil, evidenceSeqs: [999_999], text: "上周：聊了 1 轮，做了 0 件，主动开口 0 次。"
+        )
+        let outcome = await scheduler.deliverWeekly(
+            bogus, now: date(2026, 12, 21, 8, 0), started: clock.now(), slot: "08:00",
+            lastChatAt: nil
+        )
+        XCTAssertEqual(outcome, .silent("gate.no_source"))
+        XCTAssertTrue(try assistantEvents().isEmpty, "门 3 不过不写消息")
+        let tick = try XCTUnwrap(scheduler.ticks.read().last { $0.kind == .dayRhythmMorning })
+        XCTAssertEqual(tick.decision, .silent)
+        XCTAssertEqual(tick.why, "gate.no_source")
+    }
 }
