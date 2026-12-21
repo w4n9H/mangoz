@@ -13,6 +13,7 @@ final class AppPathsTests: XCTestCase {
     func testSubpathsUnderRoot() {
         let root = URL(fileURLWithPath: "/tmp/mangoz-path-sample", isDirectory: true)
         XCTAssertEqual(AppPaths.ledgerDirectory(root: root).path, "/tmp/mangoz-path-sample/ledger")
+        XCTAssertEqual(AppPaths.ticksFile(root: root).path, "/tmp/mangoz-path-sample/ledger/ticks.jsonl")
         XCTAssertEqual(AppPaths.snapshotsDirectory(root: root).path, "/tmp/mangoz-path-sample/snapshots")
         XCTAssertEqual(AppPaths.databaseDirectory(root: root).path, "/tmp/mangoz-path-sample/db")
         XCTAssertEqual(AppPaths.databaseURL(root: root).path, "/tmp/mangoz-path-sample/db/mangoz.sqlite")

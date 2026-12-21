@@ -13,6 +13,11 @@ public enum AppPaths {
         root.appending(path: "ledger", directoryHint: .isDirectory)
     }
 
+    /// 侧账 `ledger/ticks.jsonl`（P4 §8.3；只有 `WakeScheduler` / `TickLedger` 写，UI 只读）。
+    public static func ticksFile(root: URL) -> URL {
+        ledgerDirectory(root: root).appending(path: "ticks.jsonl")
+    }
+
     public static func snapshotsDirectory(root: URL) -> URL {
         root.appending(path: "snapshots", directoryHint: .isDirectory)
     }
