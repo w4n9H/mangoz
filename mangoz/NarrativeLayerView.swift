@@ -191,21 +191,28 @@ struct NarrativeLayerView: View {
                                     groupView(group)
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    Color.clear.frame(height: 0).id("narrative-bottom")
+                    Color.clear.frame(height: 1).id("narrative-bottom")
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // 默认贴底：LazyVStack 的底标在 onAppear 时尚未实例化，单靠 scrollTo 会落到中间
+            .defaultScrollAnchor(.bottom)
             .scrollContentBackground(.hidden)
             .background(ZTheme.paper)
             .onAppear {
-                proxy.scrollTo("narrative-bottom", anchor: .bottom)
+                DispatchQueue.main.async {
+                    proxy.scrollTo("narrative-bottom", anchor: .bottom)
+                }
             }
             .onChange(of: model.narrativeDays.count) { _, _ in
-                proxy.scrollTo("narrative-bottom", anchor: .bottom)
+                DispatchQueue.main.async {
+                    proxy.scrollTo("narrative-bottom", anchor: .bottom)
+                }
             }
         }
     }
@@ -231,6 +238,8 @@ struct NarrativeLayerView: View {
                         .foregroundStyle(ZTheme.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
                     if isWeekly { tag("周记", color: ZTheme.amber) }
                     Spacer(minLength: 0)
                     if let range = group.seqRange {
@@ -257,6 +266,7 @@ struct NarrativeLayerView: View {
                 .padding(.bottom, 7)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ZTheme.surface)
         )
@@ -284,6 +294,8 @@ struct NarrativeLayerView: View {
                         .foregroundStyle(ZTheme.ink2)
                         .lineLimit(4)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
                     Spacer(minLength: 0)
                     Text(row.seq.map { "seq \($0)" } ?? "无 seq")
                         .font(ZTheme.mono(8.5))
@@ -296,6 +308,7 @@ struct NarrativeLayerView: View {
                 rawCard(for: seq)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -450,6 +463,8 @@ struct NarrativeLayerView: View {
                             .font(ZTheme.sans(11.5, .semibold))
                             .foregroundStyle(ZTheme.ink)
                             .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
                         tag(card.kindLabel, color: ZTheme.green)
                         if card.isOverdue { tag("逾期", color: ZTheme.amber) }
                     }
@@ -485,6 +500,7 @@ struct NarrativeLayerView: View {
                 Text("备注：\(note)")
                     .font(ZTheme.sans(10.5))
                     .foregroundStyle(ZTheme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if open && !manageMode {
                 HStack(spacing: 6) {
