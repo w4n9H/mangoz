@@ -166,7 +166,8 @@ public actor NightlyOrganizer {
                 proposalsWritten = existingProposals.count
             } else if !RevisionState.isFrozen(events: events) {
                 let result = try await requestProposals(
-                    business: business, episodes: episodes, daySeqSet: daySeqSet
+                    business: business, episodes: episodes, daySeqSet: daySeqSet,
+                    events: events
                 )
                 addUsage(result.usage, to: &usage)
                 let accepted = Array(result.proposals.prefix(Self.maxProposals))
@@ -353,7 +354,8 @@ public actor NightlyOrganizer {
     }
 
     private func requestProposals(
-        business: [LedgerEvent], episodes: [EpisodeDraft], daySeqSet: Set<Int64>
+        business: [LedgerEvent], episodes: [EpisodeDraft], daySeqSet: Set<Int64>,
+        events: [LedgerEvent]
     ) async throws -> (proposals: [ProposalDraft], usage: TokenUsage) {
         let episodeLines = episodes.map { "- \($0.title)：\($0.body)（seq \($0.fromSeq)–\($0.toSeq)）" }
             .joined(separator: "\n")
@@ -408,6 +410,10 @@ public actor NightlyOrganizer {
             guard let args = item["args"]?.objectValue, !args.isEmpty else { continue }
             let evidence = (item["evidence"]?.arrayValue ?? []).compactMap(\.intValue)
             guard !evidence.isEmpty, evidence.allSatisfy({ daySeqSet.contains($0) }) else { continue }
+            // P6.4：过统一证据门（孤儿 / 自己话 / 非法 conf / origin / 非 7 工具等一律丢弃）
+            guard GrowthGate.validateProposal(
+                tool: tool, args: .object(args), evidence: evidence, events: events
+            ) == nil else { continue }
             drafts.append(ProposalDraft(tool: tool, args: .object(args), evidence: evidence))
         }
         return (drafts, response.usage)
@@ -446,6 +452,10 @@ public actor NightlyOrganizer {
 
     private func finish(_ payload: NightlyPayload) async -> RunOutcome {
         do {
+            // P6.4：每天夜间顺带扫一次 7 天过期提案（冻结时也扫，过期与冻结无关）
+            if payload.status == "ok" {
+                await sweepExpiredProposals(now: clock.now())
+            }
             let event = try await writer.appendNightly(payload)
             try projector.apply(event)
             if payload.status == "ok" {
@@ -454,6 +464,32 @@ public actor NightlyOrganizer {
             return RunOutcome(day: payload.day, status: .failed(payload.error ?? "failed"), payload: payload)
         } catch {
             return RunOutcome(day: payload.day, status: .failed("\(error)"), payload: payload)
+        }
+    }
+
+    /// P6.4：`proposed` 且超过 7 天的提案补写 `growth(reject, reason:"expired", source:.system)`；幂等。
+    private func sweepExpiredProposals(now: Date) async {
+        guard let events = try? reader.readAll(),
+              let proposals = try? projector.growthProposals() else { return }
+        var createdEventTs: [Int64: Date] = [:]
+        for event in events where event.type == .growth {
+            let payload = GrowthPayload(json: event.payload)
+            guard payload.op == "propose", let ts = Timestamp.parse(event.ts) else { continue }
+            createdEventTs[event.seq] = ts
+        }
+        let ids = RevisionSweep.expiredIDs(
+            proposals: proposals, createdEventTs: createdEventTs, now: now
+        )
+        for id in ids {
+            guard let proposal = proposals.first(where: { $0.id == id }),
+                  proposal.status == "proposed" else { continue }
+            if let event = try? await writer.appendGrowth(
+                op: "reject", tool: proposal.tool, proposalID: proposal.id,
+                args: proposal.args, evidence: proposal.evidence,
+                reason: "expired", source: .system
+            ) {
+                try? projector.apply(event)
+            }
         }
     }
 

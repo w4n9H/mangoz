@@ -102,6 +102,15 @@ final class NightlyTests: XCTestCase {
         )
     }
 
+    /// 用同一套账本 / 投影 / mock，换一个组织者时钟（验证收尾扫描的「7 天后」）。
+    private func organizer(_ h: Harness, now: Date) -> NightlyOrganizer {
+        NightlyOrganizer(
+            root: h.root, writer: h.writer, reader: h.reader, projector: h.projector,
+            model: h.mock, clock: FixedClock(now), timeZone: tz,
+            idGen: IDGen(turn: { "t_0001" }, entity: { NightlyOrganizerTestsID.next(prefix: $0) })
+        )
+    }
+
     /// 种一条「你说 + 我回」的一天（seq1 system / seq2 user / seq3 assistant ctx h1）。
     @discardableResult
     private func seedConversation(_ h: Harness, snapshotHash: String? = "h1", writeSnapshot: Bool = true) async throws -> (userSeq: Int64, assistantSeq: Int64) {
@@ -235,7 +244,7 @@ final class NightlyTests: XCTestCase {
         let four = """
         {"proposals":[
           {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
-          {"tool":"style.note","args":{"trait":"说话","note":"先结论"},"evidence":[2]},
+          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[2]},
           {"tool":"procedural.learn","args":{"name":"周报","when_to_use":"写周报","steps":["先结论"]},"evidence":[2]},
           {"tool":"relationship.propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
         ]}
@@ -259,6 +268,118 @@ final class NightlyTests: XCTestCase {
         XCTAssertEqual(facts, 0)
     }
 
+    func testOwnWordsAndInvalidConfOriginProposalsDropped() async throws {
+        let proposals = """
+        {"proposals":[
+          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[3]},
+          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁","origin":"guess"},"evidence":[2]},
+          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"maybe"},"evidence":[2]},
+          {"tool":"prospective.add","args":{},"evidence":[2]},
+          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁","origin":"inference"},"evidence":[2]}
+        ]}
+        """
+        let h = try harness(handler: standardHandler(proposals: proposals))
+        try await seedConversation(h)
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        let ledger = try h.reader.readAll()
+        let written = ledger.filter { $0.type == .growth && GrowthPayload(json: $0.payload).op == "propose" }
+        XCTAssertEqual(written.count, 1, "自己话 / 非法 conf / 非法 origin / 空参数都被丢")
+        let payload = GrowthPayload(json: written[0].payload)
+        XCTAssertEqual(payload.tool, "user_model.propose")
+        XCTAssertEqual(payload.args["origin"]?.stringValue, "inference")
+        XCTAssertEqual(NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload).proposals, 1)
+    }
+
+    func testNightlyProposalsDecideAcceptAndReject() async throws {
+        let proposals = """
+        {"proposals":[
+          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
+          {"tool":"relationship.propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
+        ]}
+        """
+        let h = try harness(handler: standardHandler(proposals: proposals))
+        try await seedConversation(h)
+        let outcome = await h.organizer.run(day: day)
+        XCTAssertEqual(outcome.status, .ok)
+        let stored = try h.projector.growthProposals()
+        XCTAssertEqual(stored.count, 2)
+        XCTAssertTrue(stored.allSatisfy { $0.status == "proposed" })
+        let ids = Dictionary(uniqueKeysWithValues: stored.map { ($0.tool, $0.id) })
+        let actions = GrowthActions(
+            writer: h.writer, reader: h.reader, projector: h.projector,
+            clock: FixedClock(fixedNow),
+            idGen: IDGen(turn: { "t_0001" }, entity: { NightlyOrganizerTestsID.next(prefix: $0) }),
+            timeZone: tz
+        )
+        let acceptID = try XCTUnwrap(ids["user_model.propose"])
+        let rejectID = try XCTUnwrap(ids["relationship.propose"])
+        let accepted = try await actions.decide(proposalID: acceptID, accept: true)
+        XCTAssertEqual(accepted.status, "accepted")
+        let rejected = try await actions.decide(proposalID: rejectID, accept: false)
+        XCTAssertEqual(rejected.status, "rejected")
+        XCTAssertEqual(try h.projector.growthProposal(id: acceptID)?.status, "accepted")
+        XCTAssertEqual(try h.projector.growthProposal(id: rejectID)?.status, "rejected")
+        let facts = try h.projector.readLocked { box in
+            try box.scalar("SELECT COUNT(*) FROM facts;").intValue
+        }
+        XCTAssertEqual(facts, 1, "只接受的那条生效")
+    }
+
+    func testNightlyFinishSweepsExpiredProposalsEvenFrozen() async throws {
+        let proposals = """
+        {"proposals":[
+          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
+          {"tool":"relationship.propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
+        ]}
+        """
+        let h = try harness(handler: standardHandler(proposals: proposals))
+        try await seedConversation(h)
+        let first = await h.organizer.run(day: day)
+        XCTAssertEqual(first.status, .ok)
+        let stored = try h.projector.growthProposals()
+        XCTAssertEqual(stored.count, 2)
+        XCTAssertTrue(stored.allSatisfy { $0.status == "proposed" })
+
+        // 冻结后 7 天整再跑夜间（空的一天）：收尾扫描仍把过期提案标 expired
+        let freeze = try await h.writer.appendGrowth(op: "freeze", source: .user)
+        try h.projector.apply(freeze)
+        let late = organizer(h, now: fixedNow.addingTimeInterval(7 * 86_400))
+        let outcome = await late.run(day: "2026-12-19")
+        XCTAssertEqual(outcome.status, .ok)
+        XCTAssertEqual(h.mock.callCount, 3, "空的一天不调模型")
+        let statuses = try h.projector.growthProposals().map { $0.status }
+        XCTAssertEqual(statuses, ["expired", "expired"])
+        let ledger = try h.reader.readAll()
+        let rejects = ledger.filter {
+            $0.type == .growth && GrowthPayload(json: $0.payload).op == "reject"
+        }
+        XCTAssertEqual(rejects.count, 2)
+        XCTAssertTrue(rejects.allSatisfy {
+            GrowthPayload(json: $0.payload).reason == "expired" && $0.source == .system
+        })
+        // 再跑一天：幂等零新 reject
+        let later = organizer(h, now: fixedNow.addingTimeInterval(8 * 86_400))
+        _ = await later.run(day: "2026-12-20")
+        let rejectCount = try h.reader.readAll().filter {
+            $0.type == .growth && GrowthPayload(json: $0.payload).op == "reject"
+        }.count
+        XCTAssertEqual(rejectCount, 2, "已过期不重复写")
+    }
+
+    func testNightlyFinishDoesNotExpireSixDayOldProposal() async throws {
+        let h = try harness(handler: standardHandler())
+        try await seedConversation(h)
+        let first = await h.organizer.run(day: day)
+        XCTAssertEqual(first.status, .ok)
+        let ids = try h.projector.growthProposals().map { $0.id }
+        XCTAssertEqual(ids.count, 1)
+        let early = organizer(h, now: fixedNow.addingTimeInterval(6 * 86_400 + 23 * 3_600))
+        let outcome = await early.run(day: "2026-12-19")
+        XCTAssertEqual(outcome.status, .ok)
+        XCTAssertEqual(try h.projector.growthProposal(id: ids[0])?.status, "proposed")
+    }
+
     func testInvalidOrOrphanEvidenceProposalsDropped() async throws {
         let proposals = """
         {"proposals":[
@@ -266,7 +387,7 @@ final class NightlyTests: XCTestCase {
           {"tool":"user_model.propose","args":{"topic":"孤儿","statement":"y"},"evidence":[999]},
           {"tool":"question.ask","args":{"question":"?"},"evidence":[2]},
           {"tool":"user_model.propose","args":{},"evidence":[2]},
-          {"tool":"style.note","args":{"trait":"说话","note":"先结论"},"evidence":[2]}
+          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[2]}
         ]}
         """
         let h = try harness(handler: standardHandler(proposals: proposals))
