@@ -432,9 +432,12 @@ struct NarrativeLayerView: View {
                     Text(group.canExpand ? (expanded ? "▾" : "▸") : "·")
                         .font(ZTheme.mono(9.5))
                         .foregroundStyle(ZTheme.muted)
+                        .fixedSize()
                     Text(group.timeLabel)
                         .font(ZTheme.mono(9))
                         .foregroundStyle(ZTheme.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                     Text(group.headline)
                         .font(ZTheme.sans(11, .medium))
                         .foregroundStyle(ZTheme.ink)
@@ -450,6 +453,8 @@ struct NarrativeLayerView: View {
                              : "seq \(range.lowerBound)-\(range.upperBound)")
                             .font(ZTheme.mono(8.5))
                             .foregroundStyle(ZTheme.muted)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                 }
                 .padding(.horizontal, 8)
@@ -490,6 +495,8 @@ struct NarrativeLayerView: View {
                     Text(row.timeLabel)
                         .font(ZTheme.mono(8.5))
                         .foregroundStyle(ZTheme.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                         .frame(width: 34, alignment: .leading)
                     Text(row.text)
                         .font(ZTheme.sans(10.5))
@@ -502,6 +509,8 @@ struct NarrativeLayerView: View {
                     Text(row.seq.map { "seq \($0)" } ?? "无 seq")
                         .font(ZTheme.mono(8.5))
                         .foregroundStyle(ZTheme.green)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 .contentShape(Rectangle())
             }

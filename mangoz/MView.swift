@@ -49,7 +49,11 @@ struct MView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            // P5.8：叙事层（第二层）对齐 raw 原型——不保留 M 自带顶栏（头像 / MangoZ / 在的 / 工具钮），
+            // 由叙事层自己的头部（‹ 返回 + 「她记得的你」+ 导出）占满顶部。
+            if !model.narrativeOpen {
+                header
+            }
             // P5.7 性能：对话流常驻（叙事层打开时只盖在上面 / 关透明、不接事件），
             // 切层不销毁重建长对话（保留滚动位置、已解码 Markdown 与图片），LazyVStack 本就只实例化可见行。
             ZStack(alignment: .topLeading) {
