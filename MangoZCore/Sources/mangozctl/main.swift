@@ -6,7 +6,8 @@ import MangoZKit
 /// `mangozctl`：命令行工具（P5 §7.4 / §7.5 / §9.4）。
 ///
 /// 路径规则：`--home <dir>` > 环境 `MANGOZ_HOME` > `~/.mangoz`。
-/// 子命令：`scrub`（硬删）、`export` / `import`（`.mangozpack`）、`rebuild`（手动重建投影）。
+/// 子命令：`scrub`（硬删）、`export` / `import`（`.mangozpack`）、`rebuild`（手动重建投影）、
+/// `eval`（P7.6 离线回归集；`--live` 换真模型）。
 private func resolveRoot(_ explicit: String?) -> URL {
     if let explicit, !explicit.isEmpty {
         return URL(fileURLWithPath: explicit).standardizedFileURL
@@ -22,7 +23,7 @@ private func describe(_ error: Error) -> String {
 }
 
 private func usageLine() -> String {
-    "用法: mangozctl <scrub|export|import|rebuild> [--home <dir>] …"
+    "用法: mangozctl <scrub|export|import|rebuild|eval> [--home <dir>] …"
 }
 
 private struct ParsedArgs {
@@ -32,14 +33,14 @@ private struct ParsedArgs {
     var positionals: [String] = []
 }
 
-/// 解析子命令参数：`--key value` 仅限 `--home` / `--out` / `--in`，其余 `--flag` 进 flags。
+/// 解析子命令参数：`--key value` 仅限 `--home` / `--out` / `--in` / `--cases` / `--group` / `--id`，其余 `--flag` 进 flags。
 private func parseArgs(_ args: ArraySlice<String>) -> ParsedArgs? {
     var parsed = ParsedArgs()
     var index = args.startIndex
     while index < args.endIndex {
         let arg = args[index]
         switch arg {
-        case "--home", "--out", "--in":
+        case "--home", "--out", "--in", "--cases", "--group", "--id":
             let next = args.index(after: index)
             guard next < args.endIndex else {
                 print("\(arg) 缺参数")
@@ -62,6 +63,10 @@ private func parseArgs(_ args: ArraySlice<String>) -> ParsedArgs? {
             parsed.flags.insert("without-prospects")
         case "--with-blobs":
             parsed.flags.insert("with-blobs")
+        case "--live":
+            parsed.flags.insert("live")
+        case "--json":
+            parsed.flags.insert("json")
         default:
             if arg.hasPrefix("--") {
                 print("未知参数：\(arg)")
@@ -227,6 +232,82 @@ private func runRebuild(home: String?) async -> Int32 {
     }
 }
 
+/// 从当前目录逐级向上找 `evals/regression-v1.jsonl`（仓库根）。
+private func findDefaultCasesFile() -> URL? {
+    var dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+    for _ in 0..<8 {
+        let candidate = dir.appending(path: "evals/regression-v1.jsonl")
+        if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        let parent = dir.deletingLastPathComponent()
+        if parent.path == dir.path { break }
+        dir = parent
+    }
+    return nil
+}
+
+/// 从 case 文件 / cwd 逐级向上找 `mangoz/persona`。
+private func findPersonaDirectory(near casesURL: URL) -> URL? {
+    var starts: [URL] = [casesURL.deletingLastPathComponent()]
+    starts.append(URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true))
+    for start in starts {
+        var dir = start
+        for _ in 0..<8 {
+            let candidate = dir.appending(path: "mangoz/persona", directoryHint: .isDirectory)
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue {
+                return candidate
+            }
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path { break }
+            dir = parent
+        }
+    }
+    return nil
+}
+
+/// `mangozctl eval [--cases <file>] [--group <g>] [--id E01] [--live] [--json]`
+/// 默认离线、无 key、不联网；退出码 0 只在全部通过。
+private func runEval(
+    home: String?, cases: String?, group: String?, id: String?, live: Bool, json: Bool
+) async -> Int32 {
+    _ = home
+    let casesURL: URL
+    if let cases, !cases.isEmpty {
+        casesURL = URL(fileURLWithPath: cases).standardizedFileURL
+    } else if let found = findDefaultCasesFile() {
+        casesURL = found
+    } else {
+        print("找不到默认回归集 evals/regression-v1.jsonl（用 --cases <file> 指定）")
+        return 1
+    }
+    let all: [EvalCase]
+    do {
+        all = try EvalRunner.loadCases(from: casesURL)
+    } catch {
+        print("读回归集失败：\(describe(error))")
+        return 1
+    }
+    var selected = all
+    if let group, !group.isEmpty {
+        selected = selected.filter { $0.group == group }
+    }
+    if let id, !id.isEmpty {
+        selected = selected.filter { $0.id == id }
+    }
+    guard !selected.isEmpty else {
+        print("没有匹配的 case（共 \(all.count) 条）")
+        return 1
+    }
+    let personaDirectory = findPersonaDirectory(near: casesURL)
+    if !json {
+        print("回归集：\(selected.count) 条 · \(casesURL.path) · 模式：\(live ? "live" : "offline")")
+    }
+    let runner = EvalRunner(personaDirectory: personaDirectory)
+    let report = await runner.run(cases: selected, mode: live ? .live : .offline)
+    print(json ? report.jsonText : report.render())
+    return report.exitCode
+}
+
 @main
 struct MangozCtl {
     static func main() async {
@@ -258,6 +339,15 @@ struct MangozCtl {
             )
         case "rebuild":
             code = await runRebuild(home: parsed.home)
+        case "eval":
+            code = await runEval(
+                home: parsed.home,
+                cases: parsed.values["--cases"],
+                group: parsed.values["--group"],
+                id: parsed.values["--id"],
+                live: parsed.flags.contains("live"),
+                json: parsed.flags.contains("json")
+            )
         default:
             print(usageLine())
             code = 1
