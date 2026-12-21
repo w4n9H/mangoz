@@ -20,11 +20,6 @@ struct NarrativeLayerView: View {
     @State private var confirmDialog: ZConfirmDialog?
     @State private var expandedEpisodeID: String?
 
-    // 页签条溢出：内容宽 / 视口宽 / 当前横向偏移（滚动坐标）
-    @State private var tabsContentWidth: CGFloat = 0
-    @State private var tabsViewportWidth: CGFloat = 0
-    @State private var tabsOffset: CGFloat = 0
-
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -115,113 +110,19 @@ struct NarrativeLayerView: View {
         }
     }
 
-    // MARK: - 页签条（高频前四 + 溢出三角滑动）
-
-    private var tabsOverflow: Bool {
-        tabsContentWidth > tabsViewportWidth + 1
-    }
-
-    private var tabsAtEnd: Bool {
-        guard tabsOverflow else { return false }
-        // 页签内容左右各留 10pt 内边距：scrollTo(.trailing) 把「工作」贴到视口右边，
-        // 不会滚完尾部那 10pt（+ 余量），所以判末尾要留 12pt 容差，否则滑到底箭头不回 ◂。
-        let maxOffset = max(0, tabsContentWidth - tabsViewportWidth)
-        return -tabsOffset >= maxOffset - 12
-    }
+    // MARK: - 页签条（P7.1：共用 LayerTabBar；高频前四 + 溢出三角滑动）
 
     private var tabBar: some View {
-        ScrollViewReader { proxy in
-            HStack(spacing: 4) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(NarrativeTab.allCases, id: \.self) { tab in
-                            tabChip(tab)
-                                .id(tab)
-                        }
-                    }
-                    // 横向 ScrollView 会把内容压到视口宽，按子项理想宽撑开后才量得到真实内容宽
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 10)
-                    .background(
-                        GeometryReader { geo in
-                            // 宽度 / 滚动偏移用 onChange 直接回写状态：macOS 14 上这套层级里
-                            // PreferenceKey（background + preference + onPreferenceChange）
-                            // 只收到默认值 0，溢出判定永远 false → 小三角不出现。
-                            Color.clear
-                                .onChange(of: geo.size.width, initial: true) { _, w in
-                                    if abs(w - tabsContentWidth) > 0.5 { tabsContentWidth = w }
-                                }
-                                .onChange(of: geo.frame(in: .named("narrative-tabs")).minX, initial: true) { _, minX in
-                                    if abs(minX - tabsOffset) > 0.5 { tabsOffset = minX }
-                                }
-                        }
-                    )
-                }
-                .coordinateSpace(name: "narrative-tabs")
-                .background(
-                    GeometryReader { geo in
-                        Color.clear
-                            .onChange(of: geo.size.width, initial: true) { _, w in
-                                if abs(w - tabsViewportWidth) > 0.5 { tabsViewportWidth = w }
-                            }
-                    }
-                )
-
-                if tabsOverflow {
-                    Button {
-                        scrollTabs(proxy, toEnd: !tabsAtEnd)
-                    } label: {
-                        ZIcon(kind: tabsAtEnd ? .chevronLeft : .chevronRight, size: 10)
-                            .foregroundStyle(ZTheme.green)
-                            .frame(width: 22, height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(tabsAtEnd ? "回到前面的页签" : "露出后面的页签")
-                    .accessibilityLabel(tabsAtEnd ? "回到前面的页签" : "露出后面的页签")
-                }
+        LayerTabBar(
+            tabs: NarrativeTab.allCases,
+            title: { $0.title },
+            selected: model.narrativeTab,
+            coordinateSpaceName: "layer-tabs-narrative",
+            onSelect: { tab in
+                resetTabScopedState()
+                model.setNarrativeTab(tab)
             }
-            .onChange(of: model.narrativeTab) { _, tab in
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    proxy.scrollTo(tab, anchor: .center)
-                }
-            }
-        }
-        .padding(.vertical, 7)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
-        }
-    }
-
-    private func tabChip(_ tab: NarrativeTab) -> some View {
-        let selected = model.narrativeTab == tab
-        return Button {
-            resetTabScopedState()
-            model.setNarrativeTab(tab)
-        } label: {
-            Text(tab.title)
-                .font(ZTheme.sans(11.5, selected ? .semibold : .regular))
-                .foregroundStyle(selected ? ZTheme.green : ZTheme.muted)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(selected ? ZTheme.greenSoft : Color.clear)
-                )
-                .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(tab.title)
-    }
-
-    private func scrollTabs(_ proxy: ScrollViewProxy, toEnd: Bool) {
-        withAnimation(.easeInOut(duration: 0.22)) {
-            if toEnd {
-                proxy.scrollTo(NarrativeTab.work, anchor: .trailing)
-            } else {
-                proxy.scrollTo(NarrativeTab.today, anchor: .leading)
-            }
-        }
+        )
     }
 
     private func resetTabScopedState() {

@@ -3,10 +3,14 @@ import AppKit
 import UniformTypeIdentifiers
 import MangoZCore
 
-/// 设置窗（P1 §9 + P2b §7 + P3.7 §10）：
+/// P7.1 设置层（M 第二层，与叙事层同级互斥；不再有独立设置窗）：
+/// 头部「‹ 返回 + 设置 / Settings · 第二层」+ 共用 `LayerTabBar` 分类 tag
+/// （模型 / 工作区 / 叙事 / 成长；连接器 / 评估 P7.7 追加）+ 单分类纵向滚动、380 pt 流式宽。
+/// 内容由原 `SettingsView` 7 个 block 逐项平移（P1 §9 + P2b §7 + P3.7 §10 + P5.7 + P6.6）：
 /// MiniMax API key（Keychain）→ DeepSeek API key（可选，联网搜索 / 读网页）→ 模型与思考 →
-/// 生图档位 → 工作区根列表。改动即写 `system(config)` 事件并折库（DeepSeek key 只进钥匙串，不写账本）。
-struct SettingsView: View {
+/// 生图档位 → 工作区根列表 → 叙事层 → 成长与人格。改动即写 `system(config)` 事件并折库
+/// （DeepSeek key 只进钥匙串，不写账本）。
+struct SettingsLayerView: View {
     @EnvironmentObject private var model: AppModel
     @State private var draft = ""
     @State private var saveHovered = false
@@ -39,42 +43,156 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            keyBlock
-            sectionDivider
-            deepSeekBlock
-            sectionDivider
-            modelsBlock
-            sectionDivider
-            imageBlock
-            sectionDivider
-            workspaceBlock
-            sectionDivider
-            narrativeBlock
-            sectionDivider
-            growthBlock
+        VStack(spacing: 0) {
+            header
+            tabBar
+            content
+            footer
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 18)
-        .padding(.bottom, 16)
-        .frame(width: 460, alignment: .topLeading)
         .background(ZTheme.paper)
         .onAppear {
             model.refreshKeyPresence()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                fieldFocused = true
-            }
+            focusKeyIfModel()
         }
         .onChange(of: model.settingsTick) { _, _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                fieldFocused = true
-            }
+            focusKeyIfModel()
+        }
+        .onChange(of: model.settingsTab) { _, tab in
+            // 只在「模型」分类聚焦 MiniMax key 输入框；其余分类不抢焦点
+            if tab == .model { focusKeyIfModel() }
         }
         .onChange(of: draft) { _, _ in
             if saveError != nil { saveError = nil }
         }
         .onChange(of: deepSeekDraft) { _, _ in
             if deepSeekError != nil { deepSeekError = nil }
+        }
+    }
+
+    // MARK: - 第二层头部（字号 / 间距 / 纸底同叙事层头部）
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Button {
+                model.closeSecondLayer()
+            } label: {
+                ZIcon(kind: .chevronLeft, size: 14)
+                    .foregroundStyle(ZTheme.ink2)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("返回对话层")
+            .accessibilityLabel("返回对话层")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("设置")
+                    .font(ZTheme.serif(15, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                Text("Settings · 第二层")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: - 分类 tag（P7.1：共用 LayerTabBar）
+
+    private var tabBar: some View {
+        LayerTabBar(
+            tabs: SettingsTab.activeTabs,
+            title: { $0.title },
+            selected: model.settingsTab,
+            coordinateSpaceName: "layer-tabs-settings",
+            onSelect: { tab in
+                model.settingsTab = tab
+                if tab == .model { model.requestSettingsFocus() }
+            }
+        )
+    }
+
+    // MARK: - 单分类纵向滚动内容（380 pt 流式宽；切分类内容顶部复位）
+
+    private var content: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: 0).id("settings-top")
+                    switch model.settingsTab {
+                    case .model:
+                        keyBlock
+                        sectionDivider
+                        deepSeekBlock
+                        sectionDivider
+                        modelsBlock
+                        sectionDivider
+                        imageBlock
+                    case .workspace:
+                        workspaceBlock
+                    case .narrative:
+                        narrativeBlock
+                    case .growth:
+                        growthBlock
+                    case .connectors:
+                        placeholderBlock(
+                            title: "连接器",
+                            hint: "日历 / 邮件连接器还没接入（P7.7 随评估与连接器一起落地）。"
+                        )
+                    case .eval:
+                        placeholderBlock(
+                            title: "评估",
+                            hint: "狗粮档 / 周报 / 记分卡还没接入（P7.7）。"
+                        )
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .onChange(of: model.settingsTab) { _, _ in
+                proxy.scrollTo("settings-top", anchor: .top)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func placeholderBlock(title: String, hint: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text(hint)
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+        }
+    }
+
+    private var footer: some View {
+        Text("ESC 回对话 · 改动即写账本")
+            .font(ZTheme.mono(9))
+            .foregroundStyle(ZTheme.muted)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(ZTheme.paper.opacity(0.94))
+            .overlay(alignment: .top) {
+                Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+            }
+    }
+
+    /// 只在「模型」分类聚焦 MiniMax key 输入框（进入 / 切入该分类）。
+    private func focusKeyIfModel() {
+        guard model.settingsTab == .model else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [model] in
+            guard model.settingsTab == .model else { return }
+            fieldFocused = true
         }
     }
 
@@ -635,6 +753,8 @@ struct SettingsView: View {
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 Button {
+                    // P7.1：成长页签「改关系初始…」→ 关第二层进 P6 编辑态（M 不收起）
+                    model.closeSecondLayer()
                     model.beginOnboardingEditing(openPanel: true)
                 } label: {
                     Text("改关系初始…")

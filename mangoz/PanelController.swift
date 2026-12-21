@@ -16,7 +16,6 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var mHost: NSHostingView<AnyView>?
     private var edgePanel: FloatingPanel?
     private var edgeHost: NSHostingView<AnyView>?
-    private var settings: SettingsController?
     /// P3.8：独立「工作账单」弹窗（单实例复用）
     private var workBill: WorkBillWindowController?
 
@@ -71,10 +70,15 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: - 菜单栏按钮 / 热键
 
-    /// 设置窗（P1.7）：独立标准窗，右键菜单与 S 的「还没配 key」状态行都走这里。
-    func openSettings() {
-        if settings == nil { settings = SettingsController(model: model) }
-        settings?.show()
+    /// P7.1：设置并入 M 第二层（与叙事层同级）；⌘, / 右键「设置…」/ S 状态行 / 状态页统一走这里。
+    /// 首启引导 / 编辑期只开 M（引导优先，不叠设置层）；否则开 M 并进设置层对应分类。
+    func openSettings(tab: SettingsTab = .model) {
+        if model.onboardingNeeded || model.showOnboarding {
+            openM()
+            return
+        }
+        openM()
+        model.openSettingsLayer(tab: tab)
     }
 
     /// P3.8：点 M 里的工作行 → 打开独立「工作账单」窗（M 开着时贴 M 左侧，不撑高 M）。
@@ -348,6 +352,9 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // P5.7：叙事层里 ESC 先回对话层（不收起面板）；对话层里照旧缩回
                 self.model.closeNarrative()
                 self.model.requestInputFocus()
+            } else if self.model.settingsOpen {
+                // P7.1：设置层里 ESC 先回对话层（不收起面板）
+                self.model.closeSecondLayer()
             } else {
                 self.closeM()
             }

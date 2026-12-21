@@ -88,8 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.panels?.openM()
             }
         } else if env["MANGOZ_SHOW_SETTINGS"] == "1" {
+            // P7.1：设置层（M 第二层）；`MANGOZ_SETTINGS_TAB=model|workspace|narrative|growth` 落某分类
+            let tab = SettingsTab(rawValue: env["MANGOZ_SETTINGS_TAB"] ?? "") ?? .model
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.panels?.openSettings()
+                self?.panels?.openSettings(tab: tab)
             }
         }
     }

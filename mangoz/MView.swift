@@ -56,10 +56,11 @@ struct MView: View {
             } else {
                 // P5.8：叙事层（第二层）对齐 raw 原型——不保留 M 自带顶栏（头像 / MangoZ / 在的 / 工具钮），
                 // 由叙事层自己的头部（‹ 返回 + 「她记得的你」+ 导出）占满顶部。
-                if !model.narrativeOpen {
+                // P7.1：叙事层 / 设置层同为第二层（互斥），第二层打开时都不显示 M 自带顶栏。
+                if model.secondLayer == nil {
                     header
                 }
-                // P5.7 性能：对话流常驻（叙事层打开时只盖在上面 / 关透明、不接事件），
+                // P5.7 性能：对话流常驻（第二层打开时只盖在上面 / 关透明、不接事件），
                 // 切层不销毁重建长对话（保留滚动位置、已解码 Markdown 与图片），LazyVStack 本就只实例化可见行。
                 ZStack(alignment: .topLeading) {
                     VStack(spacing: 0) {
@@ -67,14 +68,21 @@ struct MView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         composer
                     }
-                    .opacity(model.narrativeOpen ? 0 : 1)
-                    .allowsHitTesting(!model.narrativeOpen)
-                    .accessibilityHidden(model.narrativeOpen)
+                    .opacity(model.secondLayer == nil ? 1 : 0)
+                    .allowsHitTesting(model.secondLayer == nil)
+                    .accessibilityHidden(model.secondLayer != nil)
 
-                    if model.narrativeOpen {
+                    switch model.secondLayer {
+                    case .narrative:
                         NarrativeLayerView()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(ZTheme.paper)
+                    case .settings:
+                        SettingsLayerView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(ZTheme.paper)
+                    case nil:
+                        EmptyView()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,9 +130,9 @@ struct MView: View {
                 composerBridge.focus()
             }
         }
-        .onChange(of: model.narrativeOpen) { _, open in
-            // 对话流常驻后，切进叙事层要让隐藏的输入框放弃第一响应者（否则键盘仍打进草稿）
-            if open { composerBridge.blur() }
+        .onChange(of: model.secondLayer) { _, layer in
+            // 对话流常驻后，切进第二层（叙事 / 设置）要让隐藏的输入框放弃第一响应者（否则键盘仍打进草稿）
+            if layer != nil { composerBridge.blur() }
         }
         .onChange(of: model.showOnboarding) { _, show in
             // P6.6：进入引导 / 编辑态同样让隐藏输入框失焦
@@ -185,6 +193,15 @@ struct MView: View {
                         let wasOpen = model.narrativeOpen
                         model.toggleNarrative()
                         if wasOpen { model.requestInputFocus() }
+                    }
+                )
+                ToolButton(
+                    icon: .sliders,
+                    active: model.settingsOpen,
+                    enabled: true,
+                    help: "设置",
+                    action: {
+                        model.toggleSettings()
                     }
                 )
                 ToolButton(

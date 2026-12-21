@@ -125,6 +125,36 @@ enum NarrativeTab: String, CaseIterable, Equatable {
     }
 }
 
+/// P7.1 第二层（与叙事层同级、互斥）：一次只开一层；nil = 对话层。
+enum SecondLayer: Equatable {
+    case narrative
+    case settings
+}
+
+/// P7.1 设置层分类 tag（顺序即展示顺序：模型 / 工作区 / 叙事 / 成长 / 连接器 / 评估）。
+enum SettingsTab: String, CaseIterable, Equatable {
+    case model
+    case workspace
+    case narrative
+    case growth
+    case connectors
+    case eval
+
+    /// P7.1 已接入的分类 tag（P7.7 追加 connectors / eval）
+    static let activeTabs: [SettingsTab] = [.model, .workspace, .narrative, .growth]
+
+    var title: String {
+        switch self {
+        case .model: return "模型"
+        case .workspace: return "工作区"
+        case .narrative: return "叙事"
+        case .growth: return "成长"
+        case .connectors: return "连接器"
+        case .eval: return "评估"
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     enum BootOutcome: Equatable {
@@ -170,12 +200,18 @@ final class AppModel: ObservableObject {
     @Published private(set) var focusCardID: String?
     @Published private(set) var focusCardTick = 0
 
-    // MARK: - P5.7 / P5.8 叙事层（第二层：八页签）
+    // MARK: - P5.7 / P5.8 叙事层（第二层：八页签） / P7.1 设置层（第二层：分类页签）
 
-    /// 是否在叙事层（false = 对话层）
-    @Published var narrativeOpen = false
+    /// P7.1：第二层（叙事 / 设置互斥；nil = 对话层）
+    @Published var secondLayer: SecondLayer?
+    /// 是否在叙事层（false = 对话层 / 设置层）
+    var narrativeOpen: Bool { secondLayer == .narrative }
+    /// 是否在设置层（P7.1）
+    var settingsOpen: Bool { secondLayer == .settings }
     /// 当前段的 tab（八页签，默认 `今天`）
     @Published var narrativeTab: NarrativeTab = .today
+    /// 设置层当前分类（本次会话记住最近分类；默认「模型」）
+    @Published var settingsTab: SettingsTab = .model
     /// 折叠事流（按日分组，只读）
     @Published private(set) var narrativeDays: [FeedDay] = []
     /// 账本事件（原文卡 / 复制用）
@@ -1018,14 +1054,14 @@ final class AppModel: ObservableObject {
     }
 
     func openNarrative() {
-        narrativeOpen = true
+        secondLayer = .narrative
         narrativeNotice = nil
         refreshNarrative(events: feedEvents)
     }
 
     /// ESC / 面板缩回：回到对话层（不收起面板由调用方决定）。
     func closeNarrative() {
-        narrativeOpen = false
+        if secondLayer == .narrative { secondLayer = nil }
         narrativeTab = .today
         narrativeNotice = nil
     }
@@ -1035,9 +1071,37 @@ final class AppModel: ObservableObject {
         narrativeNotice = nil
     }
 
-    /// 面板缩回 / 重开：不记状态，回到对话层与第一段。
+    /// P7.1 设置层：置第二层并切分类（自动关叙事层）；`tab == nil` 沿用本次会话最近分类。
+    func openSettingsLayer(tab: SettingsTab? = nil) {
+        if let tab { settingsTab = tab }
+        secondLayer = .settings
+        refreshKeyPresence()
+        if settingsTab == .model { requestSettingsFocus() }
+    }
+
+    /// P7.1 齿轮按钮：开 / 关设置层（关时回对话层并还输入焦点）。
+    func toggleSettings() {
+        if settingsOpen {
+            closeSecondLayer()
+        } else {
+            openSettingsLayer()
+        }
+    }
+
+    /// P7.1 关设置层（保留最近分类，供下次进入记住）。
+    func closeSettingsLayer() {
+        if secondLayer == .settings { secondLayer = nil }
+    }
+
+    /// P7.1 统一关第二层（叙事 / 设置）回对话层，并把焦点还给输入条。
+    func closeSecondLayer() {
+        secondLayer = nil
+        requestInputFocus()
+    }
+
+    /// 面板缩回 / 重开：不记状态，回到对话层与第一段（设置层分类保留本次会话最近选择）。
     func resetNarrativeState() {
-        narrativeOpen = false
+        secondLayer = nil
         narrativeTab = .today
         narrativeNotice = nil
     }

@@ -13,6 +13,8 @@ struct ZIcon: View {
         case waveform
         case image
         case export
+        /// P7.1：设置（三条滑杆；与叙事层 `layers` 并排）
+        case sliders
     }
 
     let kind: Kind
@@ -118,6 +120,22 @@ private struct IconShape: Shape {
             path.move(to: p(7, 8.5))
             path.addLine(to: p(12, 3.5))
             path.addLine(to: p(17, 8.5))
+        case .sliders:
+            // 设置：三条滑杆 + 旋钮
+            let lines: [(CGFloat, CGFloat)] = [(4, 7), (4, 12), (4, 17)]
+            for (x, y) in lines {
+                path.move(to: p(x, y))
+                path.addLine(to: p(20, y))
+            }
+            let knobs: [(CGFloat, CGFloat)] = [(9, 7), (15, 12), (11, 17)]
+            for (x, y) in knobs {
+                path.addEllipse(in: CGRect(
+                    x: rect.minX + (x - 2) * scale,
+                    y: rect.minY + (y - 2) * scale,
+                    width: 4 * scale,
+                    height: 4 * scale
+                ))
+            }
         }
         return path
     }
