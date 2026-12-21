@@ -333,6 +333,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             // P5.7：叙事层里 ESC 先回对话层（不收起面板）；对话层里照旧缩回
             if self.model.narrativeOpen {
                 self.model.closeNarrative()
+                self.model.requestInputFocus()
             } else {
                 self.closeM()
             }

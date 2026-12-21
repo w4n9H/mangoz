@@ -143,6 +143,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var approvals: [ProjectedApproval] = []
     /// P3.7：账本事件（M 时间流工作行 / 工作账单用它折回合账单）
     @Published private(set) var feedEvents: [LedgerEvent] = []
+    /// P5.7 性能：时间流条目只在投影刷新时算一次（消息 + 回合账单 + 卡合并），
+    /// 避免 MView 每次 body 求值（打字 / 切 tab / 开关叙事层）都对全量历史重算。
+    @Published private(set) var feedItems: [ToolFeedItem] = []
     /// P3.8：实时进度（当前 / 刚结束回合；只在内存）
     @Published private(set) var liveActivity: LiveActivity?
     /// P3.8：思考原文（仅「工作账单」观察；与 AppModel 的发布面拆开，流式 token 不再刷新 M）
@@ -851,6 +854,9 @@ final class AppModel: ObservableObject {
         workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
         let rows = (try? session.projector.messages()) ?? []
         messages = rows
+        feedItems = ToolFeed.items(
+            events: feedEvents, messages: rows, approvals: approvals
+        )
         if let last = rows.last(where: { $0.role == "assistant" }) {
             lastReply = last.text
             lastReplyTime = TimeText.hhmm(fromISO: last.ts)
@@ -858,7 +864,12 @@ final class AppModel: ObservableObject {
             lastReply = nil
             lastReplyTime = nil
         }
-        refreshNarrative()
+        // 设置窗开关也要读到最新 `meta.lookback`（轻量投影查询），但全量折叠事流 / 承诺墙 /
+        // 朋友抽屉只在叙事层打开时才算（长对话时每次刷新重读全账本 + build 是纯浪费）。
+        lookbackConfig = LookbackConfig.load(projector: session.projector)
+        if narrativeOpen {
+            refreshNarrative(events: feedEvents)
+        }
         refreshReconcileSummary()
     }
 
@@ -876,7 +887,7 @@ final class AppModel: ObservableObject {
     func openNarrative() {
         narrativeOpen = true
         narrativeNotice = nil
-        refreshNarrative()
+        refreshNarrative(events: feedEvents)
     }
 
     /// ESC / 面板缩回：回到对话层（不收起面板由调用方决定）。
@@ -904,15 +915,18 @@ final class AppModel: ObservableObject {
             let summary = await scheduler.reconcileSummary
             guard let self, self.reconcileSummary != summary else { return }
             self.reconcileSummary = summary
-            self.refreshNarrative()
+            if self.narrativeOpen {
+                self.refreshNarrative(events: self.feedEvents)
+            }
         }
     }
 
     /// 从账本 + 投影 + 侧账现读四段读模型（不写任何东西）。
-    private func refreshNarrative() {
+    /// `events` 复用 `feedEvents`（同一份 readAll），不再重复读整本账。
+    private func refreshNarrative(events: [LedgerEvent]? = nil) {
         guard let session else { return }
         let now = clock?.now() ?? Date()
-        let events = (try? session.reader.readAll()) ?? []
+        let events = events ?? feedEvents
         let ticks = TickLedger(root: session.root).read()
         narrativeEvents = events
         narrativeDays = LookbackFeed.build(
@@ -1002,7 +1016,11 @@ final class AppModel: ObservableObject {
                     config, via: session.writer, projector: session.projector
                 )
                 self.narrativeNotice = nil
-                if outcome.refresh { self.refreshFromProjection() } else { self.refreshNarrative() }
+                if outcome.refresh {
+                    self.refreshFromProjection()
+                } else if self.narrativeOpen {
+                    self.refreshNarrative(events: self.feedEvents)
+                }
             } catch {
                 self.narrativeNotice = "没存上：\(error)"
             }

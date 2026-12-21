@@ -25,6 +25,14 @@ final class ComposerBridge {
         guard let textView else { return }
         textView.window?.makeFirstResponder(textView)
     }
+
+    /// 叙事层盖住输入区时主动让出焦点（对话流常驻，不再靠视图销毁来 resign）。
+    func blur() {
+        guard let textView, let window = textView.window else { return }
+        if window.firstResponder === textView {
+            window.makeFirstResponder(nil)
+        }
+    }
 }
 
 /// 输入框 NSTextView：⌘V 先问图片粘贴（P2a §7 双路由：paste(_:) + 快捷键），无图放行文本粘贴；
