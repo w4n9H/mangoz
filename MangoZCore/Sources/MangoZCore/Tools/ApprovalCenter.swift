@@ -128,6 +128,9 @@ public actor ApprovalCenter {
             originSeq: current.requestedSeq
         )
         try projector.apply(event)
+        _ = try await appendConfirmRejectIfNeeded(
+            for: current, reason: "user_rejected", source: .user
+        )
         return try approval(id: approvalID) ?? current
     }
 
@@ -166,6 +169,9 @@ public actor ApprovalCenter {
             originSeq: current.requestedSeq
         )
         try projector.apply(event)
+        _ = try await appendConfirmRejectIfNeeded(
+            for: current, reason: "expired", source: .system
+        )
         return try approval(id: approvalID) ?? current
     }
 
@@ -182,8 +188,37 @@ public actor ApprovalCenter {
             )
             try projector.apply(event)
             written.append(event)
+            if let rejectEvent = try await appendConfirmRejectIfNeeded(
+                for: current, reason: "expired", source: .system
+            ) {
+                written.append(rejectEvent)
+            }
         }
         return written
+    }
+
+    /// 确认型修订工具（`prospective.add` / `relationship.propose` / `user_model.propose`）的卡被拒 / 过期时，
+    /// 补写 `growth(reject, proposal_id: gp_<callSeq>, args/evidence 从首次 propose 复制, source: .user/.system)`；
+    /// 非修订工具 / 找不到 propose → 不写（返回 nil）。
+    private func appendConfirmRejectIfNeeded(
+        for row: ProjectedApproval, reason: String, source: EventSource
+    ) async throws -> LedgerEvent? {
+        guard GrowthGate.confirmToolNames.contains(row.tool) else { return nil }
+        let proposalID = GrowthGate.proposalID(callSeq: row.callSeq)
+        let events = try reader.readAll()
+        guard let proposeEvent = events.last(where: { event in
+            guard event.type == .growth else { return false }
+            let payload = GrowthPayload(json: event.payload)
+            return payload.op == "propose" && payload.proposalID == proposalID
+        }) else { return nil }
+        let propose = GrowthPayload(json: proposeEvent.payload)
+        let rejectEvent = try await writer.appendGrowth(
+            op: "reject", tool: row.tool, proposalID: proposalID,
+            args: propose.args, evidence: propose.evidence,
+            reason: reason, source: source
+        )
+        try projector.apply(rejectEvent)
+        return rejectEvent
     }
 
     /// 进程内周期扫描（默认 60 s 一次）；不调用则只有启动 / 重建时补过期。

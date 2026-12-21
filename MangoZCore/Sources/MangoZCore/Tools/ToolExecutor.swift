@@ -74,6 +74,8 @@ struct ToolOutcome {
 public final class ToolExecutor: ToolRunning, Sendable {
     /// 单条 `tool_result.content` 上限（字符，P3.4）：超了截断带 `…（截断，原长 N 字）`；账本 / 上下文都是这份。
     public static let maxResultChars = 4_000
+    /// `skill.load` 的正文上限（P6.3）：不套 4k 通用截断，放宽到 16k 字。
+    public static let maxSkillLoadChars = 16_000
     public static let truncationMarkerPrefix = "…（截断，原长 "
     private let writer: LedgerWriter
     private let reader: LedgerReader
@@ -381,8 +383,10 @@ public final class ToolExecutor: ToolRunning, Sendable {
         outcome: ToolOutcome
     ) async throws -> ToolExecution {
         let durationMS = max(0, Int(clock.now().timeIntervalSince(started) * 1000))
-        // P3.4：单条结果截断 ≤ 4k 字；账本与进上下文的都是这份截断后的文本
-        let content = Self.truncateResult(outcome.content)
+        // P3.4：单条结果截断 ≤ 4k 字；P6.3：`skill.load` 放宽到 16k
+        let content = tool == "skill.load"
+            ? Self.truncateResult(outcome.content, limit: Self.maxSkillLoadChars)
+            : Self.truncateResult(outcome.content)
         let payload = ToolResultPayload(
             callID: callID, tool: tool, status: outcome.status,
             content: content, summary: outcome.summary, durationMS: durationMS,
@@ -467,7 +471,31 @@ public final class ToolExecutor: ToolRunning, Sendable {
         approvalID: String? = nil,
         approvalSeq: Int64? = nil
     ) async throws -> ToolOutcome {
+        // P6.3 冻结门：除 growth.freeze 外的 6 个修订工具在冻结期一律拒绝（不校验、不落提案、不出卡）
+        if GrowthGate.revisionToolNames.contains(tool), tool != "growth.freeze" {
+            let events = try reader.readAll()
+            if let error = GrowthGate.freezeError(events: events, tool: tool, args: args) {
+                return Self.revisionOutcome(for: error)
+            }
+        }
         switch tool {
+        case "skill.load":
+            return try performSkillLoad(args)
+        case "style.note", "procedural.learn":
+            return try await performAutoRevision(
+                tool: tool, args: args, callID: callID, callSeq: callSeq, turn: turn
+            )
+        case "question.ask":
+            return try await performQuestionAsk(
+                args: args, callID: callID, callSeq: callSeq
+            )
+        case "prospective.add", "relationship.propose", "user_model.propose":
+            return try await performConfirmRevision(
+                tool: tool, args: args, callID: callID, callSeq: callSeq,
+                approved: approved, approvalID: approvalID
+            )
+        case "growth.freeze":
+            return try await performGrowthFreeze(args)
         case "glob":
             return try performGlob(args)
         case "grep":
@@ -1154,6 +1182,323 @@ public final class ToolExecutor: ToolRunning, Sendable {
         return ToolOutcome(
             status: .error, errorKind: .toolFailed,
             message: "任务不在了（可能已结束或重启过）：\(id)"
+        )
+    }
+
+    // MARK: - P6.3 技能 / 修订工具
+
+    private static func latestUserSeq(_ events: [LedgerEvent]) -> Int64? {
+        events.filter { $0.type == .userMessage }.map(\.seq).max()
+    }
+
+    private static func revisionOutcome(for error: GrowthGateError) -> ToolOutcome {
+        switch error {
+        case .noEvidence:
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "至少给一条证据 seq")
+        case .evidenceNotFound(let seq):
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "证据 seq \(seq) 不存在"
+            )
+        case .evidenceIsOwnWords(let seq):
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "证据 seq \(seq) 是自己的话，不能当证据"
+            )
+        case .invalidArgs(let message):
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: message)
+        case .frozen:
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "成长已冻结：先解冻才能修订（growth.freeze false）"
+            )
+        case .budgetExhausted:
+            return ToolOutcome(
+                status: .error, errorKind: .budgetExceeded,
+                message: "这周的自动修订用完了（最多 3 条 / ISO 周）"
+            )
+        case .notProposed:
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed, message: "没有对应的待审提案"
+            )
+        case .alreadyDecided(let id):
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed, message: "提案 \(id) 已经决定了"
+            )
+        }
+    }
+
+    private static func revisionAppliedSummary(tool: String, args: JSONValue) -> String {
+        switch tool {
+        case "style.note":
+            return "记下一条默契：\(args.string("trait"))"
+        case "procedural.learn":
+            return "学到一个做法：\(args.string("name"))"
+        case "prospective.add":
+            return "记住承诺：\(args.string("title"))"
+        case "relationship.propose":
+            return "记住关系：\(args.string("name"))"
+        case "user_model.propose":
+            return "记下关于你：\(args.string("topic"))"
+        default:
+            return tool
+        }
+    }
+
+    private static func confirmPreview(
+        tool: String, args: JSONValue, evidence: [Int64]
+    ) -> ApprovalPreview {
+        switch tool {
+        case "prospective.add":
+            let title = args.string("title")
+            let due = args.string("due_at")
+            let expire = args.string("expire_at")
+            return ApprovalPreview(
+                title: "我想记住这个承诺：\(title)",
+                lines: ["时间：\(due)", "到期作废：\(expire)"],
+                effect: "write",
+                note: "确认后不衰减、到期触发；30 分钟不点默认拒"
+            )
+        case "relationship.propose":
+            let name = args.string("name")
+            let rel = args.string("rel")
+            let rawPrivacy = args.string("privacy")
+            let privacy = rawPrivacy.isEmpty ? "normal" : rawPrivacy
+            return ApprovalPreview(
+                title: "我想记住我们之间：\(rel)",
+                lines: ["称呼：\(name)", "隐私：\(privacy)"],
+                effect: "write",
+                note: "确认后不衰减、到期触发；30 分钟不点默认拒"
+            )
+        case "user_model.propose":
+            let topic = args.string("topic")
+            let statement = args.string("statement")
+            let evidenceText = evidence.map { "seq \($0)" }.joined(separator: "、")
+            return ApprovalPreview(
+                title: "我想记下关于你的：\(topic)",
+                lines: [statement, "证据：\(evidenceText)"],
+                effect: "write",
+                note: "确认后记为事实；推断不会自动升格，除非你明说；30 分钟不点默认拒"
+            )
+        default:
+            return ApprovalPreview(
+                title: tool, lines: [], effect: "write", note: "30 分钟不点默认拒"
+            )
+        }
+    }
+
+    /// `skill.load`：按名字读 `<home>/skills/<name>/SKILL.md`；正文原样交给落账（16k 截断在 `record`），
+    /// 进上下文包 `<untrusted source="skill:<name>">`。
+    private func performSkillLoad(_ args: JSONValue) throws -> ToolOutcome {
+        let name = args.string("name")
+        let asciiAllowed = name.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+                || scalar == "-" || scalar == "_" || scalar == "."
+        }
+        guard !name.isEmpty, name.count <= 120, asciiAllowed,
+              !name.contains(".."), !name.contains("/"), !name.contains("\\") else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "没有这个技能：\(name)"
+            )
+        }
+        let path = AppPaths.skillsDirectory(root: home)
+            .appending(path: name, directoryHint: .isDirectory)
+            .appending(path: "SKILL.md")
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path.path, isDirectory: &isDir),
+              !isDir.boolValue,
+              let data = try? Data(contentsOf: path),
+              let text = String(data: data, encoding: .utf8) else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "没有这个技能：\(name)"
+            )
+        }
+        return ToolOutcome(
+            status: .ok, content: text, summary: "读了技能 \(name)",
+            untrustedSource: "skill:\(name)"
+        )
+    }
+
+    /// 自动修订（`style.note` / `procedural.learn`）：校验 → 共用 3 条/ISO 周预算 → 写 `propose` + `apply`
+    /// （超预算写 `propose` + `reject(reason:"budget")`，不生效）。
+    private func performAutoRevision(
+        tool: String, args: JSONValue, callID: String, callSeq: Int64, turn: String?
+    ) async throws -> ToolOutcome {
+        let events = try reader.readAll()
+        let evidence: [Int64]
+        if tool == "style.note" {
+            evidence = args.int64Array("evidence")
+        } else if let seq = Self.latestUserSeq(events) {
+            evidence = [seq]
+        } else {
+            evidence = []
+        }
+        if let error = GrowthGate.validateProposal(
+            tool: tool, args: args, evidence: evidence, events: events
+        ) {
+            return Self.revisionOutcome(for: error)
+        }
+        let proposalID = GrowthGate.proposalID(callSeq: callSeq)
+        let allowed: Bool
+        if GrowthGate.autoRevisionOverBudget(events: events, now: clock.now()) {
+            allowed = false
+        } else {
+            allowed = await usageMeter.tryConsume(UsageMeter.autoRevisionKind)
+        }
+        let proposeEvent = try await writer.appendGrowth(
+            op: "propose", tool: tool, proposalID: proposalID,
+            args: args, evidence: evidence, source: .assistant
+        )
+        try projector.apply(proposeEvent)
+        if !allowed {
+            let rejectEvent = try await writer.appendGrowth(
+                op: "reject", tool: tool, proposalID: proposalID,
+                args: args, evidence: evidence, reason: "budget", source: .assistant
+            )
+            try projector.apply(rejectEvent)
+            return Self.revisionOutcome(for: .budgetExhausted)
+        }
+        let applyEvent = try await writer.appendGrowth(
+            op: "apply", tool: tool, proposalID: proposalID,
+            args: args, evidence: evidence, source: .assistant
+        )
+        try projector.apply(applyEvent)
+        let summary = Self.revisionAppliedSummary(tool: tool, args: args)
+        return ToolOutcome(status: .ok, content: summary, summary: summary)
+    }
+
+    /// `question.ask`：历史同题（含 `ask`）归一化去重 → 与 `ask` 共用 ≤2 次/天预算 →
+    /// 落 `tool_result(pending_answer)` + `approval(requested, tool:"ask")`；不写 growth。
+    private func performQuestionAsk(
+        args: JSONValue, callID: String, callSeq: Int64
+    ) async throws -> ToolOutcome {
+        let question = args.string("question")
+        let events = try reader.readAll()
+        if QuestionLedger.hasAsked(question, events: events) {
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "这个问题已经问过了，不重问"
+            )
+        }
+        guard await usageMeter.tryConsume("ask") else {
+            return ToolOutcome(
+                status: .error, errorKind: .budgetExceeded,
+                message: "今天问询次数用完了（每天最多 \(UsageMeter.askDailyLimit) 次），先不问了"
+            )
+        }
+        let options = (args["options"]?.arrayValue ?? []).compactMap(\.stringValue)
+        let id = idGen.entityID(prefix: "ask_")
+        let expires = Timestamp.string(from: clock.now().addingTimeInterval(approvalTTL))
+        let preview = ApprovalPreview(
+            title: question,
+            lines: options,
+            effect: "ask",
+            note: "30 分钟不答就算过期，不重问"
+        )
+        let approval = ApprovalPayload(
+            id: id, callID: callID, callSeq: callSeq, tool: "ask",
+            preview: preview, status: .requested, expiresAt: expires
+        )
+        return ToolOutcome(
+            status: .pendingAnswer, content: "", summary: question,
+            message: "等你回答：\(question)", approvalID: id, approval: approval
+        )
+    }
+
+    /// 确认型修订工具（`prospective.add` / `relationship.propose` / `user_model.propose`）：
+    /// 未批准 → 24h 拒绝记忆 → 校验证据 → 写 `growth(propose)` + 出确认卡；
+    /// 批准后回放（`approved == true`）→ 写 `growth(apply)` + 回执（冻结门已在外层拦）。
+    private func performConfirmRevision(
+        tool: String, args: JSONValue, callID: String, callSeq: Int64,
+        approved: Bool, approvalID: String?
+    ) async throws -> ToolOutcome {
+        if approved {
+            return try await applyConfirmRevision(tool: tool, args: args, approvalID: approvalID)
+        }
+        if (try? await approvals.recentlyRejected(tool: tool, arguments: args)) == true {
+            return ToolOutcome(
+                status: .denied,
+                message: "这个动作 24 小时内被拒过，不重复问；换个做法或先问我"
+            )
+        }
+        let events = try reader.readAll()
+        let evidence: [Int64]
+        if tool == "user_model.propose" {
+            evidence = args.int64Array("evidence")
+        } else if let seq = Self.latestUserSeq(events) {
+            evidence = [seq]
+        } else {
+            evidence = []
+        }
+        if let error = GrowthGate.validateProposal(
+            tool: tool, args: args, evidence: evidence, events: events
+        ) {
+            return Self.revisionOutcome(for: error)
+        }
+        let proposalID = GrowthGate.proposalID(callSeq: callSeq)
+        let proposeEvent = try await writer.appendGrowth(
+            op: "propose", tool: tool, proposalID: proposalID,
+            args: args, evidence: evidence, source: .assistant
+        )
+        try projector.apply(proposeEvent)
+        let preview = Self.confirmPreview(tool: tool, args: args, evidence: evidence)
+        let id = idGen.entityID(prefix: "appr_")
+        let expires = Timestamp.string(from: clock.now().addingTimeInterval(approvalTTL))
+        let approval = ApprovalPayload(
+            id: id, callID: callID, callSeq: callSeq, tool: tool,
+            preview: preview, status: .requested, expiresAt: expires
+        )
+        return ToolOutcome(
+            status: .pendingApproval, content: "", summary: preview.title,
+            message: "等你确认：\(preview.title)", approvalID: id, approval: approval
+        )
+    }
+
+    private func applyConfirmRevision(
+        tool: String, args: JSONValue, approvalID: String?
+    ) async throws -> ToolOutcome {
+        guard let approvalID,
+              let row = try projector.approvals().first(where: { $0.id == approvalID }) else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed, message: "找不到要执行的确认卡"
+            )
+        }
+        let proposalID = GrowthGate.proposalID(callSeq: row.callSeq)
+        let proposal = try projector.growthProposal(id: proposalID)
+        let evidence = proposal?.evidence ?? args.int64Array("evidence")
+        let applyEvent = try await writer.appendGrowth(
+            op: "apply", tool: tool, proposalID: proposalID,
+            args: args, evidence: evidence, source: .user
+        )
+        try projector.apply(applyEvent)
+        let summary = Self.revisionAppliedSummary(tool: tool, args: args)
+        return ToolOutcome(status: .ok, content: summary, summary: summary)
+    }
+
+    /// `growth.freeze`：状态翻转才写 `growth(freeze|unfreeze)`；同状态幂等零写入。
+    private func performGrowthFreeze(_ args: JSONValue) async throws -> ToolOutcome {
+        let frozen = args.bool("frozen")
+        let events = try reader.readAll()
+        let current = RevisionState.isFrozen(events: events)
+        let meta: JSONValue = .object(["frozen": .bool(frozen)])
+        if current == frozen {
+            let text = frozen ? "成长已冻结" : "成长未冻结"
+            return ToolOutcome(status: .ok, content: text, summary: text, meta: meta)
+        }
+        let event = try await writer.appendGrowth(
+            op: frozen ? "freeze" : "unfreeze", tool: "growth.freeze",
+            args: args, source: .assistant
+        )
+        try projector.apply(event)
+        let summary = frozen ? "冻结成长" : "解冻成长"
+        return ToolOutcome(
+            status: .ok,
+            content: frozen ? "已冻结成长：先停在当前版本" : "已解冻成长：修订恢复",
+            summary: summary,
+            meta: meta
         )
     }
 

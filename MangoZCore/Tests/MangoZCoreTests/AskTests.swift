@@ -263,6 +263,42 @@ final class AskTests: XCTestCase {
         XCTAssertEqual(try projector.approvals().count, 3)
     }
 
+    // MARK: - 与 question.ask 共用预算
+
+    func testAskSharesDailyBudgetWithQuestionAskAndHydrateDoesNotReset() async throws {
+        let first = try await executor.execute(
+            callID: "c1", tool: "ask", arguments: Self.askArgs("先问一个？"), turn: "t_0001"
+        )
+        XCTAssertEqual(first.status, .pendingAnswer)
+        let second = try await executor.execute(
+            callID: "c2", tool: "question.ask",
+            arguments: .object(["question": .string("再问一个？")]), turn: "t_0002"
+        )
+        XCTAssertEqual(second.status, .pendingAnswer, "\(second.message ?? "")")
+        let third = try await executor.execute(
+            callID: "c3", tool: "question.ask",
+            arguments: .object(["question": .string("第三个？")]), turn: "t_0003"
+        )
+        XCTAssertEqual(third.status, .error)
+        XCTAssertEqual(third.errorKind, .budgetExceeded)
+        XCTAssertTrue(third.message?.contains("每天最多 2 次") ?? false, third.message ?? "")
+        XCTAssertEqual(try projector.approvals().count, 2)
+
+        let all = try events()
+        let todayCount = QuestionLedger.askedTodayCount(events: all, now: clock.now())
+        XCTAssertEqual(todayCount, 2)
+        let used = await meter.used("ask")
+        XCTAssertEqual(used, 2)
+
+        // 重启模拟：新 meter 按账本回填后预算不重置
+        let restarted = UsageMeter(clock: clock)
+        await restarted.hydrate(kind: "ask", used: todayCount)
+        let remaining = await restarted.remaining("ask")
+        XCTAssertEqual(remaining, 0)
+        let blocked = await restarted.tryConsume("ask")
+        XCTAssertFalse(blocked)
+    }
+
     // MARK: - 过期
 
     func testExpiredAskIsNotAnsweredAndSameQuestionNotReasked() async throws {

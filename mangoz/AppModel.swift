@@ -486,31 +486,50 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 启动从主账回填当日 P4 预算（`self_wake` / 主动开口 / 清晨简报），重启不重置。
+    /// 启动从主账回填当日 P4 预算（`self_wake` / 主动开口 / 清晨简报）与 P6 预算（`ask` / `auto_revision`），重启不重置。
     private func hydrateUsageMeter(_ meter: UsageMeter, events: [LedgerEvent], now: Date) async {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         var selfWake = 0
         var proactive = 0
         var brief = 0
+        var ask = 0
+        var autoRevision = 0
+        let week = ISOWeek.window(containing: now, timeZone: .current)
         for event in events {
-            guard let ts = Timestamp.parse(event.ts),
-                  calendar.isDate(ts, inSameDayAs: now) else { continue }
-            if event.type == .wake {
-                if WakePayload(json: event.payload).op == "schedule" { selfWake += 1 }
-            } else if event.type == .assistantMessage {
-                let kind = AssistantMessagePayload(json: event.payload).kind
-                if kind == "proactive" {
-                    proactive += 1
-                } else if kind == "brief" {
-                    proactive += 1
-                    brief += 1
+            guard let ts = Timestamp.parse(event.ts) else { continue }
+            if calendar.isDate(ts, inSameDayAs: now) {
+                if event.type == .wake {
+                    if WakePayload(json: event.payload).op == "schedule" { selfWake += 1 }
+                } else if event.type == .assistantMessage {
+                    let kind = AssistantMessagePayload(json: event.payload).kind
+                    if kind == "proactive" {
+                        proactive += 1
+                    } else if kind == "brief" {
+                        proactive += 1
+                        brief += 1
+                    }
+                } else if event.type == .approval {
+                    let payload = ApprovalPayload(json: event.payload)
+                    if payload.tool == QuestionLedger.askTool, payload.status == .requested {
+                        ask += 1
+                    }
+                }
+            }
+            if event.type == .growth, ts >= week.start, ts < week.end {
+                let payload = GrowthPayload(json: event.payload)
+                if payload.op == "apply", GrowthGate.autoRevisionToolNames.contains(payload.tool) {
+                    autoRevision += 1
                 }
             }
         }
         if selfWake > 0 { await meter.hydrate(kind: "self_wake", used: selfWake) }
         if proactive > 0 { await meter.hydrate(kind: "proactive_speak", used: proactive) }
         if brief > 0 { await meter.hydrate(kind: "morning_brief", used: brief) }
+        if ask > 0 { await meter.hydrate(kind: "ask", used: ask) }
+        if autoRevision > 0 {
+            await meter.hydrate(kind: UsageMeter.autoRevisionKind, used: autoRevision)
+        }
     }
 
     /// 正常退出：停定时器、追加 system(stop)、关库、放锁。

@@ -444,4 +444,178 @@ final class ApprovalTests: XCTestCase {
             "工具结果已落账（带回执）"
         )
     }
+
+    // MARK: - P6.3 修订工具确认卡与 growth(reject)
+
+    private static func prospectiveArgs(title: String) -> JSONValue {
+        .object([
+            "kind": .string("promise"),
+            "title": .string(title),
+        ])
+    }
+
+    func testRejectAndExpireNonRevisionToolsWriteNoGrowth() async throws {
+        let first = try await executor.execute(
+            callID: "c1", tool: "write", arguments: Self.outArgs, turn: "t_0001"
+        )
+        XCTAssertEqual(first.status, .pendingApproval)
+        let writeID = try XCTUnwrap(first.approvalID)
+        _ = try await center.reject(writeID)
+        XCTAssertTrue(try events().filter { $0.type == .growth }.isEmpty, "非修订工具拒绝不写 growth")
+
+        let second = try await executor.execute(
+            callID: "c2", tool: "trash",
+            arguments: .object(["path": .string("flash.txt")]), turn: "t_0002"
+        )
+        XCTAssertEqual(second.status, .pendingApproval)
+        clock.advance(31 * 60)
+        let filled = try await center.reconcileExpired()
+        XCTAssertEqual(filled.count, 1, "非修订工具过期只写 approval(expired)")
+        XCTAssertTrue(try events().filter { $0.type == .growth }.isEmpty, "非修订工具过期不写 growth")
+    }
+
+    func testConfirmRevisionApprovalWritesGrowthApplyAndReceipt() async throws {
+        let model = ApprovalMockModel { _, index in
+            if index == 0 {
+                return ModelResponse(
+                    text: "", finishReason: "tool_calls",
+                    usage: TokenUsage(prompt: 10, completion: 5),
+                    toolCalls: [Self.toolCall("c1", "prospective.add", Self.prospectiveArgs(title: "周五交房租"))]
+                )
+            }
+            return ModelResponse(text: "记下了。", usage: TokenUsage(prompt: 20, completion: 4))
+        }
+        let runtime = makeRuntime(model: model)
+        let first = try await runtime.send("周五提醒我交房租")
+        let approvalID = try XCTUnwrap(first.pendingApprovalID)
+        let firstRequest = try XCTUnwrap(model.requests.first)
+        XCTAssertTrue(firstRequest.tools.contains { $0.objectValue?["function"]?.objectValue?["name"]?.stringValue == "prospective.add" })
+        let pending = try XCTUnwrap(try events().first { event in
+            event.type == .approval && ApprovalPayload(json: event.payload).status == .requested
+        })
+        let requested = ApprovalPayload(json: pending.payload)
+        let proposalID = "gp_\(requested.callSeq)"
+        let proposal = try XCTUnwrap(try projector.growthProposal(id: proposalID))
+        XCTAssertEqual(proposal.status, "proposed")
+        XCTAssertEqual(proposal.tool, "prospective.add")
+        XCTAssertEqual(proposal.evidence, [1])
+
+        let approved = try await center.approve(approvalID)
+        XCTAssertEqual(approved.status, "approved")
+        let ran = try await runtime.runApproved(approvalID: approvalID)
+        let result = try XCTUnwrap(ran)
+        XCTAssertEqual(result.reply, "记下了。")
+
+        let all = try events()
+        let applies = all.filter {
+            $0.type == .growth && GrowthPayload(json: $0.payload).op == "apply"
+                && GrowthPayload(json: $0.payload).proposalID == proposalID
+        }
+        XCTAssertEqual(applies.count, 1)
+        let apply = GrowthPayload(json: applies[0].payload)
+        XCTAssertEqual(apply.tool, "prospective.add")
+        XCTAssertEqual(apply.args, Self.prospectiveArgs(title: "周五交房租"))
+        XCTAssertEqual(apply.evidence, [1])
+        XCTAssertEqual(applies[0].source, .user)
+
+        let ok = try XCTUnwrap(all.last {
+            $0.type == .toolResult && ToolResultPayload(json: $0.payload).approval == approvalID
+        })
+        let okPayload = ToolResultPayload(json: ok.payload)
+        XCTAssertEqual(okPayload.status, .ok)
+        XCTAssertEqual(okPayload.receiptID, "rcpt_" + approvalID)
+        XCTAssertEqual(okPayload.summary, "记住承诺：周五交房租")
+        XCTAssertEqual(try projector.growthProposal(id: proposalID)?.status, "accepted")
+        let row = try XCTUnwrap(try projector.prospects().first)
+        XCTAssertEqual(row.id, "p_\(applies[0].seq)")
+        XCTAssertEqual(row.title, "周五交房租")
+        let executed = try await center.hasExecuted(approvalID: approvalID)
+        XCTAssertTrue(executed)
+
+        // 再次 runApproved 不再执行、不再写 apply
+        let replay = try await runtime.runApproved(approvalID: approvalID)
+        XCTAssertNil(replay)
+        XCTAssertEqual(try events().filter {
+            $0.type == .growth && GrowthPayload(json: $0.payload).op == "apply"
+        }.count, 1)
+    }
+
+    func testConfirmRevisionRejectWritesGrowthRejectOnceAndNotExecuted() async throws {
+        let model = ApprovalMockModel { _, index in
+            if index == 0 {
+                return ModelResponse(
+                    text: "", finishReason: "tool_calls",
+                    usage: TokenUsage(prompt: 10, completion: 5),
+                    toolCalls: [Self.toolCall("c1", "prospective.add", Self.prospectiveArgs(title: "周六交房租"))]
+                )
+            }
+            return ModelResponse(text: "不该到这")
+        }
+        let runtime = makeRuntime(model: model)
+        let first = try await runtime.send("周六提醒我交房租")
+        let approvalID = try XCTUnwrap(first.pendingApprovalID)
+        let requested = try XCTUnwrap(try events().first { event in
+            event.type == .approval && ApprovalPayload(json: event.payload).status == .requested
+        })
+        let callSeq = ApprovalPayload(json: requested.payload).callSeq
+        let proposalID = "gp_\(callSeq)"
+
+        let rejected = try await center.reject(approvalID)
+        XCTAssertEqual(rejected.status, "rejected")
+        let rejects = try events().filter {
+            $0.type == .growth && GrowthPayload(json: $0.payload).op == "reject"
+                && GrowthPayload(json: $0.payload).proposalID == proposalID
+        }
+        XCTAssertEqual(rejects.count, 1)
+        let rejectPayload = GrowthPayload(json: rejects[0].payload)
+        XCTAssertEqual(rejectPayload.tool, "prospective.add")
+        XCTAssertEqual(rejectPayload.reason, "user_rejected")
+        XCTAssertEqual(rejectPayload.args, Self.prospectiveArgs(title: "周六交房租"))
+        XCTAssertEqual(rejectPayload.evidence, [1])
+        XCTAssertEqual(rejects[0].source, .user)
+        XCTAssertEqual(try projector.growthProposal(id: proposalID)?.status, "rejected")
+        XCTAssertTrue(try projector.prospects().isEmpty, "拒绝不落承诺")
+        XCTAssertEqual(try events().filter { $0.type == .toolResult && ToolResultPayload(json: $0.payload).status == .ok }.count, 0)
+
+        // 幂等：再拒绝不重复写 growth(reject)
+        _ = try await center.reject(approvalID)
+        XCTAssertEqual(try events().filter { $0.type == .growth && GrowthPayload(json: $0.payload).op == "reject" }.count, 1)
+    }
+
+    func testConfirmRevisionExpiredWritesGrowthRejectExpired() async throws {
+        let model = ApprovalMockModel { _, index in
+            if index == 0 {
+                return ModelResponse(
+                    text: "", finishReason: "tool_calls",
+                    usage: TokenUsage(prompt: 10, completion: 5),
+                    toolCalls: [Self.toolCall("c1", "relationship.propose", .object([
+                        "name": .string("阿哲"), "rel": .string("朋友"),
+                    ]))]
+                )
+            }
+            return ModelResponse(text: "不该到这")
+        }
+        let runtime = makeRuntime(model: model)
+        let first = try await runtime.send("记住我朋友阿哲")
+        let approvalID = try XCTUnwrap(first.pendingApprovalID)
+        let requested = try XCTUnwrap(try events().first { event in
+            event.type == .approval && ApprovalPayload(json: event.payload).status == .requested
+        })
+        let callSeq = ApprovalPayload(json: requested.payload).callSeq
+        let proposalID = "gp_\(callSeq)"
+
+        clock.advance(31 * 60)
+        let filled = try await center.reconcileExpired()
+        XCTAssertEqual(filled.map(\.type), [.approval, .growth])
+        let rejectEvent = try XCTUnwrap(filled.last)
+        let rejectPayload = GrowthPayload(json: rejectEvent.payload)
+        XCTAssertEqual(rejectPayload.op, "reject")
+        XCTAssertEqual(rejectPayload.tool, "relationship.propose")
+        XCTAssertEqual(rejectPayload.proposalID, proposalID)
+        XCTAssertEqual(rejectPayload.reason, "expired")
+        XCTAssertEqual(rejectEvent.source, .system)
+        XCTAssertEqual(try projector.growthProposal(id: proposalID)?.status, "expired")
+        XCTAssertTrue(try projector.people().isEmpty, "过期不落关系")
+        XCTAssertEqual(try events().filter { $0.type == .growth }.count, 2, "propose + reject")
+    }
 }

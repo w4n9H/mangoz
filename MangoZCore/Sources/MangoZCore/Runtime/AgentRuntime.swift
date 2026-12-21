@@ -378,7 +378,7 @@ public actor AgentRuntime: WakeRunning {
 
         // 2. 当轮工具表（回合开始取一次，loop 每步同一份；中途改 key 从下一回合生效）
         let webEnabled = deepSeekKeyProvider() != nil
-        let specs = ToolRegistry.requestSpecs(webEnabled: webEnabled)
+        let specs = ToolRegistry.userTurnSpecs(webEnabled: webEnabled)
         let toolWires = specs.map(\.wire)
         let toolsContext = ToolsContext(
             conventions: ToolRegistry.conventions(webEnabled: webEnabled),
@@ -712,7 +712,7 @@ public actor AgentRuntime: WakeRunning {
             requestID: route.model, thinking: route.thinking, sampling: sampling
         )
         let webEnabled = deepSeekKeyProvider() != nil
-        let toolWires = ToolRegistry.requestSpecs(webEnabled: webEnabled).map(\.wire)
+        let toolWires = ToolRegistry.userTurnSpecs(webEnabled: webEnabled).map(\.wire)
         let toolsContext = ToolsContext(
             conventions: ToolRegistry.conventions(webEnabled: webEnabled),
             digest: ToolRegistry.digest(webEnabled: webEnabled)

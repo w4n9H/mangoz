@@ -38,6 +38,47 @@ final class UsageMeterTests: XCTestCase {
         return components.date!
     }
 
+    func testAutoRevisionPolicyIsThreePerISOWeek() async {
+        XCTAssertEqual(UsageMeter.autoRevisionPolicy, UsagePolicy(limit: 3, period: .week))
+        // 2026-12-16 周三（ISO 2026-W51）
+        let clock = UsageTestClock(date(year: 2026, month: 12, day: 16, hour: 12, minute: 0))
+        let meter = UsageMeter(clock: clock, timeZone: timeZone)
+        let policy = await meter.policy(for: "auto_revision")
+        XCTAssertEqual(policy, UsagePolicy(limit: 3, period: .week))
+        let remaining0 = await meter.remaining("auto_revision")
+        XCTAssertEqual(remaining0, 3)
+        for _ in 0..<3 {
+            let ok = await meter.tryConsume("auto_revision")
+            XCTAssertTrue(ok)
+        }
+        let used = await meter.used("auto_revision")
+        XCTAssertEqual(used, 3)
+        let fourth = await meter.tryConsume("auto_revision")
+        XCTAssertFalse(fourth, "第 4 条自动修订超周预算")
+        let remaining = await meter.remaining("auto_revision")
+        XCTAssertEqual(remaining, 0)
+
+        // 同一 ISO 周跨到周一前仍受上限
+        clock.advance(4 * 24 * 3600) // 2026-12-20 周日 12:00
+        let stillBlocked = await meter.tryConsume("auto_revision")
+        XCTAssertFalse(stillBlocked)
+
+        // 下一 ISO 周（周一 12:00）重置
+        clock.advance(24 * 3600)
+        let resetRemaining = await meter.remaining("auto_revision")
+        XCTAssertEqual(resetRemaining, 3)
+        let nextWeek = await meter.tryConsume("auto_revision")
+        XCTAssertTrue(nextWeek)
+
+        // 回填：重启后不重置
+        let restarted = UsageMeter(clock: clock, timeZone: timeZone)
+        await restarted.hydrate(kind: "auto_revision", used: 3)
+        let restartedRemaining = await restarted.remaining("auto_revision")
+        XCTAssertEqual(restartedRemaining, 0)
+        let blockedAfterHydrate = await restarted.tryConsume("auto_revision")
+        XCTAssertFalse(blockedAfterHydrate)
+    }
+
     func testDefaultAskPolicyIsTwoPerDay() async {
         let meter = UsageMeter()
         let policy = await meter.policy(for: "ask")

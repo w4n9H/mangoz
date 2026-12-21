@@ -43,6 +43,11 @@ public enum AppPaths {
         root.appending(path: "blobs", directoryHint: .isDirectory)
     }
 
+    /// `skills/`：本机技能目录（P6.3：`skills/<name>/SKILL.md`，UTF-8 单文件；只读，不做安装 UI）。
+    public static func skillsDirectory(root: URL) -> URL {
+        root.appending(path: "skills", directoryHint: .isDirectory)
+    }
+
     /// `cache/speech/`：语音临时录音（识别成功即删 / 启动清理；永不进账本）。
     public static func speechCacheDirectory(root: URL) -> URL {
         cacheDirectory(root: root).appending(path: "speech", directoryHint: .isDirectory)

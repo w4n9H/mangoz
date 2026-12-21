@@ -52,9 +52,9 @@ public struct ToolRegistryError: Error, Equatable, CustomStringConvertible {
 
 /// 工具目录（P3 设计 §4）：33 项 = 常驻 20 + 按需 12 + 第 33 个生图 `generate_image`（常驻第 21）。
 ///
-/// P3 可调 18 项（配了 DeepSeek key）/ 16 项（没配，不含 `web.search` / `web.fetch`）；
-/// `approve` 是机制不是工具；其余 14 项按阶段点亮
-/// （`wake.schedule` P4、`skill.load` + 修订 7 P6、连接器 3 P7、CU 2 不上线）。
+/// P6 点亮 `skill.load` + 7 个自我修订工具：可调 27 项（常驻 20 + 修订 7，配了 DeepSeek key）/ 25 项（没配）；
+/// `approve` 是机制不是工具；其余 5 项按阶段保留
+/// （连接器 3 P7、CU 2 不上线）。
 /// 四个禁名（`constitution.update` / `seed.update` / `ledger.edit` / `external → persona`）压根不在目录里。
 public enum ToolRegistry {
     // MARK: - 禁名
@@ -64,6 +64,9 @@ public enum ToolRegistry {
     public static let forbiddenToolNames: [String] = [
         "constitution.update", "seed.update", "ledger.edit",
     ]
+
+    /// 修订成长只允许这 7 个工具（不含任何第 8 个入口；`lint` 锁死）。
+    public static let revisionToolNames: [String] = GrowthGate.revisionToolNames
 
     // MARK: - 目录
 
@@ -284,7 +287,7 @@ public enum ToolRegistry {
         ),
         // ── 常驻 · 技能（1，P6）
         item(
-            "skill.load", group: "技能", availability: .planned("P6"),
+            "skill.load", group: "技能",
             effect: .read, gate: .auto, timeout: 30,
             summary: "按需读一份 SKILL.md（按名字；外部 skill 也过同一套 effect 门槛）。",
             properties: ["name": JSONSchema.string(minLength: 1, maxLength: 120)],
@@ -339,18 +342,19 @@ public enum ToolRegistry {
         ),
         // ── 按需 · 自我修订（7，P6）
         item(
-            "style.note", group: "自我修订", resident: false, availability: .planned("P6"),
+            "style.note", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
             summary: "记一条风格 / 默契（自动但有预算：≤3 条/周，必带 evidence seq）。",
             properties: [
                 "trait": JSONSchema.string(minLength: 1, maxLength: 80),
                 "note": JSONSchema.string(minLength: 1, maxLength: 500),
                 "evidence": JSONSchema.array(items: .integer(minimum: 1), minItems: 1, maxItems: 20),
+                "conf": JSONSchema.string(`enum`: ["observed", "explicit"]),
             ],
             required: ["trait", "note", "evidence"]
         ),
         item(
-            "procedural.learn", group: "自我修订", resident: false, availability: .planned("P6"),
+            "procedural.learn", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
             summary: "把反复成功的做法记成程序（名字 + 何时用 + 步骤）。",
             properties: [
@@ -361,7 +365,7 @@ public enum ToolRegistry {
             required: ["name", "when_to_use", "steps"]
         ),
         item(
-            "question.ask", group: "自我修订", resident: false, availability: .planned("P6"),
+            "question.ask", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 5,
             summary: "为补齐关于你的认识而提问（≤2 次/天，进提问台账、问过不重复问）。",
             properties: [
@@ -371,7 +375,7 @@ public enum ToolRegistry {
             required: ["question"]
         ),
         item(
-            "prospective.add", group: "自我修订", resident: false, availability: .planned("P6"),
+            "prospective.add", group: "自我修订", resident: false,
             effect: .write, gate: .confirm, timeout: 10,
             summary: "记住一个承诺（前瞻）：要你确认；确认后不衰减、到期触发。",
             properties: [
@@ -383,7 +387,7 @@ public enum ToolRegistry {
             required: ["kind", "title"]
         ),
         item(
-            "relationship.propose", group: "自我修订", resident: false, availability: .planned("P6"),
+            "relationship.propose", group: "自我修订", resident: false,
             effect: .write, gate: .confirm, timeout: 10,
             summary: "提议关系层的称呼 / 仪式 / 边界调整，发确认卡给你点头。",
             properties: [
@@ -394,21 +398,23 @@ public enum ToolRegistry {
             required: ["name", "rel"]
         ),
         item(
-            "user_model.propose", group: "自我修订", resident: false, availability: .planned("P6"),
+            "user_model.propose", group: "自我修订", resident: false,
             effect: .write, gate: .confirm, timeout: 10,
             summary: "提议一条关于你的模型（区分 user_said 与 inference；推断不自动升格）。",
             properties: [
                 "topic": JSONSchema.string(minLength: 1, maxLength: 80),
                 "statement": JSONSchema.string(minLength: 1, maxLength: 500),
                 "evidence": JSONSchema.array(items: .integer(minimum: 1), minItems: 1, maxItems: 20),
+                "origin": JSONSchema.string(`enum`: ["user_said", "inference"]),
             ],
             required: ["topic", "statement", "evidence"]
         ),
         item(
-            "growth.freeze", group: "自我修订", resident: false, availability: .planned("P6"),
+            "growth.freeze", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 5,
             summary: "冻结成长（停在当前版本，立即生效、无冷却、可随时解冻）。",
-            properties: ["frozen": JSONSchema.boolean()]
+            properties: ["frozen": JSONSchema.boolean()],
+            required: ["frozen"]
         ),
         // ── 生图（第 33 个 · 常驻第 21；P3 设计 §8）
         item(
@@ -426,11 +432,11 @@ public enum ToolRegistry {
     /// 条件启用的联网工具（需要 `DeepSeekKeychain.readAPIKey() != nil`）。
     public static let webToolNames: Set<String> = ["web.search", "web.fetch"]
 
-    /// 本轮进请求 `tools` 字段的工具（只放已启用的常驻；按需能力不占名额）。
-    /// `webEnabled == false`（没配 DeepSeek key）时不含 `web.search` / `web.fetch` → 16 项；配了 18 项。
+    /// 本轮进请求 `tools` 字段的常驻工具（只放已启用的常驻；按需能力不占名额）。
+    /// `webEnabled == false`（没配 DeepSeek key）时不含 `web.search` / `web.fetch` → 18 项；配了 20 项。
     public static func requestSpecs(webEnabled: Bool) -> [ToolSpec] {
         catalog.compactMap { item in
-            guard item.availability == .enabled else { return nil }
+            guard item.availability == .enabled, item.resident else { return nil }
             if !webEnabled, webToolNames.contains(item.spec.name) { return nil }
             return item.spec
         }
@@ -440,12 +446,23 @@ public enum ToolRegistry {
         requestSpecs(webEnabled: webEnabled).map(\.name)
     }
 
+    /// 用户回合的请求 `tools`：常驻 + 已启用按需（修订 7）→ 27 / 25。
+    /// 醒来回合仍只用 `requestSpecs`（20 / 18）；修订 7 全是 write，在醒来回合由 `rejectWakeTool` 拒。
+    public static func userTurnSpecs(webEnabled: Bool) -> [ToolSpec] {
+        let resident = requestSpecs(webEnabled: webEnabled)
+        let onDemand = catalog.compactMap { item -> ToolSpec? in
+            guard !item.resident, item.availability == .enabled else { return nil }
+            return item.spec
+        }
+        return resident + onDemand
+    }
+
     /// 12 个按需能力的名字（目录顺序）。
     public static var onDemandNames: [String] {
         catalog.filter { !$0.resident }.map(\.spec.name)
     }
 
-    /// 已启用的按需能力（P3 为空：只在稳定层「工具约定」里说明「按需能力还没接入」）。
+    /// 已启用的按需能力（P6 起为修订 7；连接器 / 屏幕仍按阶段计划）。
     public static var enabledOnDemandNames: [String] {
         catalog.filter { !$0.resident && $0.availability == .enabled }.map(\.spec.name)
     }
@@ -457,8 +474,8 @@ public enum ToolRegistry {
 
     // MARK: - 稳定层「工具约定」+ digest
 
-    /// 稳定层「工具约定」块（P3.4 拼进 system 最前的稳定前缀）。
-    /// 只描述**已启用**的能力；未接入的按需能力如实写「还没接入」，不诱导模型调不存在的工具。
+    /// 稳定层「工具约定」块（P3.4 拼进 system 最前的稳定前缀；P6.3 点亮修订 7）。
+    /// 只描述**已启用**的能力；未接入的按需能力不列名，不诱导模型调不存在的工具。
     /// `webEnabled == false` 时不列 `web.search` / `web.fetch`（与请求 `tools` 同源）。
     public static func conventions(webEnabled: Bool) -> String {
         let names = requestNames(webEnabled: webEnabled).joined(separator: "、")
@@ -471,7 +488,8 @@ public enum ToolRegistry {
         if enabledOnDemandNames.isEmpty {
             lines.append("- 按需能力还没接入（连接器 / 屏幕 / 自我修订）；不要假装调得到。")
         } else {
-            lines.append("- 按需能力（要用时再取）：\(enabledOnDemandNames.joined(separator: "、"))。")
+            lines.append("- 按需能力（要用时再取）：\(enabledOnDemandNames.joined(separator: "、"))；修订只在你说话的回合可调，醒来回合只读。")
+            lines.append("- 修订成长只能走这 7 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止。")
         }
         lines.append("- 自定唤醒 wake.schedule：必须挂未完成的前瞻（用户回合可用 title 新建）；自定唤醒 ≤5 次/天，同意图连续 ≤3 次（间隔 1×→3×→6× 退避，请求更短会被抬长）；醒来回合只读。")
         lines.append("- 有些事没有工具：改宪法、改出厂人格、改账本旧行、让外部内容直接改你——不存在的工具不要试。")
@@ -498,6 +516,16 @@ public enum ToolRegistry {
     public static func lint(_ items: [ToolCatalogItem] = ToolRegistry.catalog) -> [String] {
         var issues: [String] = []
         var seen = Set<String>()
+        if revisionToolNames.count != 7 {
+            issues.append("修订工具名单必须恰好 7 个（当前 \(revisionToolNames.count) 个）")
+        }
+        if Set(revisionToolNames).count != revisionToolNames.count {
+            issues.append("修订工具名单有重名")
+        }
+        let names = Set(items.map(\.spec.name))
+        for name in revisionToolNames where !names.contains(name) {
+            issues.append("修订工具 \(name) 不在目录里")
+        }
         for item in items {
             let spec = item.spec
             let name = spec.name
@@ -509,6 +537,12 @@ public enum ToolRegistry {
                 issues.append("工具重名：\(name)")
             }
             seen.insert(name)
+            if item.group == "自我修订" && !revisionToolNames.contains(name) {
+                issues.append("目录里出现第 8 个修订入口：\(name)")
+            }
+            if revisionToolNames.contains(name) && item.group != "自我修订" {
+                issues.append("修订工具 \(name) 必须在「自我修订」组")
+            }
             if forbiddenToolNames.contains(name) || name == "external.persona" {
                 issues.append("目录里出现禁名：\(name)")
             }
@@ -548,8 +582,11 @@ public enum ToolRegistry {
             }
             switch item.availability {
             case .enabled:
-                if !item.resident {
+                if !item.resident && !revisionToolNames.contains(name) {
                     issues.append("工具 \(name) 标了 enabled 却按需：按需能力不能进 tools 字段")
+                }
+                if item.resident && revisionToolNames.contains(name) {
+                    issues.append("修订工具 \(name) 必须按需（不能占常驻名额）")
                 }
                 if name == "approve" {
                     issues.append("approve 是卡机制，不能作为可调工具")

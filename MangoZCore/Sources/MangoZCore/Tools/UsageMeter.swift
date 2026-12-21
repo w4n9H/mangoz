@@ -25,6 +25,11 @@ public struct UsagePolicy: Equatable, Sendable {
 public actor UsageMeter {
     public static let askDailyLimit = 2
     public static let askPolicy = UsagePolicy(limit: askDailyLimit, period: .day)
+    /// P6：自动修订周预算（`style.note` + `procedural.learn` 共用 3 条 / ISO 周）。
+    public static let autoRevisionKind = "auto_revision"
+    public static let autoRevisionPolicy = UsagePolicy(
+        limit: GrowthGate.autoRevisionWeeklyLimit, period: .week
+    )
     /// P4：自定唤醒（第 6 次起走审批卡，批准后计入溢出仍计数）。
     public static let selfWakePolicy = UsagePolicy(limit: WakeLimits.selfWakeDailyLimit, period: .day)
     /// P4：主动开口预算（`proactive` + `brief` 合计 3/天）。
@@ -40,6 +45,7 @@ public actor UsageMeter {
         "proactive_speak": proactiveSpeakPolicy,
         "morning_brief": morningBriefPolicy,
         "urgent_reminder": urgentReminderPolicy,
+        autoRevisionKind: autoRevisionPolicy,
     ]
 
     private let clock: Clock
