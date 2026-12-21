@@ -119,6 +119,112 @@ public struct ProjectedWake: Equatable, Sendable {
     }
 }
 
+/// 承诺 / 前瞻读模型（`prospects` 表一行，P5 §5.1 / §8.2）。
+public struct ProjectedProspect: Equatable, Sendable {
+    public let id: String
+    public let kind: String
+    public let title: String
+    public let dueAt: String?
+    public let expireAt: String?
+    /// `open | done | dropped | expired`
+    public let status: String
+    public let remindCount: Int
+    public let sourceSeq: Int64
+    public let createdSeq: Int64
+    public let closedSeq: Int64?
+    public let updatedSeq: Int64
+
+    public init(
+        id: String, kind: String, title: String, dueAt: String? = nil, expireAt: String? = nil,
+        status: String, remindCount: Int = 0, sourceSeq: Int64, createdSeq: Int64,
+        closedSeq: Int64? = nil, updatedSeq: Int64
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.dueAt = dueAt
+        self.expireAt = expireAt
+        self.status = status
+        self.remindCount = remindCount
+        self.sourceSeq = sourceSeq
+        self.createdSeq = createdSeq
+        self.closedSeq = closedSeq
+        self.updatedSeq = updatedSeq
+    }
+}
+
+/// 事实读模型（`facts` 表一行，P5 §5.2）。
+public struct ProjectedFact: Equatable, Sendable {
+    public let id: String
+    public let about: String
+    public let topic: String?
+    public let statement: String
+    /// `user_said | inference | tool_output`
+    public let origin: String
+    public let status: String
+    public let weight: Double
+    public let sourceSeq: Int64
+    public let observedAt: String
+    public let supersededBy: Int64?
+    public let updatedSeq: Int64
+
+    public init(
+        id: String, about: String, topic: String? = nil, statement: String, origin: String,
+        status: String, weight: Double, sourceSeq: Int64, observedAt: String,
+        supersededBy: Int64? = nil, updatedSeq: Int64
+    ) {
+        self.id = id
+        self.about = about
+        self.topic = topic
+        self.statement = statement
+        self.origin = origin
+        self.status = status
+        self.weight = weight
+        self.sourceSeq = sourceSeq
+        self.observedAt = observedAt
+        self.supersededBy = supersededBy
+        self.updatedSeq = updatedSeq
+    }
+}
+
+/// 人物读模型（`people` 表一行，P5 §5.2）。
+public struct ProjectedPerson: Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let rel: String?
+    /// `normal | private`
+    public let privacy: String
+    public let createdSeq: Int64
+    public let updatedSeq: Int64
+
+    public init(
+        id: String, name: String, rel: String? = nil, privacy: String = "normal",
+        createdSeq: Int64, updatedSeq: Int64
+    ) {
+        self.id = id
+        self.name = name
+        self.rel = rel
+        self.privacy = privacy
+        self.createdSeq = createdSeq
+        self.updatedSeq = updatedSeq
+    }
+}
+
+/// 事件表只读行（P5 读模型用：卡片回执用时 / 放弃备注从投影取，不重读账本）。
+public struct ProjectedEvent: Equatable, Sendable {
+    public let seq: Int64
+    public let ts: String
+    public let type: String
+    public let payload: JSONValue
+
+    public init(seq: Int64, ts: String, type: String, payload: JSONValue) {
+        self.seq = seq
+        self.ts = ts
+        self.type = type
+        self.payload = payload
+    }
+}
+
 /// SQLite 投影：**可以随时丢掉重建的派生数据**（真相在 JSONL 账本）。
 ///
 /// P1 只折 `events`（账本镜像）、`messages`（对话读模型）、`meta`（schema_version / last_seq / rebuilt_at）；
@@ -284,30 +390,127 @@ public final class Projector: @unchecked Sendable {
             SELECT id, prospective_id, because, check_text, due_at, expire_at, on_ready,
                    max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq
             FROM wakes ORDER BY due_at ASC, id ASC;
-            """).compactMap { row in
-            guard let id = row[0].stringValue, let prospectiveID = row[1].stringValue,
-                  let dueAt = row[4].stringValue, let onReady = row[6].stringValue,
-                  let status = row[10].stringValue, let createdSeq = row[11].intValue,
-                  let updatedSeq = row[14].intValue
-            else { return nil }
-            return ProjectedWake(
-                id: id, prospectiveID: prospectiveID,
-                because: row[2].stringValue ?? "", check: row[3].stringValue ?? "",
-                dueAt: dueAt, expireAt: row[5].stringValue,
-                onReady: onReady,
-                maxFires: Int(row[7].intValue ?? Int64(WakeLimits.targetMaxFires)),
-                fires: Int(row[8].intValue ?? 0),
-                baseInterval: Int(row[9].intValue ?? Int64(WakeLimits.defaultWakeInterval)),
-                status: status, createdSeq: createdSeq,
-                firedSeq: row[12].intValue, result: row[13].stringValue,
-                updatedSeq: updatedSeq
-            )
-        }
+            """).compactMap(Self.parseWakeRow)
+    }
+
+    private static func parseWakeRow(_ row: [SQLValue]) -> ProjectedWake? {
+        guard let id = row[0].stringValue, let prospectiveID = row[1].stringValue,
+              let dueAt = row[4].stringValue, let onReady = row[6].stringValue,
+              let status = row[10].stringValue, let createdSeq = row[11].intValue,
+              let updatedSeq = row[14].intValue
+        else { return nil }
+        return ProjectedWake(
+            id: id, prospectiveID: prospectiveID,
+            because: row[2].stringValue ?? "", check: row[3].stringValue ?? "",
+            dueAt: dueAt, expireAt: row[5].stringValue,
+            onReady: onReady,
+            maxFires: Int(row[7].intValue ?? Int64(WakeLimits.targetMaxFires)),
+            fires: Int(row[8].intValue ?? 0),
+            baseInterval: Int(row[9].intValue ?? Int64(WakeLimits.defaultWakeInterval)),
+            status: status, createdSeq: createdSeq,
+            firedSeq: row[12].intValue, result: row[13].stringValue,
+            updatedSeq: updatedSeq
+        )
     }
 
     /// 仍 `armed` 的自定唤醒（按 `due_at` 升序），供调度使用。
     public func armedWakes() throws -> [ProjectedWake] {
         try wakes().filter { $0.status == "armed" }
+    }
+
+    /// 某前瞻仍 `armed` 的自定唤醒（按 `due_at` 升序、同刻按 id；P5 §8.2：改期 / 收口取消与承诺卡「下次自醒」）。
+    public func armedWakes(prospectiveID: String) throws -> [ProjectedWake] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, prospective_id, because, check_text, due_at, expire_at, on_ready,
+                   max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq
+            FROM wakes WHERE prospective_id = ? AND status = 'armed'
+            ORDER BY due_at ASC, id ASC;
+            """, [.text(prospectiveID)]).compactMap(Self.parseWakeRow)
+    }
+
+    /// 承诺 / 前瞻表全量（按 `created_seq` 升序、id 升序；P5 §5.1 上层按状态分组排序）。
+    public func prospects() throws -> [ProjectedProspect] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, kind, title, due_at, expire_at, status, remind_count,
+                   source_seq, created_seq, closed_seq, updated_seq
+            FROM prospects ORDER BY created_seq ASC, id ASC;
+            """).compactMap { row in
+            guard let id = row[0].stringValue, let kind = row[1].stringValue,
+                  let title = row[2].stringValue, let status = row[5].stringValue,
+                  let remindCount = row[6].intValue, let sourceSeq = row[7].intValue,
+                  let createdSeq = row[8].intValue, let updatedSeq = row[10].intValue
+            else { return nil }
+            return ProjectedProspect(
+                id: id, kind: kind, title: title,
+                dueAt: row[3].stringValue, expireAt: row[4].stringValue,
+                status: status, remindCount: Int(remindCount),
+                sourceSeq: sourceSeq, createdSeq: createdSeq,
+                closedSeq: row[9].intValue, updatedSeq: updatedSeq
+            )
+        }
+    }
+
+    /// 某人物（或 self）的 active 事实，按 `source_seq` 降序、`observed_at` 降序、`id` 升序（P5 §5.2）。
+    public func facts(about: String) throws -> [ProjectedFact] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, about, topic, statement, origin, status, weight, source_seq,
+                   observed_at, superseded_by, updated_seq
+            FROM facts
+            WHERE about = ? AND status = 'active'
+            ORDER BY source_seq DESC, observed_at DESC, id ASC;
+            """, [.text(about)]).compactMap { row in
+            guard let id = row[0].stringValue, let about = row[1].stringValue,
+                  let statement = row[3].stringValue, let origin = row[4].stringValue,
+                  let status = row[5].stringValue, let weight = row[6].doubleValue,
+                  let sourceSeq = row[7].intValue, let observedAt = row[8].stringValue,
+                  let updatedSeq = row[10].intValue
+            else { return nil }
+            return ProjectedFact(
+                id: id, about: about, topic: row[2].stringValue,
+                statement: statement, origin: origin, status: status, weight: weight,
+                sourceSeq: sourceSeq, observedAt: observedAt,
+                supersededBy: row[9].intValue, updatedSeq: updatedSeq
+            )
+        }
+    }
+
+    /// 人物表全量（按 `created_seq` 升序、id 升序；P5 §5.2）。
+    public func people() throws -> [ProjectedPerson] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, name, rel, privacy, created_seq, updated_seq
+            FROM people ORDER BY created_seq ASC, id ASC;
+            """).compactMap { row in
+            guard let id = row[0].stringValue, let name = row[1].stringValue,
+                  let privacy = row[3].stringValue, let createdSeq = row[4].intValue,
+                  let updatedSeq = row[5].intValue
+            else { return nil }
+            return ProjectedPerson(
+                id: id, name: name, rel: row[2].stringValue, privacy: privacy,
+                createdSeq: createdSeq, updatedSeq: updatedSeq
+            )
+        }
+    }
+
+    /// 事件表只读行（按 seq 升序；P5 卡片拿回执时间 / 放弃备注，不重读账本）。
+    public func events() throws -> [ProjectedEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("SELECT seq, ts, type, payload FROM events ORDER BY seq ASC;").compactMap { row in
+            guard let seq = row[0].intValue, let ts = row[1].stringValue,
+                  let type = row[2].stringValue
+            else { return nil }
+            let payloadText = row[3].stringValue ?? ""
+            let payload = (try? JSONDecoder().decode(JSONValue.self, from: Data(payloadText.utf8))) ?? .null
+            return ProjectedEvent(seq: seq, ts: ts, type: type, payload: payload)
+        }
     }
 
     /// `messages` 全量，按 seq 升序（界面 / 上下文组装只读它，不读账本原文）。

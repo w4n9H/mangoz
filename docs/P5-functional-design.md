@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P5（回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权）
 
-> 状态：设计草案 v1 · 2026-12-21 · **P5.1 ✅（2026-12-21）· P5.2–P5.7 未开工**（基线 `v0.0.6` / `2427128`：P1–P4 已完成；本文只定规格，代码与测试按 §10 分步落）
+> 状态：设计草案 v1 · 2026-12-21 · **P5.1–P5.2 ✅（2026-12-21）· P5.3–P5.7 未开工**（基线 `v0.0.6` / `2427128`：P1–P4 已完成；本文只定规格，代码与测试按 §10 分步落）
 > 前置：`docs/P0-functional-design.md` v1.4（D1 账本唯一真相 / D2 形态只留 S+M / D3 三层上下文 / D5 人格与叙事六层 / D6 七路三道门 / D9 工程纪律 / Q6 默认项）、`docs/P1-functional-design.md`（15 类事件信封、`messages` 投影、`AppPaths`）、`docs/P2-functional-design.md`（六层投影、`prospects` / `people` / `facts` / `episodes` / `procedures` / `forget` / `correction`、`NightlySchedule.lastFailed`）、`docs/P3-functional-design.md`（`ApprovalCenter` / `ToolFeed` / `MView` 卡壳 / 设置窗）、`docs/P4-functional-design.md`（`WakeScheduler` 七路 / `ticks.jsonl` / `wakes` 表 / `reconcile` / `WakeLoop`）。
 > 原始依据：`docs/raw/mangoz-lookback-relationship-v0.1.html`（v0.1 草案：回看三层折叠 / 承诺墙 4 规则 / 朋友抽屉 4 边界 / 8 个状态页 / 主权四件事）。出处别名同 P0 §7（`[L]` = 回看与关系层、`[N]` = 自我叙事、`[S]` = 存储、`[M]` = 记忆、`[W]` = 唤醒表、`[U]` = 原型）。
 
@@ -266,7 +266,7 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 
 - 不加表、不加列、不升 `meta.schema_version`；`meta` 只多一个键 `lookback`（由 `system(config, key:"lookback")` 折入，缺省读 `LookbackConfig.default`，非法值忽略——与 `models / image / workspace` 同一写法）。
 - `Projector.applyProspect` 新分支：`case "reschedule"` → `UPDATE prospects SET due_at = ?, expire_at = COALESCE(?, expire_at), updated_seq = ? WHERE id = ? AND status = 'open'`；行不在 / 已关闭 → 忽略（不出孤儿）。
-- 读 API（只读、锁内；不改「只吃事件」）：`ProjectedProspect`（`id / kind / title / dueAt / expireAt / status / remindCount / sourceSeq / createdSeq / closedSeq / updatedSeq`）+ `projector.prospects()`（全量、上层排序）+ `projector.facts(about:)`（事实行）+ `projector.armedWakes(prospectiveID:)`（用于改期 / 收口取消 armed 唤醒与承诺卡「下次自醒」）。
+- 读 API（只读、锁内；不改「只吃事件」）：`ProjectedProspect`（`id / kind / title / dueAt / expireAt / status / remindCount / sourceSeq / createdSeq / closedSeq / updatedSeq`）+ `projector.prospects()`（全量、上层排序）+ `projector.facts(about:)`（事实行）+ `projector.armedWakes(prospectiveID:)`（用于改期 / 收口取消 armed 唤醒与承诺卡「下次自醒」）；P5.2 实际另补 `projector.people()`（`ProjectedPerson`，朋友抽屉）与 `projector.events()`（`ProjectedEvent` 只读行：承诺卡回执用时 / 放弃备注取 ts 与 payload，不重读账本）。
 - `GoldenTests` 扩事件集：`prospect(reschedule)`、`system(config lookback)`、`assistant_message(kind:"weekly")`、`wake(cancel)`；逐步 apply == 整库 rebuild 逐表相等（旧金测不变）；旧 v4 库直接打开（不迁移、不拒绝）。
 - 壳行在投影里只是 `events` 一行 `system(op:"scrub"/"redacted")`；`Projector.rebuild` 重放时同样跳过原内容（原行已不在账本）。
 
@@ -314,7 +314,7 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 | 步 | 内容 | 状态 |
 |---|---|---|
 | P5.1 | 读模型纯函数：`LookbackFeed`（日 / 组 / 折叠 / 展开行 / ticks 缺省 / 壳行）、`WeeklyReport`（统计 + 模板 + evidence + 空周）、`StatusPages`（8 条固定文案 + 变量版 + 实时态）；`LookbackFeedTests` / `WeeklyReportTests` / `StatusPagesTests`（先红后绿） | ✅ 2026-12-21（`Lookback/LookbackFeed.swift` · `WeeklyReport.swift` · `StatusPages.swift`；`LookbackFeedTests` 13 + `WeeklyReportTests` 7 + `StatusPagesTests` 11 = 31 例绿 · 全量 `./scripts/gate.sh` **GATE GREEN** 488 cases +1 skipped，xcodebuild warnings=0；先红：测试先落 → 缺 `StatusPageKind` / `LookbackFeed` 等类型编译失败；首轮实现后 3 失败——① `acted` tick 带 `gate.all_pass` 被误判进沉默组（`isSilentNoise` 先排除 `acted/open/nightly`）② 壳行测试夹具混入正常 user 消息（改夹具为正常一轮 + 壳行）→ 还原即绿） |
-| P5.2 | 关系读模型：`CommitmentBoard`、`PeopleBoard`、`LookbackConfig`（默认 / canonical / `meta.lookback` 编解码）、`Projector` 读 API（`prospects()` / `facts(about:)` / `armedWakes(prospectiveID:)`）+ `CommitmentBoardTests` / `PeopleBoardTests` / `LookbackConfigTests` | ⏳ 未开工 |
+| P5.2 | 关系读模型：`CommitmentBoard`、`PeopleBoard`、`LookbackConfig`（默认 / canonical / `meta.lookback` 编解码）、`Projector` 读 API（`prospects()` / `facts(about:)` / `armedWakes(prospectiveID:)`）+ `CommitmentBoardTests` / `PeopleBoardTests` / `LookbackConfigTests` | ✅ 2026-12-21（`Lookback/LookbackConfig.swift` · `CommitmentBoard.swift` · `PeopleBoard.swift`；`Projector` 增 `ProjectedProspect` / `ProjectedFact` / `ProjectedPerson` / `ProjectedEvent` + `prospects()` / `facts(about:)` / `people()` / `armedWakes(prospectiveID:)` / `events()`；`LookbackConfigTests` 8 + `CommitmentBoardTests` 12 + `PeopleBoardTests` 13 = 33 例绿 · 全量 `./scripts/gate.sh` **GATE GREEN** 521 cases，xcodebuild warnings=0；先红：类型缺失编译失败；首轮实现后 2 失败——夹具里多条同 `about` 同 `topic` 的 `correction` 按既有投影语义互相覆盖（改测试夹具为不同 topic，实现不改）；`prospect(reschedule)` 后的排序变化留 P5.3 投影分支落地后补测） |
 | P5.3 | 主权写入：`LookbackActions`（纠正 / 降权 / 失效 / 软删 / done / dropped / reschedule + cancel armed wakes / 批量放弃 / config）、`Projector` 加 `prospect(reschedule)` 与 config `lookback` 折 `meta`、`LookbackActionsTests` + Golden / 旧 v4 兼容 | ⏳ 未开工 |
 | P5.4 | 硬删：`LedgerRedaction`（壳格式 + 识别）、`Scrubber`（锁 / `.bak` / 派生 `forget(delete)` / 换壳 / 重建投影 / 清 snapshots·blobs）、`Package.swift` + `Sources/mangozctl/main.swift`（`scrub`）、`ScrubberTests` | ⏳ 未开工 |
 | P5.5 | 导出 / 导回：`ArchiveBundle`（`.mangozpack` 编解码 / 选项剥离 / gzip / 空目录 import）、`mangozctl export·import`（+ `rebuild`）、`ArchiveBundleTests`（roundtrip 字节 + 投影逐表相等 / 选项 / 坏包 / 非空拒绝） | ⏳ 未开工 |
