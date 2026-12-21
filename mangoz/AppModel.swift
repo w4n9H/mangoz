@@ -404,6 +404,20 @@ final class AppModel: ObservableObject {
             // P3.7：启动补过期（合盖 / 退出期间到期的卡）+ 周期扫描 60 s
             _ = try? await center.reconcileExpired()
             await center.startExpiryTimer()
+            #if DEBUG
+            // P5.8 手测：`MANGOZ_SEED_NARRATIVE=1` 把示例 用户模型 / 朋友 / 承诺 / 程序 / 情景
+            // 以真实账本事件写进当前数据根（默认 ~/.mangoz；幂等，已注入过则跳过）。
+            if ProcessInfo.processInfo.environment["MANGOZ_SEED_NARRATIVE"] == "1" {
+                do {
+                    let seeded = try await NarrativeDemoSeed.seed(
+                        writer: session.writer, projector: session.projector, now: clock.now()
+                    )
+                    if seeded { NSLog("MangoZ narrative demo seed written") }
+                } catch {
+                    NSLog("MangoZ narrative demo seed failed: \(error)")
+                }
+            }
+            #endif
             refreshFromProjection()
             refreshKeyPresence()
             status = keyMissing() ? .missingKey : .idle

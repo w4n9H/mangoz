@@ -64,7 +64,8 @@ open .build-app/Build/Products/Debug/mangoz.app
 - **周记**：本地周一 08:00 随清晨通道发一条 `assistant_message(kind:"weekly")`（不调模型，三行数字 + 一句「这周我学到的事」，带 evidence seqs）；空周 / 关闭 / 非周一 / 当天已发不写；门 2 延后可在周一 08:30–23:00 补投、过 23:00 不补；`reconcileSummary` 提供离开 ≥1h 的到场摘要。
 - **硬删与导出**：`mangozctl scrub [--home] [--yes] <seq>…`（备份原卷 → 壳行换写 → 清相关派生 / 快照 / blob → 重建投影）；`mangozctl export --out <包>`（`.mangozpack` gzip JSON，默认带承诺与朋友、`--without-people` / `--without-prospects` 剥离、`--with-blobs` 带图片）；`mangozctl import --in <包>`（只进空目录，`--force` 旧数据移入 `backup/import-*`）；`mangozctl rebuild`；设置窗「叙事层」段有周记开关 / 朋友抽屉开关 / 隐藏的人 × / `导出包…`（`NSSavePanel` + 带图片 blobs 勾选）与命令行提示。
 - **导出包明文**：默认不带 blobs、不加密、不含 Keychain 与 `backup/`；文字（承诺 / 朋友 / 账本）在包里可 `gzip -dc` 读到（加密不在 P5）。
-- **手测**：P5 §11 的 11 项手测待实机点验（叙事层八页签与溢出三角 / 承诺动作 / 朋友菜单 / 状态 chip / 用户模型标签与纠正·降权·删除 / 情景·程序·工作空态与数据态 / 设置叙事层段 / 周一周记 / scrub·export·import）；单测 + 构建门禁已 GREEN（571 cases · warnings=0）。
+- **手测数据（仅 DEBUG）**：`MANGOZ_SEED_NARRATIVE=1` 启动时把示例 用户模型 / 朋友 / 承诺 / 程序 / 情景 以真实账本事件写进当前数据根（默认 `~/.mangoz`，幂等）；只用于把八页签数据态填满验收 UI，不是正常写入能力（P6 才接聊天修订工具）。
+- **手测**：P5 §11 的 11 项手测待实机点验（叙事层八页签与溢出三角 / 承诺动作 / 朋友菜单 / 状态 chip / 用户模型标签与纠正·降权·删除 / 情景·程序·工作空态与数据态 / 设置叙事层段 / 周一周记 / scrub·export·import）；单测 + 构建门禁已 GREEN（572 cases · warnings=0）。
 
 ## 已知限制（P2a 明确不做）
 
