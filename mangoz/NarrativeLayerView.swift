@@ -1581,6 +1581,18 @@ struct NarrativeLayerView: View {
                 }
                 .buttonStyle(.plain)
                 .help("改成你现在的说法（写一条 correction）")
+                if row.weight < 0.9 || row.origin != "user_said" {
+                    Button {
+                        model.promoteFact(row.factID)
+                    } label: {
+                        ghostButton(row.isInference ? "确认" : "提权", color: ZTheme.green)
+                    }
+                    .buttonStyle(.plain)
+                    .help(row.isInference
+                          ? "确认这条推断（写一条 correction，成为你说过的话，权重 1.0）"
+                          : "提权（写一条 correction，恢复权重 1.0）")
+                    .accessibilityLabel("\(row.isInference ? "确认推断" : "提权")：\(row.statement)")
+                }
                 Button {
                     confirmDialog = ZConfirmDialog(
                         title: "降权这条记忆？",

@@ -358,6 +358,71 @@ final class LookbackActionsTests: XCTestCase {
         XCTAssertEqual(seqAfterMissing, beforeSeq)
     }
 
+    func testPromoteInferenceAndDemotedFactViaCorrection() async throws {
+        let stack = try makeStack(seed: [
+            fact(2, about: "self", topic: "饮品", statement: "可能喜欢喝茶", sourceSeq: 7, origin: "inference"),
+            fact(3, about: "self", topic: "作息", statement: "早起", sourceSeq: 8),
+        ])
+        let before = try XCTUnwrap(try stack.projector.fact(id: "f_2"))
+        XCTAssertEqual(before.origin, "inference")
+        XCTAssertEqual(before.weight, 0.4)
+
+        // 推断条 → 确认：同原文 correction，变 user_said 1.0，旧条 superseded
+        let infer = try await stack.actions.promote(factID: "f_2")
+        XCTAssertTrue(infer.refresh)
+        XCTAssertEqual(infer.events.count, 1)
+        let event = infer.events[0]
+        XCTAssertEqual(event.type, .correction)
+        XCTAssertEqual(event.source, .user)
+        let payload = CorrectionPayload(json: event.payload)
+        XCTAssertEqual(payload.targetID, "f_2")
+        XCTAssertEqual(payload.about, "self")
+        XCTAssertEqual(payload.topic, "饮品")
+        XCTAssertEqual(payload.statement, "可能喜欢喝茶")
+        XCTAssertEqual(payload.sourceSeq, 7)
+        XCTAssertEqual(payload.origin, "user_said")
+        XCTAssertEqual(try stack.projector.fact(id: "f_2")?.status, "superseded")
+        let confirmed = try XCTUnwrap(try stack.projector.fact(id: "f_\(event.seq)"))
+        XCTAssertEqual(confirmed.origin, "user_said")
+        XCTAssertEqual(confirmed.weight, 1.0)
+        XCTAssertEqual(confirmed.statement, "可能喜欢喝茶")
+        XCTAssertEqual(confirmed.topic, "饮品")
+        XCTAssertEqual(confirmed.sourceSeq, 7)
+        XCTAssertEqual(confirmed.status, "active")
+
+        // 已是 user_said 1.0：幂等返回，不写事件
+        let noop = try await stack.actions.promote(factID: confirmed.id)
+        XCTAssertTrue(noop.events.isEmpty)
+        XCTAssertFalse(noop.refresh)
+        XCTAssertEqual(try stack.projector.fact(id: confirmed.id)?.weight, 1.0)
+
+        // 已降权的 user_said 条 → 提权回 1.0
+        let demoted = try await stack.actions.demote(factID: "f_3")
+        XCTAssertEqual(try stack.projector.fact(id: "f_3")?.weight, 0.3)
+        let restored = try await stack.actions.promote(factID: "f_3")
+        XCTAssertEqual(restored.events.count, 1)
+        let restoredEvent = restored.events[0]
+        XCTAssertGreaterThan(restoredEvent.seq, demoted.events[0].seq)
+        XCTAssertEqual(try stack.projector.fact(id: "f_3")?.status, "superseded")
+        let restoredFact = try XCTUnwrap(try stack.projector.fact(id: "f_\(restoredEvent.seq)"))
+        XCTAssertEqual(restoredFact.origin, "user_said")
+        XCTAssertEqual(restoredFact.weight, 1.0)
+        XCTAssertEqual(restoredFact.statement, "早起")
+        XCTAssertEqual(restoredFact.topic, "作息")
+        XCTAssertEqual(restoredFact.sourceSeq, 8)
+
+        // 缺 fact → 报错零写入
+        let beforeSeq = await stack.writer.nextSequence
+        do {
+            _ = try await stack.actions.promote(factID: "f_missing")
+            XCTFail("缺 fact 应报错")
+        } catch {
+            XCTAssertEqual(error as? LookbackActionError, .factNotFound("f_missing"))
+        }
+        let afterSeq = await stack.writer.nextSequence
+        XCTAssertEqual(afterSeq, beforeSeq, "失败路径零写入")
+    }
+
     func testDemoteExpireDeleteWriteForgetAndRejectMissing() async throws {
         let stack = try makeStack(seed: [
             person(1, name: "阿哲"),

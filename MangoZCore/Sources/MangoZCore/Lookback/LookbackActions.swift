@@ -76,6 +76,19 @@ public actor LookbackActions {
         return LookbackActionOutcome(events: [event])
     }
 
+    /// 提权 / 确认事实（最小方案复用 `correction`）：推断条确认成 `user_said`、降权条恢复权重；
+    /// 同原文写一条 correction（旧 fact `superseded`，新 fact `origin = user_said`、`weight = 1.0`）。
+    /// 已是 `user_said` 且 `weight >= 0.9` 时幂等返回（零写入）。
+    public func promote(factID: String) async throws -> LookbackActionOutcome {
+        guard let fact = try projector.fact(id: factID), fact.status == "active" else {
+            throw LookbackActionError.factNotFound(factID)
+        }
+        if fact.origin == "user_said", fact.weight >= 0.9 {
+            return LookbackActionOutcome(events: [], refresh: false)
+        }
+        return try await correct(factID: factID, statement: fact.statement)
+    }
+
     /// 降权 fact：`weight = 0.3`。
     public func demote(factID: String) async throws -> LookbackActionOutcome {
         guard let fact = try projector.fact(id: factID), fact.status == "active" else {

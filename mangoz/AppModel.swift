@@ -1141,6 +1141,10 @@ final class AppModel: ObservableObject {
         performLookback { try await $0.correct(factID: factID, statement: statement) }
     }
 
+    func promoteFact(_ factID: String) {
+        performLookback { try await $0.promote(factID: factID) }
+    }
+
     func demoteFact(_ factID: String) {
         performLookback { try await $0.demote(factID: factID) }
     }
