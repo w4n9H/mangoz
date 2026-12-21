@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>MangoZ 用系统日历读你未来 60 天的日程；只有你在确认卡上批准后才会新建或删除日程。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>MangoZ 用系统日历读你未来 60 天的日程；只有你在确认卡上批准后才会新建或删除日程。</string>
+</dict>
+</plist>

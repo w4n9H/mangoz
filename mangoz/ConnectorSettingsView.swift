@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import MangoZCore
 
 /// P7.7 设置层「连接器」页签（§9.3）：
@@ -316,23 +317,38 @@ struct ConnectorSettingsView: View {
     // MARK: - 小部件
 
     private func noticeBar(_ text: String) -> some View {
-        HStack(spacing: 6) {
-            Text(text)
-                .font(ZTheme.mono(9.5))
-                .foregroundStyle(ZTheme.rose)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button("×") { model.clearConnectorNotice() }
-                .buttonStyle(.plain)
-                .font(ZTheme.sans(11, .semibold))
-                .foregroundStyle(ZTheme.muted)
-                .accessibilityLabel("关掉提示")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(text)
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.rose)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("×") { model.clearConnectorNotice() }
+                    .buttonStyle(.plain)
+                    .font(ZTheme.sans(11, .semibold))
+                    .foregroundStyle(ZTheme.muted)
+                    .accessibilityLabel("关掉提示")
+            }
+            if text.contains("系统日历权限") {
+                actionButton("打开系统设置", color: ZTheme.rose) {
+                    openCalendarPrivacySettings()
+                }
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.rose.opacity(0.08))
         )
+    }
+
+    /// 直达 系统设置 → 隐私与安全性 → 日历（授权被拒 / 关闭时的一键入口）。
+    private func openCalendarPrivacySettings() {
+        guard let url = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+        ) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private func tag(_ text: String, color: Color) -> some View {

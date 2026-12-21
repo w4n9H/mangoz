@@ -1,6 +1,27 @@
 import Foundation
 import EventKit
 
+/// 系统日历权限提示口径（纯函数，便于单测）：不再静默返回「没给」——
+/// 已被拒 / 受限时直接告诉用户去系统设置打开，并提示回来点「重新连接」。
+public enum CalendarPermissionCopy {
+    public static let settingsHint = "去 系统设置 → 隐私与安全性 → 日历 打开 MangoZ，再回来点「重新连接」"
+    public static let deniedMessage = "系统日历权限被关了：\(settingsHint)"
+    public static let notGrantedMessage = "系统日历权限没给：\(settingsHint)"
+    public static let failedPrefix = "系统日历权限被拒："
+
+    /// 被拒 / 受限 → 返回提示文案（不再调系统申请 API）；已授权 / 未决定 / 仅写入 → nil（继续申请或放行）。
+    public static func blockedMessage(for status: EKAuthorizationStatus) -> String? {
+        switch status {
+        case .denied, .restricted:
+            return deniedMessage
+        case .fullAccess, .notDetermined, .writeOnly:
+            return nil
+        @unknown default:
+            return nil
+        }
+    }
+}
+
 /// 日历连接器适配器（P7.4）：EventKit 系统权限（无应用凭证）。
 /// 读 `calendar.list_events`（未来 60 天，只读）；写 `calendar.create_event`（幂等键埋 notes）；
 /// 删除 `calendar.delete_event`（不可逆，二次确认后才走到这里）；写后按 `eventIdentifier` 读回校验。
@@ -13,14 +34,20 @@ public final class CalendarAdapter: ConnectorAdapter, @unchecked Sendable {
     }
 
     public func connectProbe() async throws {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if let blocked = CalendarPermissionCopy.blockedMessage(for: status) {
+            throw ConnectorAdapterError.authFailed(blocked)
+        }
         let granted: Bool
         do {
             granted = try await store.requestFullAccessToEvents()
         } catch {
-            throw ConnectorAdapterError.authFailed("系统日历权限被拒：\(error.localizedDescription)")
+            throw ConnectorAdapterError.authFailed(
+                "\(CalendarPermissionCopy.failedPrefix)\(error.localizedDescription)"
+            )
         }
         if !granted {
-            throw ConnectorAdapterError.authFailed("系统日历权限没给")
+            throw ConnectorAdapterError.authFailed(CalendarPermissionCopy.notGrantedMessage)
         }
     }
 

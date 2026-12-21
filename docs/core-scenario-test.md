@@ -36,7 +36,7 @@ mv ~/.mangoz ~/.mangoz.bak-$(date +%Y%m%d-%H%M)
 open /Users/moofs/Code/mangoz/.build-app/Build/Products/Debug/mangoz.app
 ```
 
-- 钥匙串**不受影响**：`~/.mangoz` 里没有 API key / 授权码，清掉后 MiniMax / DeepSeek key 照旧可用，不用重填。连接器状态在账本里，所以日历 / 邮箱都会回到「未连接」；系统日历权限仍被允许，步骤 37 要手动去系统设置关一次再验。
+- 钥匙串**不受影响**：`~/.mangoz` 里没有 API key / 授权码，清掉后 MiniMax / DeepSeek key 照旧可用，不用重填。连接器状态在账本里，所以日历 / 邮箱都会回到「未连接」；**系统日历权限不看账本**（清空不会把它重置）——如果之前拒绝过，连接时不会弹系统窗，而是提示「系统日历权限被关了」+「打开系统设置」按钮；想重新看到首次授权弹窗可在终端执行 `tccutil reset Calendar moofs.mangoz` 后再连。步骤 37 要测「权限被收回」，手动去系统设置关一次即可。
 - 测试期间**不要重新编译** Debug 版（ad-hoc 签名一变钥匙串就会重新弹授权）；用已构建好的 App 一次走完，最多只会为钥匙串条目各授权一次。
 - 测完想还原旧账本：退出 App 后 `rm -rf ~/.mangoz && mv ~/.mangoz.bak-* ~/.mangoz`（不需要旧数据就留着或删掉备份目录都行）。
 - 备选：不想动 `~/.mangoz` 时，可用临时数据根启动：`MANGOZ_HOME=/tmp/mz-core-test .build-app/Build/Products/Debug/mangoz.app/Contents/MacOS/mangoz`（或 Xcode Scheme 里加同名环境变量），后续命令把 `~/.mangoz` 换成 `/tmp/mz-core-test` 即可。
@@ -420,6 +420,7 @@ grep -rn '年糕' ~/.mangoz/ledger ~/.mangoz/snapshots
 
 - [ ] 设置 →「连接器」：日历行显示「未连接」/「还没授权任何权限」；点「连接…」→ 出现**页内**确认条（不是系统弹窗）：标题「连接日历？」，正文列出「能做什么：查看你未来 60 天日程（只读：不新建、不修改、不删除）」与「不能做什么：不能新建、修改、删除日程」，并说明连接后会自动订阅新变动（只看不碰）。
 - [ ] 点确认条里的「连接」→ 系统弹窗请求访问日历 → 允许。
+- [ ] 若之前把日历权限关过：不会重复弹系统窗，提示条会显示「系统日历权限被关了：去 系统设置 → 隐私与安全性 → 日历 打开 MangoZ，再回来点「重新连接」」并带「打开系统设置」按钮 → 点它直达对应面板打开权限 → 回 App 点「重新连接」。
 - [ ] **应该看到**：日历行徽标变「已连接（只读）」，出现 `读` 标签 + 只读 scope 中文；按钮变「重新连接」「断开…」；账本多 `system(op:"connector", …)` 的 `connect` / `subscribe` 行。
 - [ ] 回对话问：「我明天有什么日程？」→ 直接读出系统日历里的真实日程（无需审批卡）；账本对应 `tool_result` 内容带 `<untrusted source="connector:calendar:calendar.list_events">` 包裹，点是 JSON 里的事实。
 - **通过**：授权后状态变绿；查日程自动执行；回答与系统日历一致、不编造。
