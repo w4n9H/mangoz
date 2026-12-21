@@ -261,8 +261,12 @@ h1 .hl{color:var(--green);background:linear-gradient(transparent 70%, rgba(47,11
 .statebar + .desktop{margin-top:14px}
 
 /* ===== narrative layer extras ===== */
-.layer-chips{display:flex;gap:5px;overflow-x:auto;padding:0 0 8px;margin:0 -2px 2px;scrollbar-width:none}
+.layer-tabs{display:flex;align-items:center;gap:4px;margin:0 -2px 2px}
+.layer-chips{display:flex;gap:5px;flex:1;min-width:0;overflow-x:auto;padding:0 0 8px;scrollbar-width:none;scroll-behavior:smooth}
 .layer-chips::-webkit-scrollbar{display:none}
+.layer-more{flex:none;display:none;align-items:center;justify-content:center;width:22px;height:22px;margin-bottom:8px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--green);font:600 10px/1 var(--mono);cursor:pointer}
+.layer-more.show{display:flex}
+.layer-more:hover{border-color:rgba(47,111,94,.45);background:var(--green-soft)}
 .lchip{flex:none;border:1px solid var(--line);background:rgba(255,255,255,.62);border-radius:999px;padding:4px 10px;font:500 10.5px/1.4 var(--sans);color:var(--ink2);cursor:pointer;white-space:nowrap;transition:all .16s ease}
 .lchip:hover{border-color:rgba(47,111,94,.45);color:var(--green)}
 .lchip.active{background:var(--green-soft);border-color:rgba(47,111,94,.32);color:var(--green);font-weight:600}
@@ -304,7 +308,7 @@ h1 .hl{color:var(--green);background:linear-gradient(transparent 70%, rgba(47,11
 <div class="stage">
 
   <header>
-    <div class="eyebrow"><span class="dot"></span> MangoZ · SLIM UI PROTOTYPE <span class="sep">/</span> <span class="date">2026-12-17</span></div>
+    <div class="eyebrow"><span class="dot"></span> MangoZ · SLIM UI PROTOTYPE <span class="sep">/</span> <span class="date">2026-12-17 · 12-21 八页签修订</span></div>
     <h1>只留 <span class="hl">S</span> 和 <span class="hl">M</span>。</h1>
     <p class="sub">S 菜单栏小窗：看一眼，说一句。M 贴边面板：聊一会儿，回看；缩回是右缘一枚窄标签。没有左栏，没有统计，没有展开态——叙事是 M 里的第二层。</p>
     <div class="hints">
@@ -475,16 +479,72 @@ h1 .hl{color:var(--green);background:linear-gradient(transparent 70%, rgba(47,11
             </button>
           </div>
           <div class="nar-body">
-            <div class="layer-chips" role="tablist" aria-label="六层叙事结构">
-              <button type="button" class="lchip active" role="tab" aria-selected="true" data-layer="um">用户模型</button>
-              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="ep">情景</button>
-              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="pr">程序</button>
-              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="pro">前瞻</button>
-              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="wm">工作</button>
-              <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="ar">原始档案</button>
+            <div class="layer-tabs">
+              <div class="layer-chips" role="tablist" aria-label="八页签叙事层（高频在前）">
+                <button type="button" class="lchip active" role="tab" aria-selected="true" data-layer="today">今天</button>
+                <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="commitments">承诺</button>
+                <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="people">朋友</button>
+                <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="states">状态</button>
+                <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="um">用户模型</button>
+                <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="ep">情景</button>
+                <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="pr">程序</button>
+                <button type="button" class="lchip" role="tab" aria-selected="false" data-layer="wm">工作</button>
+              </div>
+              <button type="button" class="layer-more" id="layerMore" title="更多页签" aria-label="更多页签">▸</button>
             </div>
 
-            <div class="layer-pane active" id="layer-um" role="tabpanel">
+            <div class="layer-pane active" id="layer-today" role="tabpanel">
+              <div class="nar-lead"><h2>今天</h2><span>全部历史 · 往下滚就是过去</span></div>
+              <div class="nar-mini">
+                <div class="nm"><b>08:04</b><span>你问 “联网搜索一下武汉的天气” → 她回 “武汉今天晴转多云，8/-3°C…”</span></div>
+                <div class="nm"><b>08:05</b><span>你问 “然后随便问我一个问题” → 她查了 1 步</span></div>
+                <div class="nm"><b>08:06</b><span>工具调用 · narrative.project / ledger.read</span></div>
+              </div>
+              <div class="file-line">账本 1 卷 · 最后 seq 104 · ~/.mangoz/ledger
+ledger-0001.jsonl <span>▸</span> 只追加 · 全局 seq 连续 · 永不 reset
+
+seed · user · assistant · tool call / result
+图片引用 · 定时器 · 回执 · 来信事件</div>
+              <div class="nar-mini">
+                <div class="nm"><b>可带走</b><span>导出包（.mangozpack）在设置窗 / 右上导出图标</span></div>
+                <div class="nm"><b>可删除</b><span>按要求硬删用 mangozctl scrub，写壳留痕不篡改旧行</span></div>
+              </div>
+              <div class="nar-foot">原始档案并入今天：点开任何一行就是账本原文（带 seq）；侧账 ticks 只进折叠流，不计入账本卷数。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-commitments" role="tabpanel">
+              <div class="nar-lead"><h2>承诺</h2><span>承诺不衰减 · 到点触发</span></div>
+              <div class="nar-mini">
+                <div class="nm"><b>今晚 21:00</b><span>提醒你给母亲回电话</span></div>
+                <div class="nm"><b>每天 15:30</b><span>连轴转两小时就提醒你起身喝水</span></div>
+                <div class="nm"><b>周五 18:00</b><span>把本周周报的要点整理给你</span></div>
+              </div>
+              <div class="nar-foot">答应过的事不会淡忘；改期、完成、关闭都在这一页（原前瞻合并进来），不占今天的流。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-people" role="tabpanel">
+              <div class="nar-lead"><h2>朋友</h2><span>按人聚合 · 点开是时间线</span></div>
+              <div class="nar-mini">
+                <div class="nm"><b>阿哲</b><span>朋友 · 2 条 · 不吃辣（你说过 · seq 921）· 喜欢爬山</span></div>
+                <div class="nm"><b>小满</b><span>只知道名字，你还没细说</span></div>
+              </div>
+              <div class="nar-foot">朋友抽屉：隐藏这个人 / 整个抽屉只影响显示，数据仍在；纠正 / 降权 / 失效 / 删除走事实菜单。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-states" role="tabpanel">
+              <div class="nar-lead"><h2>状态</h2><span>8 种不好看的时刻怎么说</span></div>
+              <div class="nar-mini">
+                <div class="nm"><b>静默时段</b><span>现在是静默时段（23:30–08:00），我把要说的话留到明早。<em>· 当前</em></span></div>
+                <div class="nm"><b>成长冻结</b><span>成长已冻结：接下来我只会用现在学会的东西。想解冻随时说。</span></div>
+                <div class="nm"><b>工具失败</b><span>这一步没做成（原因）。没留下副作用，要我换个时间再试？</span></div>
+                <div class="nm"><b>睡眠回来</b><span>你不在的 8 小时里，我补了 2 条到期承诺，其余没事。</span></div>
+                <div class="nm"><b>你说不</b><span>好，这封邮件不发了。我不会换个说法再问一遍。</span></div>
+                <div class="nm"><b>查不到 / 连接器失效 / 做不到</b><span>固定文案卡；没有自动态时只展示文案。</span></div>
+              </div>
+              <div class="nar-foot">不假装成功、每页有下一步；实时命中带「当前」chip（静默 / 冻结 / 拒绝 / 工具失败 / 合盖补账）。</div>
+            </div>
+
+            <div class="layer-pane" id="layer-um" role="tabpanel">
               <div class="nar-lead">
                 <h2>她眼中的你</h2>
                 <span>核心层 · 带来源 / 置信度</span>
@@ -509,17 +569,17 @@ h1 .hl{color:var(--green);background:linear-gradient(transparent 70%, rgba(47,11
                   <div class="f-state" hidden></div>
                 </div>
               </div>
-              <div class="nar-foot">每条都带来源、置信度、有效期；改的是叙事投影，原始档案只追加。</div>
+              <div class="nar-foot">每条都带来源、置信度、有效期（由 origin / weight 推导，无独立 TTL 列）；改的是叙事投影，原始档案只追加。</div>
             </div>
 
             <div class="layer-pane" id="layer-ep" role="tabpanel">
               <div class="nar-lead"><h2>情景记忆</h2><span>带时间 · 衰减快</span></div>
               <ul class="ep-list">
-                <li><span class="ep-time">12-16</span><div><b>你开始做 MangoZ</b><small>src seq 2048 · 置信度高</small></div></li>
-                <li><span class="ep-time">12-15</span><div><b>你说“我爱拿铁”</b><small>src seq 1536 · 置信度高</small></div></li>
-                <li><span class="ep-time">12-14</span><div><b>你说“我爱美式”</b><small>src seq 1024 · 已被更晚陈述覆盖</small></div></li>
+                <li><span class="ep-time">12-16</span><div><b>你开始做 MangoZ</b><small>src seq 2048–2050</small></div></li>
+                <li><span class="ep-time">12-15</span><div><b>你说“我爱拿铁”</b><small>src seq 1536–1540</small></div></li>
+                <li><span class="ep-time">12-14</span><div><b>你说“我爱美式”</b><small>src seq 1024–1028</small></div></li>
               </ul>
-              <div class="nar-foot">事件原样留在原始档案；这里只放带时间、地点、人物的回忆。</div>
+              <div class="nar-foot">事件原样留在原始档案（今天）；这里只放夜间整理出的带时间、地点、人物的回忆。</div>
             </div>
 
             <div class="layer-pane" id="layer-pr" role="tabpanel">
@@ -532,16 +592,6 @@ h1 .hl{color:var(--green);background:linear-gradient(transparent 70%, rgba(47,11
               <div class="nar-foot">从反复成功的协作里提炼；自然语言改不动的习惯，才叫程序记忆。</div>
             </div>
 
-            <div class="layer-pane" id="layer-pro" role="tabpanel">
-              <div class="nar-lead"><h2>前瞻记忆</h2><span>承诺不衰减 · 到点触发</span></div>
-              <div class="nar-mini">
-                <div class="nm"><b>今晚 21:00</b><span>提醒你给母亲回电话</span></div>
-                <div class="nm"><b>每天 15:30</b><span>连轴转两小时就提醒你起身喝水</span></div>
-                <div class="nm"><b>周五 18:00</b><span>把本周周报的要点整理给你</span></div>
-              </div>
-              <div class="nar-foot">答应过的事不会淡忘；改期、完成、关闭都在「承诺」里，不占今天的流。</div>
-            </div>
-
             <div class="layer-pane" id="layer-wm" role="tabpanel">
               <div class="nar-lead"><h2>工作记忆</h2><span>工作台 · 用完即清</span></div>
               <div class="nar-mini">
@@ -549,19 +599,6 @@ h1 .hl{color:var(--green);background:linear-gradient(transparent 70%, rgba(47,11
                 <div class="nm"><b>刚刚</b><span>读完 3 封邮件，摘要已放进事流</span></div>
               </div>
               <div class="nar-foot">工作台不是长期层：任务结束就清空，只有值得留的才投影进叙事。</div>
-            </div>
-
-            <div class="layer-pane" id="layer-ar" role="tabpanel">
-              <div class="nar-lead"><h2>原始档案</h2><span>唯一真相 · 只追加</span></div>
-              <div class="file-line">life.jsonl <span>▸</span> 只追加 · 全局 seq 连续 · 永不 reset
-
-system prompt · user · assistant · tool call / result
-图片引用 · 定时器 · 回执 · 来信事件</div>
-              <div class="nar-mini">
-                <div class="nm"><b>可带走</b><span>导出 JSONL + 叙事摘要，换个地方也能续写</span></div>
-                <div class="nm"><b>可删除</b><span>按要求硬删时写墓碑 / 脱敏事件，留痕不篡改旧行</span></div>
-              </div>
-              <div class="nar-foot">看得见 · 改得动 · 关得掉 · 带得走</div>
             </div>
           </div>
         </div>
@@ -577,7 +614,7 @@ system prompt · user · assistant · tool call / result
     <div class="lg"><div class="lg-k">没有 L · 深度靠层级</div><p>叙事是 M 内的<b>第二层</b>（右上 layers 图标进入）；后台事件折叠成一行；需要大屏看的东西，交给原生 App。</p></div>
   </div>
 
-  <footer class="stage-foot">MangoZ · 瘦身版 UI 原型 · 2026-12-17 · S 菜单栏小窗 + M 贴边面板 · 无左栏 / 无统计 / 无展开态</footer>
+  <footer class="stage-foot">MangoZ · 瘦身版 UI 原型 · 2026-12-17（2026-12-21 八页签修订：今天 / 承诺 / 朋友 / 状态 + 用户模型 / 情景 / 程序 / 工作）· S 菜单栏小窗 + M 贴边面板 · 无左栏 / 无统计 / 无展开态</footer>
 </div>
 
 <script>
@@ -669,6 +706,7 @@ system prompt · user · assistant · tool call / result
     mToday.classList.remove("active");
     mNar.classList.add("active");
     syncState();
+    setTimeout(function(){ if(typeof updateLayerMore === "function"){ updateLayerMore(); } }, 0);
   }
   function showToday(){
     mNar.classList.remove("active");
@@ -687,9 +725,20 @@ system prompt · user · assistant · tool call / result
       }
     });
   });
-  // layer chips inside narrative second layer
+  // layer chips inside narrative second layer（八页签：高频前四优先露出，溢出用右端小三角滑动）
   var lchips = document.querySelectorAll(".lchip");
   var lpaneList = document.querySelectorAll(".layer-pane");
+  var layerChips = document.querySelector(".layer-chips");
+  var layerMore = $("layerMore");
+  function updateLayerMore(){
+    if(!layerChips || !layerMore) return;
+    var overflow = layerChips.scrollWidth - layerChips.clientWidth > 1;
+    layerMore.classList.toggle("show", overflow);
+    if(!overflow) return;
+    var atEnd = layerChips.scrollLeft >= layerChips.scrollWidth - layerChips.clientWidth - 2;
+    layerMore.textContent = atEnd ? "◂" : "▸";
+    layerMore.setAttribute("aria-label", atEnd ? "回到前面的页签" : "更多页签");
+  }
   lchips.forEach(function(chip){
     chip.addEventListener("click", function(){
       var id = chip.getAttribute("data-layer");
@@ -699,8 +748,19 @@ system prompt · user · assistant · tool call / result
         c.setAttribute("aria-selected", on ? "true" : "false");
       });
       lpaneList.forEach(function(p){ p.classList.toggle("active", p.id === "layer-" + id); });
+      if(chip.scrollIntoView){ chip.scrollIntoView({block:"nearest", inline:"nearest"}); }
+      updateLayerMore();
     });
   });
+  if(layerMore && layerChips){
+    layerMore.addEventListener("click", function(){
+      var atEnd = layerChips.scrollLeft >= layerChips.scrollWidth - layerChips.clientWidth - 2;
+      layerChips.scrollTo({ left: atEnd ? 0 : Math.min(layerChips.scrollLeft + 120, layerChips.scrollWidth), behavior:"smooth" });
+      setTimeout(updateLayerMore, 260);
+    });
+    layerChips.addEventListener("scroll", updateLayerMore);
+    window.addEventListener("resize", updateLayerMore);
+  }
   // export / 带走
   var exportBtn = $("exportNar");
   if(exportBtn){

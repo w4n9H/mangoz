@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P5（回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权）
 
-> 状态：设计草案 v1 · 2026-12-21 · **P5.1–P5.7 ✅（2026-12-21）· P5 全部完成**（基线 `v0.0.6` / `2427128`：P1–P4 已完成；本文只定规格，代码与测试按 §10 分步落）
+> 状态：设计草案 v1.1 · 2026-12-21 · **P5.1–P5.7 ✅（2026-12-21）· P5.8 叙事层八页签改版：文档已对齐（2026-12-21），代码未开工**（基线 `v0.0.6` / `2427128`：P1–P4 已完成；本文只定规格，代码与测试按 §10 分步落）
 > 前置：`docs/P0-functional-design.md` v1.4（D1 账本唯一真相 / D2 形态只留 S+M / D3 三层上下文 / D5 人格与叙事六层 / D6 七路三道门 / D9 工程纪律 / Q6 默认项）、`docs/P1-functional-design.md`（15 类事件信封、`messages` 投影、`AppPaths`）、`docs/P2-functional-design.md`（六层投影、`prospects` / `people` / `facts` / `episodes` / `procedures` / `forget` / `correction`、`NightlySchedule.lastFailed`）、`docs/P3-functional-design.md`（`ApprovalCenter` / `ToolFeed` / `MView` 卡壳 / 设置窗）、`docs/P4-functional-design.md`（`WakeScheduler` 七路 / `ticks.jsonl` / `wakes` 表 / `reconcile` / `WakeLoop`）。
 > 原始依据：`docs/raw/mangoz-lookback-relationship-v0.1.html`（v0.1 草案：回看三层折叠 / 承诺墙 4 规则 / 朋友抽屉 4 边界 / 8 个状态页 / 主权四件事）。出处别名同 P0 §7（`[L]` = 回看与关系层、`[N]` = 自我叙事、`[S]` = 存储、`[M]` = 记忆、`[W]` = 唤醒表、`[U]` = 原型）。
 
@@ -24,7 +24,7 @@
 **做**：
 - `MangoZCore`：新增 `Lookback/`（折叠事流 `LookbackFeed`、周记 `WeeklyReport`、状态页 `StatusPages`、承诺墙 `CommitmentBoard`、朋友抽屉 `PeopleBoard`、偏好 `LookbackConfig`、主权动作 `LookbackActions`、壳行 `LedgerRedaction`、硬删 `Scrubber`、导出导入 `ArchiveBundle`）；`Projector` 补 `prospect(reschedule)` 折叠与 `system(config, key:"lookback") → meta.lookback`，新增读 API（`prospects()` / `facts(about:)` / `armedWakes(prospectiveID:)`）；`WakeScheduler.handleMorning` 加周一清晨周记投递 + `reconcileSummary` 内存摘要。
 - SPM 包新增可执行目标 `mangozctl`（`Sources/mangozctl/main.swift` + `Package.swift` product）：`scrub` / `export` / `import` / `rebuild`。
-- App：`MView` 头部 `layers` 按钮点亮并切到叙事层第二层；新增 `NarrativeLayerView.swift`（`今天` / `承诺` / `朋友` / `状态` 四段）；`SettingsView` 加「叙事层」小段（周记开关 / 朋友抽屉 / 隐藏的人 / 导出包按钮）；`AppModel` 加叙事层状态、读模型装配、主权动作方法、导出。
+- App：`MView` 头部 `layers` 按钮点亮并切到叙事层第二层；新增 `NarrativeLayerView.swift`（P5.8 起八页签：`今天` / `承诺` / `朋友` / `状态` / `用户模型` / `情景` / `程序` / `工作`，高频前四在前，右侧小三角滑出后四；头部对齐原始原型「她记得的你」）；`SettingsView` 加「叙事层」小段（周记开关 / 朋友抽屉 / 隐藏的人 / 导出包按钮）；`AppModel` 加叙事层状态、读模型装配、主权动作方法、导出。
 - 门禁：`scripts/gate.sh` step1 增加 `swift build --package-path MangoZCore`（编出 `mangozctl`）再做 `swift test`。
 - 文档：README、P1 / P2 / P4 相关「P5 预留 / 归 P5」口径收口；手测清单。
 
@@ -272,15 +272,30 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 
 ## 9. 上下文、回合与交互（P5 增量）
 
-### 9.1 M 叙事层（第二层，不新开窗）
+### 9.1 M 叙事层（第二层，不新开窗；P5.7 初版 → P5.8 八页签改版）
 
-- 头部 `layers` 按钮：`enabled = true`、`active = model.narrativeOpen`，help「她记得的你（叙事层）」，点击 `model.toggleNarrative()`；再点 / ESC 回对话层（不收起面板）。面板缩回 / 重开回到对话层（不记状态）。
-- 叙事层替换消息流 + 输入条区（只读层），保留头部与底栏；底栏一行小字 `ESC 回对话 · 原文都在 ~/.mangoz/ledger`。顶部四段分段：`今天` / `承诺` / `朋友` / `状态`（选中态沿用 `ZTheme.green`）。
-- **今天**：`ScrollViewReader` 打开滚到底；日分隔 + `FeedGroup` 折叠行（`▸` / `▾` 指示），点开展开 `FeedRow`（`HH:mm` + 文案 + `seq N` / 「无 seq」）；点行下展开原文卡（`type / source / ts` + 全文 monospace 灰框、可复制、`seq N`）；周记组用琥珀边 + `周记` tag；空账空态「今天还没有过什么」。
-- **承诺**：三组标题（`挂着的 N` / `已兑现` / `已放弃`）+ 卡片（沿用审批卡 `cardShell` 视觉：surface 底 + 1px 边 + 圆角 13）。open 卡按钮：`完成`（绿 primary）/ `放弃`（ghost，确认框）/ `改期…`（弹出小菜单：`1 小时后` / `今晚 21:00` / `明早 09:00` / `自定义 HH:mm`）；顶部「管理」→ 勾选态 → 底部「放弃所选（N）」（确认框）。操作成功即随投影刷新（卡片进对应组）。
-- **朋友**：人物卡列表（首字圆标 / 名字 / rel / `私密` chip / `N 条` / 行尾 `…` 菜单 `隐藏这个人`）；点开进朋友圈（顶栏 `‹ 返回` + 名字）；时间线行带 origin 标签与 seq，行尾 `…` 菜单 `纠正… / 降权 / 失效 / 删除`（确认；说明「删除只是不再记得，原文仍在账本；要抹掉原文用 mangozctl scrub」）；空态「只知道名字，你还没细说」；`people_hidden` → 整页空态 + 「去设置里重新显示」。
-- **状态**：8 张文案卡（标题 / 正文 / 下一步），命中的实时态右上 `当前` chip；无自动态的不显示 chip。
-- 不发系统通知 / 不改角标 / 不响铃 / 不新开窗（除导出保存面板）。视图拆到新文件 `mangoz/NarrativeLayerView.swift`（加入 `mangoz.xcodeproj`），避免 `MView.swift` 继续膨胀。
+- **对齐原始原型头部**：叙事层替换 M 对话层的整个视图（仍不新开窗、保留底栏）：左 `‹` 返回对话层（tooltip「返回今天」）、标题「她记得的你」、副标题「Self-Narrative · 第二层 · 可续写 可修订」、右导出图标（打开导出包保存面板，复用 `exportArchive`）；底部小字 `ESC 回对话 · 原文都在 ~/.mangoz/ledger`。`ESC` / 返回箭头回对话层（不收起面板）；面板缩回 / 重开回到对话层（不记状态）。
+- **八页签 & 高频排序**：顶部横向可滑动页签条（隐藏滚动条，胶囊选中态沿用 `ZTheme.green` / `greenSoft`），按高频在前排列：
+  `今天` · `承诺` · `朋友` · `状态` · `用户模型` · `情景` · `程序` · `工作`
+  - 默认完整露出前 4 个高频页签，超出视口宽度的后 4 个隐藏；
+  - 溢出时最右侧显示小三角按钮（`▸`，约 22 pt 轨道）：点一下页签条向右滑一屏/下一组露出隐藏页签；滚到末端后按钮翻为 `◂`，再点滑回开头；页签条本身可横向拖动；选中隐藏页签或切换段时自动滚到可见；未溢出不显示三角；
+  - **合并决策**：原「前瞻」并入「承诺」（同一 `prospects` + `wakes` 与全部操作，不再单设「前瞻」页签）；原「原始档案」并入「今天」（折叠事流 + 档案概览，不再单设「原始档案」页签）。页签总数 = 8。
+- **今天**（= 原「今天」+「原始档案」）：保留折叠事流（按日 / 组折叠、点开逐行带 seq、原文卡 `type / source / ts / payload` 可复制、周记组琥珀边、空态「今天还没有过什么」，默认滚动贴底）并加一条档案概览：`账本 N 卷 · 最后 seq M · 路径 ~/.mangoz/ledger`；保留原型语义：可带走（导出图标 / 设置窗导出包）、可删除（`mangozctl scrub` 硬删写壳留痕、不改旧行）。侧账 `ticks.jsonl` 只属于 `今天` 折叠流，不计入账本卷数。
+- **承诺**（= 原「承诺」+「前瞻」）：三组标题（挂着的 N / 已兑现 N / 已放弃 N）+ 卡片（标题 / kind 标签 / 逾期 / 到期 / 已提醒 N 次 / 下次自醒 / 来源 seq / 回执 seq·用时 / 放弃备注）；open 卡按钮「完成」「放弃」（确认）「改期…」（1 小时后 / 今晚 21:00 / 明早 09:00 / 自定义 HH:mm）；顶部「管理」→ 勾选 → 批量放弃（确认）；操作写 `prospect(done|dropped|reschedule)` + cancel armed wakes（§7.2 不变）。
+- **朋友**：保持 P5.2 朋友抽屉：人物卡列表（首字圆标 / 名字 / rel / `私密` chip / `N 条` / 行尾 `…` 隐藏这个人）；点开人物 = 时间线（事实句 + 你说过/推断/查到 标签 + seq + 观察日，行尾 `…` 菜单 纠正… / 降权 / 失效 / 删除确认）；`people_hidden` 空态「朋友抽屉已隐藏」+「去设置里重新显示」；空事实「只知道名字，你还没细说」。
+- **状态**：保持 P5.6 8 张状态文案卡（标题 / 正文 / 下一步）+ 实时态右上「当前」chip（静默时段 / 成长冻结 / 24h 内拒绝 / 24h 内工具失败 / 本次启动合盖补账）；无自动态的不显示 chip。
+- **用户模型**（新；对齐原型）：小标题「她眼中的你」/ 副标「核心层 · 带来源 / 置信度」；数据 = `facts(about: "self")` 的 active 行，按 `source_seq DESC, observed_at DESC, id ASC`；卡面：
+  - 正文 `statement`；meta 行 `来源 · MM-dd seq N` · `置信度 高 / 中 / 低` · 有效期标签；
+  - 置信度由 `weight` 推导：`≥ 0.9` 高、`≥ 0.5` 中、否则低；有效期标签由 `origin / weight` 推导：`weight < 0.5` →「已降权」、`inference` →「推断 · 待确认」、`user_said` 且高权重 →「长期有效」、其它 →「持续观察」；**不新增 schema 字段 / 不迁移**（schema 无 expires_at / confidence 列）；
+  - 操作直接铺在卡上：`纠正`（展开输入改 statement → `correction`）、`降权`（确认 → `forget(demote)`）、`删除`（确认 → `forget(delete)`，文案说明只删记忆原文仍在账本）；复用 `LookbackActions` 与 `performLookback`；
+  - 空态「还没形成关于你的画像」；页脚「每条都带来源、置信度、有效期；改的是叙事投影，原始档案只追加。」（数据要等 P6 确认 `growth(apply)` 才出现；P5 只读展示 + 动作）。
+- **情景**（新）：小标题「情景记忆」/ 副标「带时间 · 衰减快」；数据 = `Projector.episodes()`（`episodes` 表 `status='active'`，按 `created_seq DESC, id ASC`）；行 = 日期 `MM-dd` + 标题 `title` + meta `src seq from–to`（`from == to` 单个 seq）；点行展开 `body` 摘要；空态「还没有情景摘要（夜间整理后出现）」；页脚「事件原样留在原始档案；这里只放带时间、地点、人物的回忆。」（只读，当前无 UI 操作）。
+- **程序**（新）：小标题「程序记忆」/ 副标「做事的方式 · 改前确认 · 可回滚」；数据 = `Projector.procedures()`（`procedures` 表 `status='active'`，按 `updated_seq DESC, id ASC`）；行 = `name` + `when_to_use` 说明 + 步骤（`steps` 字符串数组逐条 mono）；空态「还没有提炼出做事程序」；页脚「从反复成功的协作里提炼；自然语言改不动的习惯，才叫程序记忆。」（只读；写入仍归 P6 `procedural.learn` apply）。
+- **工作**（新）：小标题「工作记忆」/ 副标「工作台 · 用完即清」；只展示内存态（不落表、无跨重启历史）：
+  - 「当前任务」= 正在写的回合（`liveActivity` / `liveTurnID`）：最后一条 user 文本摘要 + `思考 N 次 · 工具调用 M 次` + 有未决审批卡时标「等你确认」；无则空态「现在没有在做的事」；
+  - 「刚刚」= 最近一条回合账单 `TurnBill`（`feedItems` 中最后一个 `.bill`）：`思考 N 次 · 工具调用 M 次 · 失败 K`（无账单不显示）；
+  - 页脚「工作台不是长期层：任务结束就清空，只有值得留的才投影进叙事。」
+- 视图拆在 `mangoz/NarrativeLayerView.swift`（头部 / 页签条 / 八页）与 Core `Lookback/NarrativeLayers.swift`（`UserModelBoard` / `EpisodesBoard` / `ProceduresBoard`）+ `Projector.episodes() / procedures()`；不发系统通知 / 不改角标 / 不响铃 / 不新开窗（除导出保存面板）。
 
 ### 9.2 周记投递（`WakeScheduler`，不调模型）
 
@@ -306,7 +321,7 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 ### 9.4 调试 / 手测钩子
 
 - 沿用：`MANGOZ_HOME`（隔离数据目录；CLI 同样生效，`--home` 优先）、`MANGOZ_SHOW_M=1`、`MANGOZ_CLOCK_OFFSET`、`MANGOZ_WAKE_TICK=1`、`MANGOZ_RUN_NIGHTLY=1`。
-- 新增（仅 DEBUG）：`MANGOZ_SHOW_NARRATIVE=1`（启动直开叙事层）；`MANGOZ_NARRATIVE_TAB=commitments|people|states|today`（启动落某段）。
+- 新增（仅 DEBUG）：`MANGOZ_SHOW_NARRATIVE=1`（启动直开叙事层）；`MANGOZ_NARRATIVE_TAB=today|commitments|people|states|user_model|episodes|procedures|work`（启动落某页，P5.8 扩后四个）。
 - `mangozctl` 路径规则：`--home <dir>` > 环境 `MANGOZ_HOME` > `~/.mangoz`。
 
 ## 10. 分步与状态
@@ -320,6 +335,7 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 | P5.5 | 导出 / 导回：`ArchiveBundle`（`.mangozpack` 编解码 / 选项剥离 / gzip / 空目录 import）、`mangozctl export·import`（+ `rebuild`）、`ArchiveBundleTests`（roundtrip 字节 + 投影逐表相等 / 选项 / 坏包 / 非空拒绝） | ✅ 2026-12-21（`Lookback/ArchiveBundle.swift`：`ArchiveOptions` / `ArchiveVolume` / `ArchiveBundle` / `ArchiveError`（`unsupportedFormat` / `unsupportedVersion` / `badLine` / `invalidVolumeName` / `blobVerifyFailed` / `targetNotEmpty` / `notArchive`）/ `ExportReport` / `ImportReport`；`encode` 只编码（键排序 JSON + `Gzip`），校验集中在 `decode`（gzip / JSON / format / version / 卷名 / 每行信封 / blob base64+sha256）；`export` 只读不抢锁，按选项把 `relationship.propose` + `about:p_` 的 `correction` / `prospect` + `wake` 换壳 `redacted`（`export:without_people` / `export:without_prospects`），坏行不入包，`--with-blobs` 读账本引用 blob、缺失记 `missing_blobs`；`importArchive` 先校验再抢锁，目标 `ledger/` 非空拒绝（`--force` 旧 `ledger/db/snapshots/blobs` 移入 `backup/import-<stamp>/`），写回卷与 blobs、删旧库后 `ProjectionSync.catchUp` 全量重建、不追加新事件；`mangozctl` 加 `export` / `import`（退出码 2：锁被占 / 目标非空）/ `rebuild`；`ArchiveBundleTests` 11 例绿 · 全量 `./scripts/gate.sh` **GATE GREEN** 555 cases passed（556 含 1 skipped），xcodebuild warnings=0；CLI 手冒烟：export → import → 卷字节一致、rebuild 追加 `system(op:"rebuild", detail:"manual")`） |
 | P5.6 | 周记投递：`WakeScheduler.handleMorning` 加周记（豁免本次 brief 冷却 / 门 2 / 门 3 evidence / 周一补发到 23:00 / 周一当天幂等）、`reconcileSummary` 内存摘要、`WeeklyDeliveryTests`（扩 `WakeSchedulerTests`）；`StatusPages.liveStates` 接线 `reconcileSummary` | ✅ 2026-12-21（`WakeScheduler.swift`：`handleMorning` 拆 `deliverMorningBrief` + 周一 `weeklyCandidate`（本地周一 / `meta.lookback.weekly` / 本周无 `weekly` / `WeeklyReport.compose` 非 nil）→ `attemptWeekly` / `deliverWeekly`（门 2 豁免本次醒来刚发 brief 造成的 `lastChatAt`、门 3 `evidence ⊆ 上周账本 seq 集`、写 `assistant_message(kind:"weekly", ctx_hash:"", usage:nil, grounding:{recall_seqs:[], evidence_seqs})`、`UsageMeter.record("proactive_speak")` 不记 `morning_brief`、侧账 `dayRhythmMorning/acted/why:"weekly.sent"/ledger_seq`）；`morningItems` 空 + 周记命中 → 只 1 条 `acted`（不双写 `gate.empty_brief`）；`weeklyPending` 内存标记：门 2 延后（`gate.recent_chat` / `gate.budget` 等）在周一 08:30–23:00 心跳格补投、过 23:00 / 周二起 `weeklyPending = false` 不补；`budgetSnapshot` 计入 `weekly`；`reconcile` 先算 `reconcileSummary`（离开 ≥1h 的到场摘要：`absenceHours / duePromises / otherCount`，内存、不落账）；`WakeSchedulerTests` 扩 7 例（周一 08:00 一条 + grounding + 侧账单行 + 不调模型 + 08:30/09:00 幂等；空周 / `weekly:false` / 非周一 / 周二不补；07:30 刚聊 → 09:00 补投；08:00 brief + 周记同醒双发；预算满 → 延后且 23:00 过期不补周二；门 3 `999_999` → `silent(no_source)` 零消息）· 全量 `./scripts/gate.sh` **GATE GREEN** 562 cases passed（563 含 1 skipped），xcodebuild warnings=0） |
 | P5.7 | UI 与收尾：`NarrativeLayerView` 四段 + `MView` layers 点亮切换、`AppModel` 叙事层状态 / 读模型 / 动作 / 导出、`SettingsView`「叙事层」段、`gate.sh` step1 加 `swift build`、README + P1 / P2 / P4 口径同步、手测清单；`./scripts/gate.sh` GREEN | ✅ 2026-12-21（`mangoz/NarrativeLayerView.swift`：`今天`（日 / 组折叠、行点开原文卡 seq / type / source / ts / payload / 复制、周记组琥珀边）/ `承诺`（挂着的 / 已兑现 / 已放弃三组 + 完成 / 放弃确认 / 改期菜单 1 小时后·今晚 21:00·明早 09:00·自定义 HH:mm + 管理批量放弃）/ `朋友`（列表 + 详情时间线 + `…` 纠正 / 降权 / 失效 / 删除确认 + 行尾隐藏这个人 + `people_hidden` 空态）/ `状态`（8 卡 + `当前` chip 实时态）+ 底部 `ESC 回对话 · 原文都在 ~/.mangoz/ledger`；`AppModel` 加 `NarrativeTab`、叙事层状态 / `refreshNarrative` / `performLookback` / 动作 / `LookbackConfig` 保存 / `exportArchive`；`MView` layers 按钮点亮切层，`PanelController` ESC 先回对话层并复位，`AppDelegate` DEBUG `MANGOZ_SHOW_NARRATIVE` / `MANGOZ_NARRATIVE_TAB` 钩子；`SettingsView`「叙事层」段（周记开关 / 朋友抽屉开关 / 隐藏的人 × / 导出包 NSSavePanel + 带图片 blobs + 命令行提示）；`project.pbxproj` 纳入 `NarrativeLayerView.swift`；`gate.sh` step1 加 `swift build --package-path MangoZCore`（含 sandbox 降级重试）；`./scripts/gate.sh` **GATE GREEN** 562 cases passed（563 含 1 skipped），xcodebuild warnings=0；首轮失败 1 处：`performLookback` 的 `body` 闭包需 `@escaping`，修正后全绿） |
+| P5.8 | 叙事层八页签改版（对齐 raw 原型）：头部「她记得的你」+ 返回 / 导出、八页签高频前四（今天 / 承诺 / 朋友 / 状态）+ 右侧小三角滑出后四（用户模型 / 情景 / 程序 / 工作）；前瞻并入承诺、原始档案并入今天（折叠流 + 档案概览）；Core 增 `Projector.episodes()/procedures()` 与 `UserModelBoard / EpisodesBoard / ProceduresBoard` + `NarrativeLayersTests`；`NarrativeLayerView` / `AppModel` / `AppDelegate` debug tab / 文档 / 门禁 | 📋 文档已改（2026-12-21），代码未开工 |
 
 ## 11. 门禁与手测
 
@@ -335,6 +351,7 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 - **`ScrubberTests`**（临时 home 造 20+ 事件：user / assistant / tool / snapshot / episode / fact / blob）：scrub user_message seq → 原行成壳（`seq` 保留、`ts` 保留、`type = system`、`payload.op = scrub`）、非目标行逐字节不变；`max(seq)` 不变、新 append 接续（空号保留）；派生 fact / episode 写 `forget(delete)` + 投影 deleted + FTS 无；含目标文本的 snapshot 删、无关 snapshot 留；带 blob 目标无引用 → blob 删、有引用 → 留；`backup/scrub-*/` 有原卷备份；锁被占 → 失败且零写入；重复 scrub → `already` 幂等；scrub 前删库 / scrub 后重建投影 == scrub 后现库；拒绝 scrub `system` / `forget` 行。
 - **`ArchiveBundleTests`**：默认 export → 新 home import → 卷字节相同 + `tableDump` 逐表相等；`--without-prospects` → prospect / wake 行成壳、其余字节不变、`prospects` / `wakes` 表空；`--without-people` → 关系 / 人物 fact 源行成壳、`people` 空、人物 fact 不出；默认包 `blobs` 为空；`--with-blobs` 还原字节；目标非空拒绝、`--force` 旧数据进 `backup/import-*`；坏 `format` / `version` / 坏行拒绝且目标零写入；gzip 往返；缺 blob 记 `missing_blobs` 不失败。
 - **`WeeklyDeliveryTests`**（扩 `WakeSchedulerTests`，用 `ScriptedJudge` / `FixedClock` 同一套）：周一 08:00 有上周活动 → 写 1 条 `assistant_message(kind:"weekly")` + `grounding.evidence_seqs` 非空且全账本有 + 侧账 `acted` + `proactive_speak` 计 1；同日 08:30 / 09:00 心跳不重发（幂等）；周二 08:00 不补；非周一 08:00 不发；`weekly:false` 不发；空周不发；`recent_chat`（07:30 刚聊过）→ 延到 09:00 格；08:00 brief 刚发 → 周记仍可发（豁免本次 brief 冷却）；日预算 3 已满 → 延后并在周一 23:00 后过期（不补到周二）；evidence 不在账本 → 不写消息 + 侧账 `silent(no_source)`；`morningItems` 空 + 周记命中 → 侧账只 1 行 `acted`。
+- **`NarrativeLayersTests`**（P5.8）：`UserModelBoard`：来源标签 `来源 · MM-dd seq N`、置信度 `高/中/低`（weight ≥0.9 / ≥0.5 / 其它）、有效期标签（降权 / 推断待确认 / 长期有效 / 持续观察）、按 `source_seq DESC` 排序、空态；`EpisodesBoard`：只取 active、按 `created_seq DESC`、`MM-dd` 日标签、`src seq from–to`（相等单个）、空态；`ProceduresBoard`：name / when_to_use / steps / 来源 seq / 空态；`Projector.episodes()` / `procedures()` 只返回 active 且排序正确、旧库 / 重建后一致。
 - **`ProjectionTests` / `GoldenTests` 扩展**：`prospect(reschedule)`、`system(config lookback)`、`assistant_message(kind:weekly)`、`wake(cancel)` 逐步 apply == 整库 rebuild 逐表相等；旧 v4 库直接打开（不迁移不拒绝）；`meta.lookback` 缺省 / 非法值回落默认。
 - **`ContextAssemblerTests`**：不改；只确认无回归（稳定层 / 七块 / hash 不变）。
 
@@ -348,7 +365,8 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 7. 命令行（`MANGOZ_HOME` 或 `--home` 隔离目录）：`mangozctl scrub <seq> --yes` 后原文本在 ledger / snapshots / sqlite 里 `grep` 0 命中、原 seq 行变壳、再次 scrub 提示 `already`；App 在跑时 scrub 被拒（锁）；导出 → 搬到空 home → `mangozctl import` → 打开 M 历史 / 承诺 / 朋友与导出前一致；`--without-prospects` 包导入后承诺墙空。
 8. 把时钟拨到周一 08:00（`MANGOZ_CLOCK_OFFSET` 或系统日期）：M 出现一条周记消息（两行数字 + 一句「这周我学到的事」）；同日 08:30 / 09:00 不重复；关掉后下一周不发；空周不发。
 9. 叙事层只看不改：只有点承诺 / 朋友动作、设置开关、命令行才让账本多行；旧行一条没改（除 scrub 目标行）。
-10. 视觉走查：叙事层四段在 380×520–700 面板内不撑爆、长标题 / 长人事实折行或截断；折叠行 / 卡片沿用现有暖纸色 + 1px 边 + `ZTheme` 字阶；不新造配色。
+10. 视觉走查：叙事层八页签在 380×520–700 面板内不撑爆、长标题 / 长人事实折行或截断；折叠行 / 卡片沿用现有暖纸色 + 1px 边 + `ZTheme` 字阶；不新造配色。
+11. P5.8 八页签：叙事层头部显示 `‹` +「她记得的你 / Self-Narrative · 第二层 · 可续写 可修订」+ 导出图标；页签条默认完整显示 今天 / 承诺 / 朋友 / 状态，右侧小三角 `▸` 点击后滑出 用户模型 / 情景 / 程序 / 工作（滑到末尾变 `◂` 可滑回）；各页签点击切换正常，ESC / `‹` 回对话层；「今天」顶部有原始档案概览（卷数 / 最后 seq / 路径），不再有单独「前瞻」「原始档案」页签；用户模型卡显示来源 / 置信度 / 有效期标签，纠正 / 降权 / 删除可用；情景 / 程序 / 工作页空态与数据态正确。
 
 ## 12. 待拍板与已知风险
 
