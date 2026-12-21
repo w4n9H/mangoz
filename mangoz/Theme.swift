@@ -13,11 +13,12 @@ extension Color {
     }
 }
 
-/// 窗口几何（原型是 420 pt 满高；实机 boss 觉得太高太宽，P1.6 收成 360 pt 浮层面板）。
+/// 窗口几何（原型 420 pt 宽 / 近满高；P1.6 曾收到 360 pt；2026-12-21 对照原型偏小，放宽到 400 pt 宽、
+/// 高 560–740 pt（约 72% 可视高）；仍留边不占满屏）。
 enum ZLayout {
-    static let mPanelWidth: CGFloat = 360
-    static let mPanelMaxHeight: CGFloat = 660
-    static let mPanelMinHeight: CGFloat = 500
+    static let mPanelWidth: CGFloat = 400
+    static let mPanelMaxHeight: CGFloat = 740
+    static let mPanelMinHeight: CGFloat = 560
     static let mPanelShadowLeft: CGFloat = 44
     static let mPanelShadowVertical: CGFloat = 14
     /// 消息气泡最大宽 = 流内容宽（面板宽 - 左右 16）的 86%（原型 `.msg`）。

@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import MangoZCore
 
-/// M 贴边面板（宽 360 pt，对齐 `docs/raw/mangoz-ui-prototype-v0.2.html` `.m-panel`）。
+/// M 贴边面板（宽 400 pt，对齐 `docs/raw/mangoz-ui-prototype-v0.2.html` `.m-panel`）。
 /// 头部（头像 / MangoZ / 状态 / 工具）· 消息流（按日分隔 / 用户右绿泡 / AI 左白泡）· 输入条 · 底栏。
 /// P1 无审批卡 / 主动提醒 / 来源按钮（P2+ 接）；麦克风 / 图片按钮 P2a 加。
 struct MView: View {
@@ -60,7 +60,9 @@ struct MView: View {
             LeftRoundedRectangle(radius: 18)
                 .stroke(ZTheme.line, lineWidth: 1)
         )
-        .shadow(color: Color(hex: 0x14171E, opacity: 0.30), radius: 26, x: -12, y: 4)
+        // 原型阴影 `-24px 0 60px -34px rgba(20,23,30,.42)`：大扩散、负 spread、极淡；SwiftUI 没 spread，
+        // 用低不透明度 + 大半径近似，避免面板四周出现一圈明显灰边。
+        .shadow(color: Color(hex: 0x14171E, opacity: 0.14), radius: 24, x: -12, y: 2)
         .overlay(
             LeftRoundedRectangle(radius: 18)
                 .stroke(ZTheme.green.opacity(dropTargeted ? 0.55 : 0), lineWidth: 2)
@@ -207,6 +209,9 @@ struct MView: View {
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // 底色强制纸色：macOS 的 ScrollView 会自带中性白底，不压住会把暖纸底盖成冷白
+            .scrollContentBackground(.hidden)
+            .background(ZTheme.paper)
             .modifier(InitialBottomAnchor())
             .onAppear {
                 if let id = model.focusCardID {
@@ -289,9 +294,9 @@ struct MView: View {
 
     @ViewBuilder
     private func messageRow(_ message: ProjectedMessage) -> some View {
+        // 气泡宽度对齐原型 `.msg{max-width:86%}`：块级 86% 宽、靠左对齐（用户 / AI 同宽同左缘）。
         if message.role == "user" {
             HStack(spacing: 0) {
-                Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 5) {
                     if let blob = message.blob {
                         MessageBlobView(ref: blob, root: model.dataRoot, reloadToken: model.messages.count)
@@ -304,6 +309,7 @@ struct MView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+                .frame(width: Self.maxBubbleWidth, alignment: .leading)
                 .background(
                     UnevenRoundedRectangle(
                         cornerRadii: .init(
@@ -314,7 +320,7 @@ struct MView: View {
                     )
                     .fill(ZTheme.userBubble)
                 )
-                .frame(maxWidth: Self.maxBubbleWidth, alignment: .trailing)
+                Spacer(minLength: 0)
             }
         } else {
             HStack(spacing: 0) {
@@ -324,10 +330,11 @@ struct MView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+                .frame(width: Self.maxBubbleWidth, alignment: .leading)
                 .background(Self.aiShape.fill(Color.white))
                 .overlay(Self.aiShape.strokeBorder(ZTheme.line, lineWidth: 1))
-                .shadow(color: Color(hex: 0x14171E, opacity: 0.10), radius: 7, x: 0, y: 4)
-                .frame(maxWidth: Self.maxBubbleWidth, alignment: .leading)
+                // 原型 `0 4px 14px -10px rgba(20,23,30,.2)`：负扩散、极小范围、几乎看不见的投影
+                .shadow(color: Color(hex: 0x14171E, opacity: 0.07), radius: 4, x: 0, y: 3)
                 Spacer(minLength: 0)
             }
         }
@@ -547,6 +554,15 @@ struct MView: View {
             )
     }
 
+    /// 审批卡脚注收成一行：`preview.note` 多数已带「30 分钟不点默认拒」，不再重复第二行
+    /// （原型卡只有 tag / 标题 / 按钮；说明压成一行小字，卡高更接近原型）。
+    private static func approvalNoteLine(_ preview: ApprovalPreview) -> String {
+        let timeout = "30 分钟，过了默认拒"
+        if preview.note.isEmpty { return timeout }
+        if preview.note.contains("30 分钟") { return preview.note }
+        return "\(preview.note) · \(timeout)"
+    }
+
     /// 预览内容是否长到要折叠：超过 3 条 / 任一条含换行（多行命令）/ 总字数 > 96。
     private static func previewNeedsFold(_ lines: [String]) -> Bool {
         if lines.count > 3 { return true }
@@ -647,19 +663,13 @@ struct MView: View {
                         cardPreview(card.id, lines: preview.lines)
                             .padding(.top, 7)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        if !preview.note.isEmpty {
-                            Text(preview.note)
-                                .font(ZTheme.sans(10))
-                                .foregroundStyle(ZTheme.muted)
-                                .lineLimit(2)
-                                .help(preview.note)
-                        }
-                        Text("30 分钟，过了默认拒")
-                            .font(ZTheme.mono(9))
-                            .foregroundStyle(ZTheme.muted.opacity(0.9))
-                    }
-                    .padding(.top, 8)
+                    Text(Self.approvalNoteLine(preview))
+                        .font(ZTheme.sans(10))
+                        .foregroundStyle(ZTheme.muted)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(Self.approvalNoteLine(preview))
+                        .padding(.top, 8)
                     HStack(spacing: 6) {
                         cardButton("批准", style: .primary) {
                             model.approve(card.id)
