@@ -29,7 +29,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 
 - **叙事投影**：事件账本折九表（`messages` / `episodes` / `facts` / `growth_proposals` / `prospects` / `people` / `procedures` 等）+ `recall_fts`；`growth(apply)` 五类效果（user_model / style.note / procedural.learn / prospective.add / relationship.propose）、`forget` 三档、`correction` 超集替换；删库重建自动重放，右键菜单「重建投影」手动重跑（账本只多 `system(rebuild, detail:"manual")`，不调模型）。
 - **召回与画像**：bigram 全文召回（user_said / tool_output / inference / assistant_said / episode / procedure，权重 1.0 / 0.6 / 0.4，过期删除行过滤）；「# 当前画像」四节（关于你 / 挂着的承诺 / 人物 / 程序，上限 20/5/10/10、2000 token 截断、空态「（暂无）」）；【想起的事】带 `seq` 与标签进上下文，0 命中省略；`assistant_message.grounding` 写 `{recall_seqs, evidence_seqs}`。
-- **装配**：稳定层 persona（bundle `Resources/persona/{constitution.md,seed.md}`，sha256 门启动校验，失败弹错且不写账不建库）+ 五块 blocks（persona / profile / recall / history / current）；M 气泡尾注 `hh:mm`（不再显示 `§seq`，悬停可看「账本第 N 行」）；气泡正文 12 pt、可选中复制；AI 气泡按块渲染 Markdown（标题 / 粗斜体 / 行内代码 / 列表 / 引用 / 代码块带复制 / 表格，解析缓存；用户气泡保持纯文本）；打开 M 默认滚到最底下一条。
+- **装配**：稳定层 persona（bundle `Resources/persona/{constitution.md,seed.md}`，sha256 门启动校验，失败弹错且不写账不建库）+ 五块 blocks（persona / profile / recall / history / current）；M 气泡尾注 `hh:mm`（不再显示 `§seq`，悬停可看「账本第 N 行」）；气泡正文 12 pt、可选中复制；AI 气泡按块渲染 Markdown（标题 / 粗斜体 / 行内代码 / 列表 / 引用 / 代码块带复制 / 表格，解析缓存；用户气泡保持纯文本）；打开 M 默认滚到最底下一条；审批卡 / 问询卡预览过长（超长命令 / 多行 / 长生图 prompt）时卡面每条最多 2 行，点「展开看全文 · N 字」在 150 pt 限高框内滚看原文（可选中复制），不再撑爆 360 pt 窄窗（`preview` 与账本数据本身不截断）。
 - **夜间整理**：boot 后与回合成功后按本地 23:30 判定 `NightlySchedule.dueDay`；`NightlyOrganizer` 六步（切段压情景 ≤5 / 提案 ≤3 且 evidence 须在当天账本 / 到期扫描 expire + due / 抽检 3 条入 audit / 落账），每晚 ≤3 次 Flash 调用；同 `day` 幂等，`nightly(failed)` 不自动重试。
 
 ## 已实现（P2a 增量）

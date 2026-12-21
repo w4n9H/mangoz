@@ -24,6 +24,8 @@ struct MView: View {
     @State private var draftFromVoice = false
     /// P3.7：点过「放着不管」本地折叠的卡（不改账本，卡仍未决）
     @State private var collapsedCards: Set<String> = []
+    /// 审批卡预览过长时点过「展开看全文」的卡（只影响卡面展示，不改账本）
+    @State private var expandedCards: Set<String> = []
     /// P3.7：点问询卡「自己写…」后，下一条发的消息带这张卡的 `ask_id`
     @State private var answeringAskID: String?
 
@@ -496,6 +498,11 @@ struct MView: View {
 
     private static let cardTagColor = Color(hex: 0x8B521F)
     private static let cardAmberSoft = Color(hex: 0xC97B3F, opacity: 0.14)
+    /// 审批预览折叠口径：M 卡内宽约 300 pt，等宽 10.5 一行约 46 个半角 / 23 个汉字；
+    /// 超过就默认每条最多 2 行，点「展开看全文」在限高框内滚看原文（防止超长命令撑爆 360 pt 窄窗）。
+    private static let previewFoldChars = 96
+    private static let previewCollapsedLineLimit = 2
+    private static let previewExpandedMaxHeight: CGFloat = 150
 
     @ViewBuilder
     private func cardRow(_ card: ToolFeedCard) -> some View {
@@ -540,6 +547,68 @@ struct MView: View {
             )
     }
 
+    /// 预览内容是否长到要折叠：超过 3 条 / 任一条含换行（多行命令）/ 总字数 > 96。
+    private static func previewNeedsFold(_ lines: [String]) -> Bool {
+        if lines.count > 3 { return true }
+        if lines.contains(where: { $0.contains("\n") || $0.contains("\r") }) { return true }
+        return lines.reduce(0) { $0 + $1.count } > previewFoldChars
+    }
+
+    /// 审批卡预览行：短内容原样铺开；长内容默认每条最多 2 行 + 「展开看全文」，
+    /// 展开后在 150 pt 限高灰框里内滚看原文（可选中复制），卡面高度始终有上限。
+    @ViewBuilder
+    private func cardPreview(_ cardID: String, lines: [String]) -> some View {
+        let folded = Self.previewNeedsFold(lines)
+        let expanded = expandedCards.contains(cardID)
+        VStack(alignment: .leading, spacing: 5) {
+            if folded && expanded {
+                ScrollView(.vertical) {
+                    previewLineStack(lines, lineLimit: nil)
+                }
+                .frame(maxHeight: Self.previewExpandedMaxHeight)
+                .padding(6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(ZTheme.lineSoft.opacity(0.45))
+                )
+            } else {
+                previewLineStack(lines, lineLimit: folded ? Self.previewCollapsedLineLimit : nil)
+            }
+            if folded {
+                Button {
+                    if expanded {
+                        expandedCards.remove(cardID)
+                    } else {
+                        expandedCards.insert(cardID)
+                    }
+                } label: {
+                    Text(expanded ? "收起" : "展开看全文 · \(lines.reduce(0) { $0 + $1.count }) 字")
+                        .font(ZTheme.sans(10, .semibold))
+                        .foregroundStyle(ZTheme.green)
+                }
+                .buttonStyle(.plain)
+                .help(expanded ? "收起预览" : "看完整内容（框内可滚，可选中复制）")
+                .accessibilityLabel(expanded ? "收起预览" : "展开看全文")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func previewLineStack(_ lines: [String], lineLimit: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(ZTheme.mono(10.5))
+                    .foregroundStyle(ZTheme.ink2)
+                    .lineLimit(lineLimit)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func pendingApprovalCard(_ card: ToolFeedCard) -> some View {
         let preview = card.approval.preview
         let collapsed = collapsedCards.contains(card.id)
@@ -552,8 +621,10 @@ struct MView: View {
                 Text(preview.title)
                     .font(ZTheme.sans(12.8, .semibold))
                     .foregroundStyle(ZTheme.ink)
-                    .padding(.top, 6)
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(preview.title)
+                    .padding(.top, 6)
                 if collapsed {
                     HStack(spacing: 6) {
                         Text("放着没管 · 30 分钟，过了默认拒")
@@ -573,21 +644,16 @@ struct MView: View {
                     .padding(.top, 8)
                 } else {
                     if !preview.lines.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
-                                Text(line)
-                                    .font(ZTheme.mono(10.5))
-                                    .foregroundStyle(ZTheme.ink2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(.top, 7)
+                        cardPreview(card.id, lines: preview.lines)
+                            .padding(.top, 7)
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         if !preview.note.isEmpty {
                             Text(preview.note)
                                 .font(ZTheme.sans(10))
                                 .foregroundStyle(ZTheme.muted)
+                                .lineLimit(2)
+                                .help(preview.note)
                         }
                         Text("30 分钟，过了默认拒")
                             .font(ZTheme.mono(9))
@@ -651,14 +717,17 @@ struct MView: View {
                 Text(preview.title)
                     .font(ZTheme.sans(12.8, .semibold))
                     .foregroundStyle(ZTheme.ink)
-                    .padding(.top, 6)
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(preview.title)
+                    .padding(.top, 6)
                 if !preview.lines.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
                         ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
                             cardButton(line, style: .normal, fullWidth: true) {
                                 answerAsk(card.id, text: line)
                             }
+                            .help(line)
                         }
                     }
                     .padding(.top, 8)
@@ -679,6 +748,8 @@ struct MView: View {
                     Text(preview.note)
                         .font(ZTheme.mono(9))
                         .foregroundStyle(ZTheme.muted)
+                        .lineLimit(2)
+                        .help(preview.note)
                         .padding(.top, 6)
                 }
             }
@@ -717,7 +788,9 @@ struct MView: View {
                 Text(text)
                     .font(ZTheme.sans(12.3, .semibold))
                     .foregroundStyle(ok ? ZTheme.ink : ZTheme.ink2)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(text)
                 if !meta.isEmpty {
                     Text(meta)
                         .font(ZTheme.mono(9))
