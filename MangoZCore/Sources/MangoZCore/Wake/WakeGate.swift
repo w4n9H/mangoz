@@ -27,12 +27,15 @@ public enum WakeGate {
         lastChatAt: Date? = nil,
         budget: WakeBudgetSnapshot = .empty,
         userBusy: Bool = false,
-        isMorningBrief: Bool = false
+        isMorningBrief: Bool = false,
+        preferences: RelationPreferences = .default
     ) -> WakeGateResult {
         if userBusy { return .deferred(.userBusy, until: nil) }
 
-        if WakeSchedule.isQuiet(now: now, timeZone: timeZone) {
-            return .deferred(.quiet, until: WakeSchedule.quietEnd(after: now, timeZone: timeZone))
+        if WakeSchedule.isQuiet(now: now, timeZone: timeZone, preferences: preferences) {
+            return .deferred(
+                .quiet, until: WakeSchedule.quietEnd(after: now, timeZone: timeZone, preferences: preferences)
+            )
         }
 
         if let lastChatAt, now.timeIntervalSince(lastChatAt) < WakeLimits.chatCooldown {
@@ -43,8 +46,10 @@ public enum WakeGate {
             return .silent(.briefUsed)
         }
 
-        if budget.proactiveSpeakUsed >= WakeLimits.proactiveSpeakDailyLimit {
-            return .deferred(.budget, until: WakeSchedule.nextMorning(after: now, timeZone: timeZone))
+        if budget.proactiveSpeakUsed >= preferences.proactiveDailyLimit {
+            return .deferred(
+                .budget, until: WakeSchedule.nextMorning(after: now, timeZone: timeZone, preferences: preferences)
+            )
         }
 
         return .pass

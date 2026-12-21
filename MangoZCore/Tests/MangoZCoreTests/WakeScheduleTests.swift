@@ -264,4 +264,58 @@ final class WakeScheduleTests: XCTestCase {
         XCTAssertTrue(plan.expiredSelfWakeIDs.isEmpty)
         XCTAssertFalse(plan.runNightlyCatchUp)
     }
+
+    // MARK: - P6.5 偏好参数（默认不变 + 自定义静默）
+
+    func testDefaultPreferencesMatchLegacyBehavior() {
+        XCTAssertEqual(
+            WakeSchedule.isQuiet(now: date(2026, 12, 21, 23, 30), timeZone: tz, preferences: .default),
+            WakeSchedule.isQuiet(now: date(2026, 12, 21, 23, 30), timeZone: tz)
+        )
+        XCTAssertEqual(
+            WakeSchedule.quietEnd(after: date(2026, 12, 21, 23, 35), timeZone: tz, preferences: .default),
+            date(2026, 12, 22, 8, 0)
+        )
+        XCTAssertEqual(
+            WakeSchedule.nextMorning(after: date(2026, 12, 21, 14, 0), timeZone: tz, preferences: .default),
+            date(2026, 12, 22, 8, 0)
+        )
+    }
+
+    func testCustomQuietWindow22To07() {
+        let prefs = RelationPreferences(quietStartMinute: 22 * 60, quietEndMinute: 7 * 60, proactiveDailyLimit: 3)
+        XCTAssertFalse(WakeSchedule.isQuiet(now: date(2026, 12, 21, 21, 59, 59), timeZone: tz, preferences: prefs))
+        XCTAssertTrue(WakeSchedule.isQuiet(now: date(2026, 12, 21, 22, 0), timeZone: tz, preferences: prefs))
+        XCTAssertTrue(WakeSchedule.isQuiet(now: date(2026, 12, 21, 23, 30), timeZone: tz, preferences: prefs))
+        XCTAssertTrue(WakeSchedule.isQuiet(now: date(2026, 12, 22, 3, 0), timeZone: tz, preferences: prefs))
+        XCTAssertTrue(WakeSchedule.isQuiet(now: date(2026, 12, 22, 6, 59, 59), timeZone: tz, preferences: prefs))
+        XCTAssertFalse(WakeSchedule.isQuiet(now: date(2026, 12, 22, 7, 0), timeZone: tz, preferences: prefs))
+        XCTAssertFalse(WakeSchedule.isQuiet(now: date(2026, 12, 22, 12, 0), timeZone: tz, preferences: prefs))
+
+        XCTAssertEqual(
+            WakeSchedule.quietEnd(after: date(2026, 12, 21, 22, 30), timeZone: tz, preferences: prefs),
+            date(2026, 12, 22, 7, 0)
+        )
+        XCTAssertEqual(
+            WakeSchedule.quietEnd(after: date(2026, 12, 22, 6, 59, 59), timeZone: tz, preferences: prefs),
+            date(2026, 12, 22, 7, 0)
+        )
+        XCTAssertEqual(
+            WakeSchedule.nextMorning(after: date(2026, 12, 22, 7, 0), timeZone: tz, preferences: prefs),
+            date(2026, 12, 23, 7, 0),
+            "07:00 整已过，下一次是次日"
+        )
+    }
+
+    func testPreferencesFromOnboardingAnswers() {
+        let prefs = RelationPreferences.from(
+            OnboardingAnswers(
+                quietStart: "22:00", quietEnd: "07:00", proactive: .quiet,
+                skipped: ["name", "focus", "avoid", "ritual"]
+            )
+        )
+        XCTAssertEqual(prefs, RelationPreferences(quietStartMinute: 1320, quietEndMinute: 420, proactiveDailyLimit: 1))
+        XCTAssertEqual(RelationPreferences.from(nil), .default)
+        XCTAssertEqual(RelationPreferences.from(.allSkipped()), .default)
+    }
 }

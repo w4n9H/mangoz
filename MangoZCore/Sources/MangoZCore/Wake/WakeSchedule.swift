@@ -116,24 +116,30 @@ public enum WakeSchedule {
 
     // MARK: - 静默时段与清晨
 
-    public static func isQuiet(now: Date, timeZone: TimeZone) -> Bool {
+    public static func isQuiet(
+        now: Date, timeZone: TimeZone, preferences: RelationPreferences = .default
+    ) -> Bool {
         let minutes = minuteOfDay(now, timeZone: timeZone)
-        return minutes >= WakeLimits.quietStartMinute || minutes < WakeLimits.quietEndMinute
+        return preferences.isQuiet(minuteOfDay: minutes)
     }
 
-    /// 静默结束时刻（若当前在 08:00 前则是当日 08:00，否则次日 08:00）。
-    public static func quietEnd(after: Date, timeZone: TimeZone) -> Date {
-        nextMorning(after: after, timeZone: timeZone)
+    /// 静默结束时刻（下一个严格晚于 `after` 的本地静默结束时间；默认 08:00）。
+    public static func quietEnd(
+        after: Date, timeZone: TimeZone, preferences: RelationPreferences = .default
+    ) -> Date {
+        nextMorning(after: after, timeZone: timeZone, preferences: preferences)
     }
 
-    /// 严格晚于 `after` 的下一个本地 08:00。
-    public static func nextMorning(after: Date, timeZone: TimeZone) -> Date {
+    /// 严格晚于 `after` 的下一个本地静默结束时刻（默认 08:00）。
+    public static func nextMorning(
+        after: Date, timeZone: TimeZone, preferences: RelationPreferences = .default
+    ) -> Date {
         let calendar = gregorian(timeZone)
-        let morning = morningOfDay(containing: after, calendar: calendar)
-        if after < morning {
-            return morning
-        }
-        return calendar.date(byAdding: .day, value: 1, to: morning) ?? morning.addingTimeInterval(86_400)
+        let start = calendar.startOfDay(for: after)
+        let candidate = start.addingTimeInterval(TimeInterval(preferences.quietEndMinute * 60))
+        if candidate > after { return candidate }
+        return calendar.date(byAdding: .day, value: 1, to: candidate)
+            ?? candidate.addingTimeInterval(86_400)
     }
 
     // MARK: - 心跳格

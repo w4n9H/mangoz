@@ -70,6 +70,24 @@ final class WakeSchedulerTests: XCTestCase {
         }
     }
 
+    private final class SpyDriftProbes: DriftProbing, @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [(now: Date?, force: Bool)] = []
+
+        var calls: [(now: Date?, force: Bool)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return recorded
+        }
+
+        func runIfDue(now: Date?, force: Bool) async -> DriftProbeReport? {
+            lock.lock()
+            recorded.append((now, force))
+            lock.unlock()
+            return nil
+        }
+    }
+
     private final class IDSequence: @unchecked Sendable {
         private let lock = NSLock()
         private var next = 0
@@ -1551,5 +1569,149 @@ final class WakeSchedulerTests: XCTestCase {
         let tick = try XCTUnwrap(scheduler.ticks.read().last { $0.kind == .dayRhythmMorning })
         XCTAssertEqual(tick.decision, .silent)
         XCTAssertEqual(tick.why, "gate.no_source")
+    }
+
+    // MARK: - P6.5 清晨挂漂移探针 / 偏好从 onboarding 生效
+
+    func testMorningTickTriggersDriftProbesOnce() async throws {
+        await wire()
+        let spy = SpyDriftProbes()
+        await scheduler.attachDriftProbes(spy)
+        await scheduler.attachJudge(ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) }))
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+        XCTAssertEqual(spy.calls.count, 1)
+        XCTAssertEqual(spy.calls[0].now, date(2026, 12, 21, 8, 0))
+        XCTAssertFalse(spy.calls[0].force)
+
+        // 同日上午继续 tick：清晨只处理一次，不再重复调探针
+        clock.set(date(2026, 12, 21, 8, 30))
+        await scheduler.tick()
+        clock.set(date(2026, 12, 21, 9, 0))
+        await scheduler.tick()
+        XCTAssertEqual(spy.calls.count, 1)
+    }
+
+    func testMorningTickWithoutDriftProbesStillWorks() async throws {
+        await wire()
+        await scheduler.attachJudge(ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) }))
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+        XCTAssertTrue(try assistantEvents().isEmpty, "空清晨不写消息")
+        XCTAssertTrue(scheduler.ticks.read().contains { $0.kind == .dayRhythmMorning })
+    }
+
+    func testOnboardingQuietWindowDefersAndAllowsAtCustomEnd() async throws {
+        await wire()
+        await scheduler.attachJudge(ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) }))
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        let onboarding = try await writer.appendOnboarding(
+            OnboardingAnswers(
+                quietStart: "22:00", quietEnd: "07:00",
+                skipped: ["name", "focus", "avoid", "ritual", "proactive"]
+            )
+        )
+        try projector.apply(onboarding)
+        clock.set(date(2026, 12, 21, 22, 30))
+        let user = try await appendUser("夜里十点半提醒我")
+        try await appendProspect(
+            id: "p_night", title: "夜里看信",
+            dueAt: "2026-12-21T22:45:00.000+08:00",
+            expireAt: "2026-12-22T07:30:00.000+08:00",
+            originSeq: user.seq
+        )
+        try await appendProspect(
+            id: "p_early", title: "七点提醒",
+            dueAt: "2026-12-22T07:00:00.000+08:00",
+            expireAt: "2026-12-22T08:00:00.000+08:00",
+            originSeq: user.seq
+        )
+        model.setHandler { _, _ in ModelResponse(text: "到点了，看看这封信。") }
+
+        clock.set(date(2026, 12, 21, 22, 45))
+        await scheduler.tick()
+        XCTAssertTrue(try assistantEvents().isEmpty, "自定义静默 22:00–07:00 内不开口")
+        XCTAssertTrue(scheduler.ticks.read().contains {
+            $0.kind == .prospectiveDue && $0.why == "gate.quiet"
+        })
+
+        clock.set(date(2026, 12, 22, 6, 30))
+        await scheduler.tick()
+        XCTAssertTrue(try assistantEvents().isEmpty, "06:30 仍在静默")
+
+        clock.set(date(2026, 12, 22, 7, 0))
+        await scheduler.tick()
+        let messages = try assistantEvents()
+        XCTAssertEqual(messages.count, 1, "07:00 自定义静默结束即可开口（默认档仍静默）")
+        XCTAssertEqual(AssistantMessagePayload(json: messages[0].payload).kind, "proactive")
+    }
+
+    func testOnboardingActiveProactiveLimitAllowsFourthMessage() async throws {
+        await wire()
+        await scheduler.attachJudge(ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) }))
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        let onboarding = try await writer.appendOnboarding(
+            OnboardingAnswers(
+                proactive: .active,
+                skipped: ["name", "focus", "avoid", "ritual", "quiet_start", "quiet_end"]
+            )
+        )
+        try projector.apply(onboarding)
+        clock.set(date(2026, 12, 21, 6, 0))
+        _ = try await appendUser("今天四件事")
+        for (index, time) in [(9, 0), (10, 5), (11, 10), (12, 15)].enumerated() {
+            try await appendProspect(
+                id: "p_\(index + 1)", title: "事\(index + 1)",
+                dueAt: String(format: "2026-12-21T%02d:%02d:00.000+08:00", time.0, time.1),
+                expireAt: "2026-12-21T23:00:00.000+08:00"
+            )
+        }
+        model.setHandler { _, _ in ModelResponse(text: "到点了。") }
+
+        for time in [(9, 0), (10, 5), (11, 10), (12, 15)] {
+            clock.set(date(2026, 12, 21, time.0, time.1))
+            await scheduler.tick()
+        }
+        XCTAssertEqual(try assistantEvents().count, 4, "积极档 5 次/天，第 4 条仍可开口")
+        let proactive = await meter.used("proactive_speak")
+        XCTAssertEqual(proactive, 4)
+        XCTAssertFalse(scheduler.ticks.read().contains { $0.why == "gate.budget" })
+    }
+
+    func testOnboardingQuietProactiveLimitDefersSecondMessage() async throws {
+        await wire()
+        await scheduler.attachJudge(ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) }))
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        let onboarding = try await writer.appendOnboarding(
+            OnboardingAnswers(
+                proactive: .quiet,
+                skipped: ["name", "focus", "avoid", "ritual", "quiet_start", "quiet_end"]
+            )
+        )
+        try projector.apply(onboarding)
+        clock.set(date(2026, 12, 21, 6, 0))
+        _ = try await appendUser("今天两件事")
+        for (index, time) in [(9, 0), (10, 5)].enumerated() {
+            try await appendProspect(
+                id: "p_q\(index + 1)", title: "事\(index + 1)",
+                dueAt: String(format: "2026-12-21T%02d:%02d:00.000+08:00", time.0, time.1),
+                expireAt: "2026-12-21T23:00:00.000+08:00"
+            )
+        }
+        model.setHandler { _, _ in ModelResponse(text: "到点了。") }
+
+        for time in [(9, 0), (10, 5)] {
+            clock.set(date(2026, 12, 21, time.0, time.1))
+            await scheduler.tick()
+        }
+        XCTAssertEqual(try assistantEvents().count, 1, "安静档 1 次/天，第 2 条被预算延后")
+        let deferred = try XCTUnwrap(
+            scheduler.ticks.read().last { $0.kind == .prospectiveDue }
+        )
+        XCTAssertEqual(deferred.decision, .deferred)
+        XCTAssertEqual(deferred.why, "gate.budget")
     }
 }

@@ -49,6 +49,8 @@ public actor WakeScheduler: WakeScheduling {
     private var judge: (any WakeJudging)?
     /// 夜间整理（P4.6 `.dayRhythmNight` 调用）。
     private var nightly: (any NightlyRunning)?
+    /// 周漂移探针（P6.5；可空，旧测试默认 nil 不触发）。
+    private var driftProbes: (any DriftProbing)?
     /// 用户在跑回合（P4.5 抢占）：门 2 `userBusy`，醒来回合让位。
     private var userBusy = false
     /// P4.6 心跳退避状态（用户一开口立刻回 30 min）。
@@ -87,7 +89,8 @@ public actor WakeScheduler: WakeScheduling {
         tickLedger: TickLedger? = nil,
         runner: (any WakeRunning)? = nil,
         judge: (any WakeJudging)? = nil,
-        nightly: (any NightlyRunning)? = nil
+        nightly: (any NightlyRunning)? = nil,
+        driftProbes: (any DriftProbing)? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -100,6 +103,7 @@ public actor WakeScheduler: WakeScheduling {
         self.runner = runner
         self.judge = judge
         self.nightly = nightly
+        self.driftProbes = driftProbes
     }
 
     /// 接上醒来回合执行器（`AgentRuntime`；构造顺序有环：先建调度器 → 建 runtime → attach）。
@@ -114,6 +118,16 @@ public actor WakeScheduler: WakeScheduling {
 
     public func attachNightly(_ nightly: any NightlyRunning) {
         self.nightly = nightly
+    }
+
+    /// 接上周漂移探针（P6.5；App boot 注入）。
+    public func attachDriftProbes(_ driftProbes: any DriftProbing) {
+        self.driftProbes = driftProbes
+    }
+
+    /// 每 tick / 每次判定现读关系偏好（编辑 onboarding 后下一次判定即生效）。
+    private func relationPreferences() -> RelationPreferences {
+        RelationPreferences.current(projector: projector)
     }
 
     /// 连接器事件注入入口（P7 真适配器调用）：同 id 二次忽略；返回是否入队。
@@ -504,7 +518,8 @@ public actor WakeScheduler: WakeScheduling {
         let budget = await budgetSnapshot(now: now)
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
-            budget: budget, userBusy: userBusy, isMorningBrief: false
+            budget: budget, userBusy: userBusy, isMorningBrief: false,
+            preferences: relationPreferences()
         )
         switch gate2 {
         case .pass:
@@ -720,7 +735,8 @@ public actor WakeScheduler: WakeScheduling {
         let budget = await budgetSnapshot(now: now)
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
-            budget: budget, userBusy: userBusy, isMorningBrief: false
+            budget: budget, userBusy: userBusy, isMorningBrief: false,
+            preferences: relationPreferences()
         )
         switch gate2 {
         case .pass:
@@ -894,6 +910,12 @@ public actor WakeScheduler: WakeScheduling {
 
     private func handleMorning(_ item: PendingWake, now: Date) async {
         guard case .morning = item else { return }
+        await deliverMorning(item, now: now)
+        // P6.5：清晨流程（含周记）之后顺带跑本周漂移探针（不占门 2/3、不写 assistant_message）
+        _ = await driftProbes?.runIfDue(now: now, force: false)
+    }
+
+    private func deliverMorning(_ item: PendingWake, now: Date) async {
         let started = clock.now()
         let today = Timestamp.dayString(from: now, timeZone: timeZone)
         morningPendingDay = today
@@ -947,7 +969,8 @@ public actor WakeScheduler: WakeScheduling {
         // 门 2（清晨简报口径）
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
-            budget: budget, userBusy: userBusy, isMorningBrief: true
+            budget: budget, userBusy: userBusy, isMorningBrief: true,
+            preferences: relationPreferences()
         )
         switch gate2 {
         case .pass:
@@ -1113,7 +1136,8 @@ public actor WakeScheduler: WakeScheduling {
         let budget = await budgetSnapshot(now: now)
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt,
-            budget: budget, userBusy: userBusy, isMorningBrief: false
+            budget: budget, userBusy: userBusy, isMorningBrief: false,
+            preferences: relationPreferences()
         )
         switch gate2 {
         case .pass:
@@ -1223,7 +1247,8 @@ public actor WakeScheduler: WakeScheduling {
             proactiveSpeakUsed: proactive,
             morningBriefUsed: brief,
             urgentReminderUsed: urgentUsed,
-            selfWakeUsed: selfWakeUsed
+            selfWakeUsed: selfWakeUsed,
+            proactiveLimit: relationPreferences().proactiveDailyLimit
         )
     }
 
@@ -1329,7 +1354,8 @@ public actor WakeScheduler: WakeScheduling {
         let budget = await budgetSnapshot(now: now)
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
-            budget: budget, userBusy: userBusy, isMorningBrief: false
+            budget: budget, userBusy: userBusy, isMorningBrief: false,
+            preferences: relationPreferences()
         )
         var gateQuiet = false
         switch gate2 {
@@ -1452,7 +1478,8 @@ public actor WakeScheduler: WakeScheduling {
             let budget = await budgetSnapshot(now: now)
             let gate2 = WakeGate.canSpeak(
                 now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
-                budget: budget, userBusy: userBusy, isMorningBrief: false
+                budget: budget, userBusy: userBusy, isMorningBrief: false,
+                preferences: relationPreferences()
             )
             if gate2.passed {
                 let evidence = [wake.createdSeq]
@@ -1661,7 +1688,8 @@ public actor WakeScheduler: WakeScheduling {
         let budget = await budgetSnapshot(now: now)
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
-            budget: budget, userBusy: userBusy, isMorningBrief: false
+            budget: budget, userBusy: userBusy, isMorningBrief: false,
+            preferences: relationPreferences()
         )
         var gateQuiet = false
         switch gate2 {

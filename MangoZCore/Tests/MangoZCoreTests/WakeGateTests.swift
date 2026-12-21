@@ -179,4 +179,74 @@ final class WakeGateTests: XCTestCase {
         XCTAssertEqual(deferred.reason, .quiet)
         XCTAssertEqual(deferred.deferredUntil, date(2026, 12, 22, 8, 0))
     }
+
+    // MARK: - P6.5 偏好参数（主动档位 / 自定义静默）
+
+    func testPreferencesProactiveLimitDaily() {
+        let now = date(2026, 12, 21, 14, 0)
+        let tomorrow = date(2026, 12, 22, 8, 0)
+        let quiet = RelationPreferences(proactiveDailyLimit: 1)
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: now, timeZone: tz, budget: WakeBudgetSnapshot(proactiveSpeakUsed: 0), preferences: quiet),
+            .pass
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: now, timeZone: tz, budget: WakeBudgetSnapshot(proactiveSpeakUsed: 1), preferences: quiet),
+            .deferred(.budget, until: tomorrow),
+            "安静档 1 次/天，第 2 次 deferred"
+        )
+        let active = RelationPreferences(proactiveDailyLimit: 5)
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: now, timeZone: tz, budget: WakeBudgetSnapshot(proactiveSpeakUsed: 4), preferences: active),
+            .pass,
+            "积极档 5 次/天，第 5 次仍可开口"
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: now, timeZone: tz, budget: WakeBudgetSnapshot(proactiveSpeakUsed: 5), preferences: active),
+            .deferred(.budget, until: tomorrow)
+        )
+        // 默认档（3/天）不变
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: now, timeZone: tz, budget: WakeBudgetSnapshot(proactiveSpeakUsed: 2)),
+            .pass
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: now, timeZone: tz, budget: WakeBudgetSnapshot(proactiveSpeakUsed: 3)),
+            .deferred(.budget, until: tomorrow)
+        )
+    }
+
+    func testCustomQuietWindowDeferral() {
+        let prefs = RelationPreferences(quietStartMinute: 22 * 60, quietEndMinute: 7 * 60)
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: date(2026, 12, 21, 21, 59), timeZone: tz, preferences: prefs),
+            .pass
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: date(2026, 12, 21, 22, 0), timeZone: tz, preferences: prefs),
+            .deferred(.quiet, until: date(2026, 12, 22, 7, 0))
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: date(2026, 12, 22, 6, 30), timeZone: tz, preferences: prefs),
+            .deferred(.quiet, until: date(2026, 12, 22, 7, 0))
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: date(2026, 12, 22, 7, 0), timeZone: tz, preferences: prefs),
+            .pass
+        )
+    }
+
+    func testBudgetSnapshotCustomProactiveLimit() {
+        XCTAssertEqual(
+            WakeBudgetSnapshot(proactiveSpeakUsed: 4, proactiveLimit: 5).proactiveSpeakRemaining, 1
+        )
+        XCTAssertEqual(
+            WakeBudgetSnapshot(proactiveSpeakUsed: 5, proactiveLimit: 5).proactiveSpeakRemaining, 0
+        )
+        XCTAssertEqual(
+            WakeBudgetSnapshot(proactiveSpeakUsed: 2, proactiveLimit: 1).proactiveSpeakRemaining, 0,
+            "剩余不为负"
+        )
+        XCTAssertEqual(WakeBudgetSnapshot(proactiveSpeakUsed: 1).proactiveLimit, 3)
+    }
 }

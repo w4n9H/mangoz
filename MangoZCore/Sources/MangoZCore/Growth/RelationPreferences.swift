@@ -26,6 +26,12 @@ public struct RelationPreferences: Equatable, Sendable {
         proactiveDailyLimit: WakeLimits.proactiveSpeakDailyLimit
     )
 
+    /// 从投影 meta.onboarding 现读（每 tick / 每次判定调用）；缺失 / 非法回落 `.default`。
+    public static func current(projector: Projector) -> RelationPreferences {
+        let answers = try? projector.onboardingAnswers()
+        return from(answers ?? nil)
+    }
+
     /// 从 onboarding 答案派生；`nil` / 非法值回落 `.default`。
     public static func from(_ answers: OnboardingAnswers?) -> RelationPreferences {
         guard let answers else { return .default }

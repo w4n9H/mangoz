@@ -96,23 +96,27 @@ public struct WakeBudgetSnapshot: Equatable, Sendable {
     public let morningBriefUsed: Int
     public let urgentReminderUsed: Int
     public let selfWakeUsed: Int
+    /// 每日主动开口上限（P6：由 onboarding 主动档位派生，缺省 3 = P4 常量）。
+    public let proactiveLimit: Int
 
     public init(
         proactiveSpeakUsed: Int = 0,
         morningBriefUsed: Int = 0,
         urgentReminderUsed: Int = 0,
-        selfWakeUsed: Int = 0
+        selfWakeUsed: Int = 0,
+        proactiveLimit: Int = WakeLimits.proactiveSpeakDailyLimit
     ) {
         self.proactiveSpeakUsed = proactiveSpeakUsed
         self.morningBriefUsed = morningBriefUsed
         self.urgentReminderUsed = urgentReminderUsed
         self.selfWakeUsed = selfWakeUsed
+        self.proactiveLimit = proactiveLimit
     }
 
     public static let empty = WakeBudgetSnapshot()
 
     public var proactiveSpeakRemaining: Int {
-        max(0, WakeLimits.proactiveSpeakDailyLimit - proactiveSpeakUsed)
+        max(0, proactiveLimit - proactiveSpeakUsed)
     }
 
     public var morningBriefRemaining: Int {
