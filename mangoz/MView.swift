@@ -1155,6 +1155,8 @@ struct MView: View {
                 }
             }
             .frame(width: 24, height: 24)
+            // 图标是纯描边、没底色：不加 contentShape 时命中区只有笔画本身（24×24 里大部分点不动，时好时坏）
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -1252,6 +1254,8 @@ struct MView: View {
             ZIcon(kind: .image, size: 15)
                 .foregroundStyle(enabled ? ZTheme.muted : ZTheme.muted.opacity(0.45))
                 .frame(width: 24, height: 24)
+                // 同上：无底色图标按钮必须显式给 24×24 矩形命中区
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
