@@ -13,6 +13,8 @@ final class SpeechInput: ObservableObject {
 
     private var root: URL?
     private var apiKeyProvider: @Sendable () -> String? = { nil }
+    /// 语音入口自己弹的系统提示（钥匙串授权框 / 麦克风权限框）前后通知：期间 M 失焦不缩回
+    private var onModalHold: ((Bool) -> Void)?
     private var onInsert: ((String) -> Void)?
     private var recorder: AVAudioRecorder?
     private var fileURL: URL?
@@ -24,10 +26,12 @@ final class SpeechInput: ObservableObject {
     func configure(
         root: URL,
         apiKeyProvider: @escaping @Sendable () -> String?,
+        onModalHold: @escaping (Bool) -> Void,
         onInsert: @escaping (String) -> Void
     ) {
         self.root = root
         self.apiKeyProvider = apiKeyProvider
+        self.onModalHold = onModalHold
         self.onInsert = onInsert
     }
 
@@ -52,20 +56,28 @@ final class SpeechInput: ObservableObject {
 
     func start() {
         guard let root else { return }
+        // 读 key（可能弹钥匙串授权框）/ 首次麦克风权限框都会让 M 失焦：先挂起「失焦缩回」，
+        // 不然后台系统框一出现 M 就收起，像点了没反应
+        let hold = onModalHold
+        hold?(true)
         guard apiKeyProvider()?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
+            hold?(false)
             state = .failed(.recognition(.missingKey))
             return
         }
         guard AVCaptureDevice.default(for: .audio) != nil else {
+            hold?(false)
             state = .failed(.noInputDevice)
             return
         }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
+            hold?(false)
             beginRecording(root: root)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                 Task { @MainActor [weak self] in
+                    hold?(false)
                     guard let self else { return }
                     if granted {
                         self.beginRecording(root: root)
@@ -75,8 +87,10 @@ final class SpeechInput: ObservableObject {
                 }
             }
         case .denied, .restricted:
+            hold?(false)
             state = .failed(.permissionDenied)
         @unknown default:
+            hold?(false)
             state = .failed(.permissionDenied)
         }
     }

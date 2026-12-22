@@ -352,6 +352,22 @@ final class AppModel: ObservableObject {
     private var forceOnboardingForDebug = false
     /// PanelController 注入：打开 M 面板（设置窗「改关系初始…」用）
     var onOpenMRequested: (() -> Void)?
+    /// PanelController 注入：App 自己的模态框 / 系统提示结束、M 可重新接回 key
+    var onModalHoldEnded: (() -> Void)?
+    /// App 正在弹模态框 / 系统授权提示（选图、导出、麦克风权限 / 钥匙串授权框）的层数。
+    /// >0 时 M 失焦不算「点外面」，不自动缩回（`PanelController.windowDidResignKey`）。
+    private var modalHoldCount = 0
+    var isModalHoldActive: Bool { modalHoldCount > 0 }
+
+    func beginModalHold() {
+        modalHoldCount += 1
+    }
+
+    func endModalHold() {
+        guard modalHoldCount > 0 else { return }
+        modalHoldCount -= 1
+        if modalHoldCount == 0 { onModalHoldEnded?() }
+    }
 
     /// M 面板当前应显示引导 / 编辑页（替换对话区与输入条）
     var showOnboarding: Bool { onboardingNeeded || onboardingEditing }

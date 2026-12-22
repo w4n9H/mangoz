@@ -905,6 +905,8 @@ struct SettingsLayerView: View {
         panel.canCreateDirectories = false
         panel.prompt = "加入工作区"
         panel.message = "选一个目录（她可以读这里；写这里也要先问你）"
+        model.beginModalHold()
+        defer { model.endModalHold() }
         guard panel.runModal() == .OK else { return }
         let picked = panel.urls
         guard !picked.isEmpty else { return }
@@ -938,6 +940,9 @@ enum ExportPanel {
         if let type = UTType(filenameExtension: "mangozpack") {
             panel.allowedContentTypes = [type]
         }
+        // 保存面板也是 App 模态框：开着时 M 失焦不缩回
+        model.beginModalHold()
+        defer { model.endModalHold() }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         onPicked(url)
     }

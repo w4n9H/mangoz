@@ -49,6 +49,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         // P6.6：设置窗 / 叙事层的「改关系初始…」→ 打开 M 进编辑态
         model.onOpenMRequested = { [weak self] in self?.openM() }
+        // 模态框（选图 / 导出）或系统提示（麦克风 / 钥匙串授权）关掉后：不要把面板留在失焦状态，接回 key
+        model.onModalHoldEnded = { [weak self] in
+            guard let self, self.isMOpen, let panel = self.mPanel else { return }
+            self.resetIdle()
+            NSApp.activate()
+            if !panel.isKeyWindow { panel.makeKey() }
+        }
         let panel = ensureEdgePanel()
         layoutEdge(panel)
         panel.orderFront(nil)
@@ -410,6 +417,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         let work = DispatchWorkItem { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.isMOpen, !self.model.pinned else { return }
+                // 模态框开着期间用户可能在文件面板里挑图：不计闲置，重新计时
+                if self.model.isModalHoldActive || NSApp.modalWindow != nil {
+                    self.resetIdle()
+                    return
+                }
                 self.closeM()
             }
         }
@@ -449,6 +461,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         } else if window === mPanel {
             guard isMOpen, !model.pinned, !model.showOnboarding else { return }
             if Date() < mOpenGraceUntil { return }
+            // 自己弹的模态框 / 系统授权提示抢走 key 不算「点外面」：否则点图片 / 麦克风的瞬间面板就缩回，
+            // 看起来像「按钮点不了」（且选完图 / 授完权结果也看不见）
+            if model.isModalHoldActive || NSApp.modalWindow != nil { return }
             closeM()
         }
     }

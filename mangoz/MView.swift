@@ -118,6 +118,9 @@ struct MView: View {
             speech.configure(
                 root: model.dataRoot,
                 apiKeyProvider: { AppModel.speechAPIKey() },
+                onModalHold: { active in
+                    if active { model.beginModalHold() } else { model.endModalHold() }
+                },
                 onInsert: { inserted in
                     if !composerBridge.insert(inserted) {
                         draft += inserted
@@ -1257,6 +1260,9 @@ struct MView: View {
     }
 
     private func chooseImage() {
+        // 选图面板是 App 自己的模态框：开着时 M 失焦不缩回，选完图 / 取消后还在原地
+        model.beginModalHold()
+        defer { model.endModalHold() }
         switch ImageIntake.pickImage() {
         case .picked(let pending):
             setPendingImage(pending)
