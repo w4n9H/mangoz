@@ -489,7 +489,9 @@ final class AppModel: ObservableObject {
             } else {
                 credentialStore = ConnectorKeychain()
                 adapters["calendar"] = CalendarAdapter()
-                if let mail = credentialStore.readMail() {
+                // 只有账本里邮件处于已连接才碰连接器钥匙串（避免清空数据根后无端弹授权框）
+                let mailConnected = ((try? session.projector.connectorStates()) ?? [:])["mail"]?.isConnected == true
+                if mailConnected, let mail = credentialStore.readMail() {
                     adapters["mail"] = MailAdapter(credentials: mail)
                 }
             }
@@ -1697,7 +1699,8 @@ final class AppModel: ObservableObject {
         dogfoodStage = stage
         evalCapabilities = CapabilityProfile(stage: stage)
         connectorStates = (try? session.projector.connectorStates()) ?? [:]
-        connectorMailConfigured = connectorCredentialStore?.readMail() != nil
+        // 只按账本状态显示，不在每次刷新时读钥匙串（密码/授权码只在真正连接或重连时取）
+        connectorMailConfigured = connectorStates["mail"]?.isConnected == true
         scorecard = try? session.projector.scorecard()
         evalFeedback = (try? session.projector.evalFeedback()) ?? []
         evalPolicy = (try? session.projector.evalPolicy()) ?? .empty

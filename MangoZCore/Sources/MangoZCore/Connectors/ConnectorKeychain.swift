@@ -85,44 +85,59 @@ public final class ConnectorKeychain: ConnectorCredentialStore, @unchecked Senda
     public static let mailKey = "mail"
 
     private let driver: any KeychainDriver
+    private let lock = NSLock()
+    /// 进程内只读一次：nil = 本进程还没读过钥匙串；读完即使为空也缓存，之后所有读走内存。
+    private var cache: [String: JSONValue]?
 
     public init(driver: any KeychainDriver = SystemKeychainDriver()) {
         self.driver = driver
     }
 
-    private func readRoot() -> [String: JSONValue] {
-        guard let data = driver.read(service: Self.service, account: Self.account),
-              let value = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let object = value.objectValue
-        else { return [:] }
-        return object
+    private func readRootLocked() -> [String: JSONValue] {
+        if let cache { return cache }
+        var root: [String: JSONValue] = [:]
+        if let data = driver.read(service: Self.service, account: Self.account),
+           let value = try? JSONDecoder().decode(JSONValue.self, from: data),
+           let object = value.objectValue {
+            root = object
+        }
+        cache = root
+        return root
     }
 
-    private func writeRoot(_ root: [String: JSONValue]) throws {
-        let data = try LedgerCodec.encodePayloadText(.object(root)).data(using: .utf8) ?? Data("{}".utf8)
+    private func writeRootLocked(_ root: [String: JSONValue]) throws {
         if root.isEmpty {
             try driver.delete(service: Self.service, account: Self.account)
+            cache = [:]
             return
         }
+        let data = try LedgerCodec.encodePayloadText(.object(root)).data(using: .utf8) ?? Data("{}".utf8)
         try driver.save(service: Self.service, account: Self.account, data: data)
+        cache = root
     }
 
     public func readMail() -> MailCredentials? {
-        guard let raw = readRoot()[Self.mailKey] else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let raw = readRootLocked()[Self.mailKey] else { return nil }
         return MailCredentials(json: raw)
     }
 
     public func saveMail(_ credentials: MailCredentials) throws {
         guard credentials.isValid else { throw KeychainStoreError.emptyKey }
-        var root = readRoot()
+        lock.lock()
+        defer { lock.unlock() }
+        var root = readRootLocked()
         root[Self.mailKey] = credentials.json
-        try writeRoot(root)
+        try writeRootLocked(root)
     }
 
     public func deleteMail() throws {
-        var root = readRoot()
+        lock.lock()
+        defer { lock.unlock() }
+        var root = readRootLocked()
         root.removeValue(forKey: Self.mailKey)
-        try writeRoot(root)
+        try writeRootLocked(root)
     }
 }
 
