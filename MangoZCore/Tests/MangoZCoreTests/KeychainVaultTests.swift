@@ -152,5 +152,9 @@ final class KeychainVaultTests: XCTestCase {
         XCTAssertEqual(DeepSeekKeychain.service, "app.mangoz.deepseek")
         XCTAssertEqual(MiniMaxKeychain.account, "apiKey")
         XCTAssertEqual(DeepSeekKeychain.account, "apiKey")
+        // 连接器凭证也在这唯一一条里（逻辑键 connectors.mail），不再单独占条目
+        XCTAssertEqual(ConnectorKeychain.service, KeychainVault.service)
+        XCTAssertEqual(ConnectorKeychain.account, KeychainVault.account)
+        XCTAssertEqual(ConnectorKeychain.vaultKey, KeychainVault.connectorsKey)
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 邮件账号凭证（仅 QQ 邮箱；`app.mangoz.connectors / v1` 的 `mail` 字段）。
+/// 邮件账号凭证（仅 QQ 邮箱；与 API key 共用唯一钥匙串条目 `app.mangoz.vault / v1` 的 `connectors.mail` 字段）。
 /// IMAP `imap.qq.com:993` / SMTP `smtp.qq.com:465`（QQ 预设固定，不要求用户填；保留 host/port 字段兼容手填）。
 public struct MailCredentials: Equatable, Codable, Sendable {
     public var host: String
@@ -76,68 +76,52 @@ public protocol ConnectorCredentialStore: Sendable {
     func deleteMail() throws
 }
 
-/// 连接器凭证唯一来源：`KeychainDriver` service `app.mangoz.connectors` / account `v1`，
-/// 值 = JSON `{ "mail": { host, port, smtp_host, smtp_port, user, password } }`。
+/// 连接器凭证唯一来源：与 API key 共用 `app.mangoz.vault / v1` 里的 `connectors` 逻辑键，
+/// 值 = `{ "mail": { host, port, smtp_host, smtp_port, user, password } }`。
+/// 不再单独占 `app.mangoz.connectors` 条目（一次重编最多只授权一次；老条目只留不读）。
 /// 凭证绝不进账本 / 快照 / 日志。日历走系统权限，无凭证。
 public final class ConnectorKeychain: ConnectorCredentialStore, @unchecked Sendable {
-    public static let service = "app.mangoz.connectors"
-    public static let account = "v1"
+    /// 与 `KeychainVault` 同一条：所有密钥共用唯一的 `app.mangoz.vault / v1`。
+    public static let service = KeychainVault.service
+    public static let account = KeychainVault.account
+    public static let vaultKey = KeychainVault.connectorsKey
     public static let mailKey = "mail"
+    /// 老版本的独立连接器条目（只作历史说明，不再读写）。
+    public static let legacyService = "app.mangoz.connectors"
 
-    private let driver: any KeychainDriver
-    private let lock = NSLock()
-    /// 进程内只读一次：nil = 本进程还没读过钥匙串；读完即使为空也缓存，之后所有读走内存。
-    private var cache: [String: JSONValue]?
+    private let vault: KeychainVault
 
-    public init(driver: any KeychainDriver = SystemKeychainDriver()) {
-        self.driver = driver
+    public init(vault: KeychainVault = .shared) {
+        self.vault = vault
     }
 
-    private func readRootLocked() -> [String: JSONValue] {
-        if let cache { return cache }
-        var root: [String: JSONValue] = [:]
-        if let data = driver.read(service: Self.service, account: Self.account),
-           let value = try? JSONDecoder().decode(JSONValue.self, from: data),
-           let object = value.objectValue {
-            root = object
-        }
-        cache = root
-        return root
-    }
-
-    private func writeRootLocked(_ root: [String: JSONValue]) throws {
-        if root.isEmpty {
-            try driver.delete(service: Self.service, account: Self.account)
-            cache = [:]
-            return
-        }
-        let data = try LedgerCodec.encodePayloadText(.object(root)).data(using: .utf8) ?? Data("{}".utf8)
-        try driver.save(service: Self.service, account: Self.account, data: data)
-        cache = root
+    /// 测试 / 隔离实例：用指定驱动建一个独立 vault（进程内仍只读一次）。
+    public init(driver: any KeychainDriver) {
+        self.vault = KeychainVault(driver: driver)
     }
 
     public func readMail() -> MailCredentials? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let raw = readRootLocked()[Self.mailKey] else { return nil }
+        guard let container = vault.readValue(Self.vaultKey)?.objectValue,
+              let raw = container[Self.mailKey]
+        else { return nil }
         return MailCredentials(json: raw)
     }
 
     public func saveMail(_ credentials: MailCredentials) throws {
         guard credentials.isValid else { throw KeychainStoreError.emptyKey }
-        lock.lock()
-        defer { lock.unlock() }
-        var root = readRootLocked()
-        root[Self.mailKey] = credentials.json
-        try writeRootLocked(root)
+        try vault.updateValue(Self.vaultKey) { existing in
+            var root = existing?.objectValue ?? [:]
+            root[Self.mailKey] = credentials.json
+            return .object(root)
+        }
     }
 
     public func deleteMail() throws {
-        lock.lock()
-        defer { lock.unlock() }
-        var root = readRootLocked()
-        root.removeValue(forKey: Self.mailKey)
-        try writeRootLocked(root)
+        try vault.updateValue(Self.vaultKey) { existing in
+            guard var root = existing?.objectValue else { return nil }
+            root.removeValue(forKey: Self.mailKey)
+            return root.isEmpty ? nil : .object(root)
+        }
     }
 }
 

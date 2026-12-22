@@ -1,46 +1,69 @@
 import XCTest
 @testable import MangoZCore
 
-/// 连接器凭证（`app.mangoz.connectors / v1`）：进程内只读一次（避免每次刷新/启动都弹钥匙串授权）。
+/// 连接器凭证和 API key 共用唯一钥匙串条目 `app.mangoz.vault / v1`（逻辑键 `connectors.mail`），
+/// 不再单独占 `app.mangoz.connectors` 条目（一次重编最多只授权一次）。
 final class ConnectorKeychainTests: XCTestCase {
     private let creds = MailCredentials(user: "u@qq.com", password: "app-code")
 
-    private func seed(_ driver: CountingKeychainDriver, _ credentials: MailCredentials) {
-        let text = (try? LedgerCodec.encodePayloadText(.object(["mail": credentials.json]))) ?? "{}"
-        driver.seed(service: ConnectorKeychain.service, account: ConnectorKeychain.account, value: text)
+    private func seedVault(_ driver: CountingKeychainDriver, _ object: [String: JSONValue]) {
+        let text = (try? LedgerCodec.encodePayloadText(.object(object))) ?? "{}"
+        driver.seed(service: KeychainVault.service, account: KeychainVault.account, value: text)
     }
 
-    func testReadsKeychainOnlyOncePerProcess() {
+    func testMailLivesInSameVaultEntryAsApiKeys() throws {
         let driver = CountingKeychainDriver()
-        seed(driver, creds)
+        seedVault(driver, ["minimax": .string("mm")])
         let store = ConnectorKeychain(driver: driver)
-        XCTAssertEqual(store.readMail(), creds)
-        XCTAssertEqual(store.readMail(), creds)
-        XCTAssertEqual(store.readMail(), creds)
-        XCTAssertEqual(driver.readCount(service: ConnectorKeychain.service), 1)
-    }
-
-    func testSaveRoundTripUpdatesCache() throws {
-        let driver = CountingKeychainDriver()
-        let store = ConnectorKeychain(driver: driver)
-        XCTAssertNil(store.readMail())
         try store.saveMail(creds)
-        XCTAssertEqual(store.readMail(), creds)
-        XCTAssertEqual(store.readMail(), creds)
-        XCTAssertEqual(driver.readCount(service: ConnectorKeychain.service), 1)
-        XCTAssertEqual(driver.writeCount(service: ConnectorKeychain.service), 1)
-        // 模拟重启：新实例从钥匙串读回
+        // 钥匙串里只有 vault 一条，旧 connectors 条目一次都不碰
+        XCTAssertEqual(driver.allKeys(), ["app.mangoz.vault|v1"])
+        XCTAssertEqual(driver.readCount(service: "app.mangoz.connectors"), 0)
+        let raw = try XCTUnwrap(driver.value(service: KeychainVault.service, account: KeychainVault.account))
+        XCTAssertTrue(raw.contains("minimax"))
+        XCTAssertTrue(raw.contains("u@qq.com"))
+        // 模拟重启：新实例从同一条读回
         let restarted = ConnectorKeychain(driver: driver)
         XCTAssertEqual(restarted.readMail(), creds)
     }
 
-    func testDeleteRemovesEntryAndCache() throws {
+    func testReadsVaultOnlyOncePerProcess() {
+        let driver = CountingKeychainDriver()
+        seedVault(driver, [
+            "minimax": .string("mm"),
+            KeychainVault.connectorsKey: .object(["mail": creds.json]),
+        ])
+        let store = ConnectorKeychain(driver: driver)
+        XCTAssertEqual(store.readMail(), creds)
+        XCTAssertEqual(store.readMail(), creds)
+        XCTAssertEqual(store.readMail(), creds)
+        XCTAssertEqual(driver.readCount(service: KeychainVault.service), 1)
+        XCTAssertEqual(driver.readCount(service: "app.mangoz.connectors"), 0)
+    }
+
+    func testDeleteRemovesMailButKeepsApiKeys() throws {
+        let driver = CountingKeychainDriver()
+        seedVault(driver, ["minimax": .string("mm")])
+        let store = ConnectorKeychain(driver: driver)
+        try store.saveMail(creds)
+        XCTAssertEqual(store.readMail(), creds)
+        try store.deleteMail()
+        XCTAssertNil(store.readMail())
+        let raw = try XCTUnwrap(driver.value(service: KeychainVault.service, account: KeychainVault.account))
+        XCTAssertTrue(raw.contains("minimax"))
+        XCTAssertFalse(raw.contains("u@qq.com"))
+        XCTAssertEqual(driver.allKeys(), ["app.mangoz.vault|v1"])
+    }
+
+    func testDeleteOnlyMailKeepsEmptyVaultEntrySoLegacyNeverResurrects() throws {
         let driver = CountingKeychainDriver()
         let store = ConnectorKeychain(driver: driver)
         try store.saveMail(creds)
         try store.deleteMail()
         XCTAssertNil(store.readMail())
-        XCTAssertNil(driver.value(service: ConnectorKeychain.service, account: ConnectorKeychain.account))
-        XCTAssertTrue(driver.allKeys().isEmpty)
+        XCTAssertNotNil(driver.value(service: KeychainVault.service, account: KeychainVault.account))
+        let restarted = ConnectorKeychain(driver: driver)
+        XCTAssertNil(restarted.readMail())
+        XCTAssertEqual(driver.readCount(service: "app.mangoz.connectors"), 0)
     }
 }
