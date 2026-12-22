@@ -1417,10 +1417,12 @@ final class AppModel: ObservableObject {
         let now = clock?.now() ?? Date()
         let events = events ?? feedEvents
         let ticks = TickLedger(root: session.root).read()
-        narrativeEvents = events
-        narrativeDays = LookbackFeed.build(
+        let days = LookbackFeed.build(
             events: events, ticks: ticks, now: now, timeZone: .current
         )
+        // 只有内容真变了才发布：tick / 投影刷新频繁，等值重赋会让叙事层整页重算
+        if narrativeDays != days { narrativeDays = days }
+        if narrativeEvents != events { narrativeEvents = events }
         lookbackConfig = LookbackConfig.load(projector: session.projector)
         commitmentBoard = (try? CommitmentBoard.build(
             projector: session.projector, now: now, timeZone: .current

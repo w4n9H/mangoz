@@ -248,7 +248,9 @@ struct NarrativeLayerView: View {
             archiveOverview
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    // 全量 VStack（非 LazyVStack）：长事流下 Lazy 只按已实例化的前几屏估算高度，
+                    // 贴底锚点 / scrollTo 会把「底」停在旧位置 → 空白或只看到早上的账本
+                    VStack(alignment: .leading, spacing: 10) {
                         if model.narrativeDays.isEmpty {
                             emptyState("今天还没有过什么")
                         } else {
@@ -271,22 +273,20 @@ struct NarrativeLayerView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                 }
-                // 默认贴底：LazyVStack 的底标在 onAppear 时尚未实例化，单靠 scrollTo 会落到中间
-                .defaultScrollAnchor(.bottom)
                 .scrollContentBackground(.hidden)
                 .background(ZTheme.paper)
-                .onAppear {
-                    DispatchQueue.main.async {
-                        proxy.scrollTo("narrative-bottom", anchor: .bottom)
-                    }
-                }
+                .onAppear { scrollTodayToBottom(proxy) }
                 .onChange(of: model.narrativeDays.count) { _, _ in
-                    DispatchQueue.main.async {
-                        proxy.scrollTo("narrative-bottom", anchor: .bottom)
-                    }
+                    scrollTodayToBottom(proxy)
                 }
             }
         }
+    }
+
+    private func scrollTodayToBottom(_ proxy: ScrollViewProxy) {
+        func jump() { proxy.scrollTo("narrative-bottom", anchor: .bottom) }
+        DispatchQueue.main.async(execute: jump)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: jump)
     }
 
     private var archiveOverview: some View {
