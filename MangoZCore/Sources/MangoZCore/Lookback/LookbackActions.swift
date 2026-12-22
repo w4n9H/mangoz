@@ -44,6 +44,28 @@ public enum LookbackActionError: Error, Equatable, CustomStringConvertible {
     }
 }
 
+/// 承诺卡「改期…」的失效时间策略：只改 due 不显式给 expire 时，新 due 若已越过原 expire，
+/// 自动把 expire 顺延到「新 due + max(原 due→expire 窗口, 1 小时)」，避免改期到更晚被校验拒绝。
+public enum ReschedulePolicy {
+    public static let minWindow: TimeInterval = 3600
+
+    /// 需要顺延就返回新的 expire ISO 字符串；不需要 / 缺原 expire / 新 due 非法返回 nil（保留原 expire）。
+    public static func extendedExpire(
+        dueAt: String, currentDueAt: String?, currentExpireAt: String?
+    ) -> String? {
+        guard let newDue = Timestamp.parse(dueAt) else { return nil }
+        guard let expireRaw = currentExpireAt, let currentExpire = Timestamp.parse(expireRaw) else {
+            return nil
+        }
+        guard newDue >= currentExpire else { return nil }
+        var window = minWindow
+        if let currentDueAt, let currentDue = Timestamp.parse(currentDueAt) {
+            window = max(currentExpire.timeIntervalSince(currentDue), minWindow)
+        }
+        return Timestamp.string(from: newDue.addingTimeInterval(window))
+    }
+}
+
 /// 主权四件事之「改得动 / 关得掉」（P5 §7.2 / §7.3）：全部经 `LedgerWriter` + `Projector`，
 /// 先全量校验再逐条写（非法即零写入）；不乐观刷新（账本成功才返回）。
 public actor LookbackActions {

@@ -220,6 +220,30 @@ final class LookbackActionsTests: XCTestCase {
 
     // MARK: - 改期
 
+    func testReschedulePolicyExtendsExpireWhenNewDuePassesIt() {
+        let due = day(15, 16)
+        let expire = day(15, 25)
+        XCTAssertNil(
+            ReschedulePolicy.extendedExpire(
+                dueAt: day(15, 20), currentDueAt: due, currentExpireAt: expire
+            ),
+            "新 due 仍在原 expire 内 → 保留原 expire"
+        )
+        let extended = ReschedulePolicy.extendedExpire(
+            dueAt: day(16, 26), currentDueAt: due, currentExpireAt: expire
+        )
+        XCTAssertEqual(extended.flatMap { Timestamp.parse($0) }, Timestamp.parse(day(17, 26)),
+                       "原窗口不足 1 小时按 1 小时顺延")
+        let longer = ReschedulePolicy.extendedExpire(
+            dueAt: day(19, 0), currentDueAt: day(14, 0), currentExpireAt: day(18, 0)
+        )
+        XCTAssertEqual(longer.flatMap { Timestamp.parse($0) }, Timestamp.parse(day(23, 0)),
+                       "原窗口 4 小时 → 保留 4 小时窗口")
+        XCTAssertNil(
+            ReschedulePolicy.extendedExpire(dueAt: "明天", currentDueAt: day(14, 0), currentExpireAt: day(18, 0))
+        )
+    }
+
     func testRescheduleUpdatesDueAndExpireAndCancelsArmedWakes() async throws {
         let stack = try makeStack(seed: [
             prospect(1, op: "add", id: "p_1", title: "交房租", dueAt: day(14, 0), expireAt: day(18, 0)),

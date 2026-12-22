@@ -1490,7 +1490,17 @@ final class AppModel: ObservableObject {
     }
 
     func rescheduleCommitment(_ id: String, dueAt: String) {
-        performLookback { try await $0.reschedule(prospectID: id, dueAt: dueAt) }
+        guard let session else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        let current = (try? session.projector.prospects())?.first { $0.id == id }
+        let expireAt = ReschedulePolicy.extendedExpire(
+            dueAt: dueAt, currentDueAt: current?.dueAt, currentExpireAt: current?.expireAt
+        )
+        performLookback {
+            try await $0.reschedule(prospectID: id, dueAt: dueAt, expireAt: expireAt)
+        }
     }
 
     func correctFact(_ factID: String, statement: String) {
