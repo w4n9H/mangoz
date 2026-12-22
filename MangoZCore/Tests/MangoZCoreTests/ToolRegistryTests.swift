@@ -298,7 +298,10 @@ final class ToolRegistryTests: XCTestCase {
         let roots = ["/Users/x/Desktop", "/Users/x/Documents", "/Users/x/Code"]
         let withRoots = ToolRegistry.conventions(webEnabled: true, workspaceRoots: roots)
         XCTAssertTrue(withRoots.contains("工作区（授权根，按顺序）：/Users/x/Desktop、/Users/x/Documents、/Users/x/Code"), withRoots)
+        XCTAssertTrue(withRoots.contains("这 3 个根合起来才是「工作区」"), withRoots)
+        XCTAssertTrue(withRoots.contains("用户问工作区有哪些目录 / 授权根时，直接照上面这几个根回答"), withRoots)
         XCTAssertTrue(withRoots.contains("相对路径以第一个根（/Users/x/Desktop）为基准"), withRoots)
+        XCTAssertTrue(withRoots.contains("glob \".\" 只看到该根下面"), withRoots)
         let emptyRoots = ToolRegistry.conventions(webEnabled: true, workspaceRoots: [])
         XCTAssertTrue(emptyRoots.contains("工作区：当前 0 个授权根"), emptyRoots)
         XCTAssertNotEqual(

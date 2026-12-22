@@ -75,7 +75,7 @@ public enum ToolRegistry {
     // MARK: - 目录
 
     private static let pathField = JSONSchema.string(
-        minLength: 1, maxLength: 1024, description: "路径（相对 = 相对工作区第一个授权根；支持 ~）"
+        minLength: 1, maxLength: 1024, description: "路径（相对 = 相对工作区第一个授权根；要看其它授权根请写绝对路径；支持 ~）"
     )
     private static let queryField = JSONSchema.string(minLength: 1, maxLength: 300)
 
@@ -512,7 +512,7 @@ public enum ToolRegistry {
         lines.append("- 只能调用本轮 tools 字段里列出的工具（本轮：\(names)）。read 档自动执行；write 在工作区内自动、出工作区或删东西会先出确认卡；external 每次一张确认卡；irreversible 要确认两次。确认卡挂起后这一轮就结束，你点头后另起一轮执行，结果留在回执里。")
         if let workspaceRoots {
             if let first = workspaceRoots.first {
-                lines.append("- 工作区（授权根，按顺序）：\(workspaceRoots.joined(separator: "、"))。相对路径以第一个根（\(first)）为基准（\".\" 就是它）；要看别的根请用绝对路径或 ~/…；工作区外读会被拒、写会先出确认卡。")
+                lines.append("- 工作区（授权根，按顺序）：\(workspaceRoots.joined(separator: "、"))。这 \(workspaceRoots.count) 个根合起来才是「工作区」；用户问工作区有哪些目录 / 授权根时，直接照上面这几个根回答（别只 glob 第一个根）。相对路径以第一个根（\(first)）为基准（\".\" 就是它，glob \".\" 只看到该根下面）；要看别的根请用绝对路径或 ~/…；工作区外读会被拒、写会先出确认卡。")
             } else {
                 lines.append("- 工作区：当前 0 个授权根（读全拒、写全要确认）。")
             }
