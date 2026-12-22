@@ -87,6 +87,14 @@ struct ConnectorSettingsView: View {
                 }
             }
 
+            if state.status == .connected && !grantedWrite {
+                Text("写权限没有单独开关：第一次新建 / 删除日程（或发信）时，确认卡会问「允许写入并执行？」，批准即同时开通；之后每次写仍会先问你。重新连接会保留已开通的写权限。")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 1)
+            }
+
             if let lastError = state.lastError, !lastError.isEmpty {
                 Text("上次结果：\(lastError)")
                     .font(ZTheme.mono(9))
