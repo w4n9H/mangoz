@@ -19,6 +19,9 @@ struct NarrativeLayerView: View {
     @State private var correctText = ""
     @State private var confirmDialog: ZConfirmDialog?
     @State private var expandedEpisodeID: String?
+    /// 用户模型页「修订历史」默认只展开最近几条（历史倒序，最多 20 条），避免把提权 / 降权挤到很下面
+    @State private var revisionHistoryExpanded = false
+    private static let revisionHistoryCollapsedCount = 3
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1157,20 +1160,7 @@ struct NarrativeLayerView: View {
                         revisionPendingCard(row)
                     }
                 }
-                sectionHeader("修订历史", subtitle: "只在叙事层给你看，不主动播报")
-                if model.revisionBoard.history.isEmpty {
-                    emptyState("还没有修订记录")
-                } else {
-                    ForEach(model.revisionBoard.history, id: \.id) { row in
-                        revisionHistoryRow(row)
-                    }
-                }
-                if !model.questionLedger.isEmpty {
-                    sectionHeader("她问过你的", subtitle: "问过的不重复问；答过就留着")
-                    ForEach(Array(model.questionLedger.suffix(5)), id: \.id) { row in
-                        questionLedgerRow(row)
-                    }
-                }
+                // 用户模型事实放前面：提权 / 降权不用先翻过修订历史和提问台账
                 if model.userModelBoard.isEmpty {
                     emptyState(UserModelBoard.emptyNotice)
                 } else {
@@ -1179,6 +1169,39 @@ struct NarrativeLayerView: View {
                     }
                 }
                 sectionFooter(UserModelBoard.footer)
+                if !model.questionLedger.isEmpty {
+                    sectionHeader("她问过你的", subtitle: "问过的不重复问；答过就留着")
+                    ForEach(Array(model.questionLedger.suffix(5)), id: \.id) { row in
+                        questionLedgerRow(row)
+                    }
+                }
+                // 修订历史是回看材料，放最后；默认只列最近 3 条，其余点开再看
+                sectionHeader("修订历史", subtitle: "只在叙事层给你看，不主动播报")
+                if model.revisionBoard.history.isEmpty {
+                    emptyState("还没有修订记录")
+                } else {
+                    let history = model.revisionBoard.history
+                    let shown = revisionHistoryExpanded
+                        ? history
+                        : Array(history.prefix(Self.revisionHistoryCollapsedCount))
+                    ForEach(shown, id: \.id) { row in
+                        revisionHistoryRow(row)
+                    }
+                    if history.count > Self.revisionHistoryCollapsedCount {
+                        Button {
+                            revisionHistoryExpanded.toggle()
+                        } label: {
+                            ghostButton(
+                                revisionHistoryExpanded
+                                    ? "收起"
+                                    : "展开全部（共 \(history.count) 条）",
+                                color: ZTheme.green
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(revisionHistoryExpanded ? "收起修订历史" : "展开全部修订历史")
+                    }
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
