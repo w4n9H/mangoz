@@ -217,6 +217,8 @@ final class AppModel: ObservableObject {
     /// P5.7 性能：时间流条目只在投影刷新时算一次（消息 + 回合账单 + 卡合并），
     /// 避免 MView 每次 body 求值（打字 / 切 tab / 开关叙事层）都对全量历史重算。
     @Published private(set) var feedItems: [ToolFeedItem] = []
+    /// 每回合成功生成的图片 blob（M 对话气泡在回复下方显示缩略图）
+    @Published private(set) var turnImageBlobs: [String: [BlobRef]] = [:]
     /// P3.8：实时进度（当前 / 刚结束回合；只在内存）
     @Published private(set) var liveActivity: LiveActivity?
     /// P3.8：思考原文（仅「工作账单」观察；与 AppModel 的发布面拆开，流式 token 不再刷新 M）
@@ -1312,6 +1314,7 @@ final class AppModel: ObservableObject {
         feedItems = ToolFeed.items(
             events: feedEvents, messages: rows, approvals: approvals
         )
+        turnImageBlobs = ToolFeed.generatedImages(events: feedEvents)
         if let last = rows.last(where: { $0.role == "assistant" }) {
             lastReply = last.text
             lastReplyTime = TimeText.hhmm(fromISO: last.ts)

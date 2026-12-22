@@ -2028,6 +2028,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 return ToolOutcome(status: .error, errorKind: .toolFailed, message: error.description)
             }
             let size = "\(image.width)×\(image.height)"
+            let exported = exportGeneratedImage(image.data, mime: image.mime)
+            let sha8 = ref.sha256.prefix(8)
             let meta: JSONValue = .object([
                 "quality": .string(quality.rawValue),
                 "width": .int(Int64(image.width)),
@@ -2036,9 +2038,15 @@ public final class ToolExecutor: ToolRunning, Sendable {
             ])
             _ = await usageMeter.tryConsume("generate_image")
             await usageMeter.recordSpend("generate_image", cny: quality.priceCNY)
+            let content: String
+            if let exported {
+                content = "图已存好 · \(size) · 存到 \(exported.path)（blob \(sha8)…；图不在上下文里）"
+            } else {
+                content = "图已存好 · \(size) · blob \(sha8)…（图不在上下文里）"
+            }
             return ToolOutcome(
                 status: .ok,
-                content: "图已存好 · \(size) · blob \(ref.sha256.prefix(8))…（图不在上下文里）",
+                content: content,
                 summary: "画好一张图 · \(size)",
                 blob: ref,
                 meta: meta
@@ -2053,6 +2061,25 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 status: .error, errorKind: .toolFailed,
                 message: "生图出错：\(error.localizedDescription)"
             )
+        }
+    }
+
+    /// 把生成图另存一份到用户找得到的地方：第一个工作区授权根下的 `Images/`（如 `~/Desktop/Images/mangoz-时间戳.jpg`）。
+    /// 仅当根存在且写成功才返回路径；失败 / 没有工作区根时仍保留 blob，不影响生图结果。
+    private func exportGeneratedImage(_ data: Data, mime: String) -> URL? {
+        guard let root = workspaceRoots.first else { return nil }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path) else { return nil }
+        let dir = root.appending(path: "Images", directoryHint: .isDirectory)
+        let ext = mime.contains("png") ? "png" : (mime.contains("webp") ? "webp" : "jpg")
+        let name = "mangoz-\(Timestamp.fileStamp(from: clock.now())).\(ext)"
+        let url = dir.appending(path: name)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
         }
     }
 

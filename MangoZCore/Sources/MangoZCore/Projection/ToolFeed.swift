@@ -461,6 +461,21 @@ public enum ToolFeed {
         return entries.map(\.item)
     }
 
+    // MARK: - 生图缩略图
+
+    /// 每回合成功生成的图片 blob（按 turn 分组，M 对话气泡据此在回复下方显示缩略图）。
+    public static func generatedImages(events: [LedgerEvent]) -> [String: [BlobRef]] {
+        var out: [String: [BlobRef]] = [:]
+        for event in events.sorted(by: { $0.seq < $1.seq }) where event.type == .toolResult {
+            let payload = ToolResultPayload(json: event.payload)
+            guard payload.tool == "generate_image", payload.status == .ok,
+                  let blob = payload.blob, let turn = event.turn, !turn.isEmpty
+            else { continue }
+            out[turn, default: []].append(blob)
+        }
+        return out
+    }
+
     // MARK: - S 待确认摘要
 
     /// 未决卡张数 + 最早到期那张（`expires_at` 最早；全无未决返回 nil）。

@@ -429,7 +429,7 @@ public enum ToolRegistry {
         // ── 生图（第 33 个 · 常驻第 21；P3 设计 §8）
         item(
             "generate_image", group: "生图", effect: .external, gate: .confirm, timeout: 620,
-            summary: "用 MiniMax 画一张 1:1 的图（先出确认卡带档位与单价；批准后画，图存本地、只回你路径回执）。",
+            summary: "用 MiniMax 画一张 1:1 的图（先出确认卡带档位与单价；批准后画，图存到工作区第一个授权根的 Images/ 下并以回执里的真实路径为准，别自己编路径）。",
             properties: [
                 "prompt": JSONSchema.string(minLength: 1, maxLength: 1500),
             ],

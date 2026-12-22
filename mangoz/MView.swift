@@ -384,9 +384,21 @@ struct MView: View {
                 Spacer(minLength: 0)
             }
         } else {
+            let images = message.turn.flatMap { model.turnImageBlobs[$0] } ?? []
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     aiName
+                    if !images.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(images.enumerated()), id: \.offset) { _, blob in
+                                MessageBlobView(
+                                    ref: blob, root: model.dataRoot, reloadToken: model.feedEvents.count
+                                )
+                            }
+                        }
+                        .padding(.top, 5)
+                        .padding(.bottom, 6)
+                    }
                     aiBubbleContent(message)
                 }
                 .padding(.horizontal, 12)

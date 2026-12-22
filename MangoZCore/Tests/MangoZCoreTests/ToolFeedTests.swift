@@ -115,6 +115,21 @@ final class ToolFeedTests: XCTestCase {
         XCTAssertEqual(pendingRow.approvalID, "appr_1")
     }
 
+    func testGeneratedImagesGroupByTurn() {
+        let blob1 = BlobRef(sha256: String(repeating: "a", count: 64), bytes: 2048, mime: "image/jpeg")
+        let blob2 = BlobRef(sha256: String(repeating: "b", count: 64), bytes: 4096, mime: "image/png")
+        let events = [
+            result(2, "c1", "generate_image", status: .ok, blob: blob1, turn: "t_0001"),
+            result(4, "c2", "generate_image", status: .error, turn: "t_0001"),
+            result(6, "c3", "generate_image", status: .ok, blob: blob2, turn: "t_0002"),
+            result(8, "c4", "read", status: .ok, turn: "t_0002"),
+        ]
+        let images = ToolFeed.generatedImages(events: events)
+        XCTAssertEqual(images["t_0001"], [blob1])
+        XCTAssertEqual(images["t_0002"], [blob2])
+        XCTAssertNil(images["t_0003"])
+    }
+
     func testFailedRowCarriesMessage() {
         let events = [
             call(1, "c1", "write", .object(["path": .string("/x/y"), "content": .string("a")]),
