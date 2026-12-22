@@ -47,14 +47,11 @@ struct SView: View {
         )
         .padding(24) // 给阴影留画布（窗口透明）
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                inputFocused = true
-            }
+            // 立即设焦点（不再等 60 ms），打开后马上打字不丢第一下
+            inputFocused = true
         }
         .onChange(of: model.focusTick) { _, _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                inputFocused = true
-            }
+            inputFocused = true
         }
     }
 

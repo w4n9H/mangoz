@@ -202,6 +202,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastReplyTime: String?
     @Published var pinned = false
     @Published private(set) var focusTick = 0
+    /// M 输入条（NSTextView）桥：面板开合时也能直接设第一响应者，不靠 SwiftUI 延迟回调
+    let composerBridge = ComposerBridge()
     @Published private(set) var settingsTick = 0
     @Published private(set) var hasStoredKey = false
     /// 最近一次发消息因 401 被拒（设置窗状态行显示「校验失败」）

@@ -223,6 +223,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             model.requestCardScroll(to: focusCardID)
         } else {
             model.clearCardFocus()
+            // 面板刚 makeKey 就同步设第一响应者（不靠 SwiftUI onChange 再绕一圈），开面板马上打字不丢第一下
+            model.composerBridge.focus()
             model.requestInputFocus()
         }
         installActivityMonitor()
@@ -234,6 +236,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             guard let self, let panel, self.mShouldBeVisible else { return }
             NSApp.activate()
             if !panel.isKeyWindow { panel.makeKey() }
+            self.model.composerBridge.applyFocusIfPossible()
         }
     }
 

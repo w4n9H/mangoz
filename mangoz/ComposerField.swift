@@ -6,6 +6,9 @@ import MangoZCore
 final class ComposerBridge {
     weak var textView: NSTextView?
     var textBinding: Binding<String>?
+    /// 视图尚未挂上 / 窗口还是 nil 时先记下聚焦请求，等挂上后再落第一响应者
+    /// （开面板后马上打字时，第一下按键不会因为还没设 firstResponder 被吞）。
+    private var wantsFocus = false
 
     /// 插入文本到光标 / 替换选区；没有挂上输入框时返回 false（调用方退化为追加草稿）。
     func insert(_ text: String) -> Bool {
@@ -17,17 +20,33 @@ final class ComposerBridge {
         textView.string = result.text
         textView.setSelectedRange(NSRange(location: result.cursor, length: 0))
         textBinding?.wrappedValue = result.text
+        wantsFocus = false
         textView.window?.makeFirstResponder(textView)
         return true
     }
 
     func focus() {
-        guard let textView else { return }
-        textView.window?.makeFirstResponder(textView)
+        wantsFocus = true
+        applyFocusIfPossible()
+    }
+
+    /// makeNSView / updateNSView 挂上 textView 后调用。
+    func attach(_ textView: NSTextView) {
+        self.textView = textView
+    }
+
+    /// 有挂起的聚焦请求且 textView 已进窗口 → 立刻设第一响应者并清掉请求。
+    func applyFocusIfPossible() {
+        guard wantsFocus, let textView, let window = textView.window else { return }
+        if window.firstResponder !== textView {
+            window.makeFirstResponder(textView)
+        }
+        if window.firstResponder === textView { wantsFocus = false }
     }
 
     /// 叙事层盖住输入区时主动让出焦点（对话流常驻，不再靠视图销毁来 resign）。
     func blur() {
+        wantsFocus = false
         guard let textView, let window = textView.window else { return }
         if window.firstResponder === textView {
             window.makeFirstResponder(nil)
@@ -106,7 +125,7 @@ struct ComposerField: NSViewRepresentable {
         textView.onPasteImage = onPasteImage
         scroll.documentView = textView
 
-        bridge.textView = textView
+        bridge.attach(textView)
         bridge.textBinding = $text
         context.coordinator.textView = textView
         context.coordinator.parent = self
@@ -114,6 +133,7 @@ struct ComposerField: NSViewRepresentable {
         DispatchQueue.main.async { [weak textView] in
             guard let textView, let window = textView.window else { return }
             window.makeFirstResponder(textView)
+            bridge.applyFocusIfPossible()
         }
         return scroll
     }
@@ -121,10 +141,11 @@ struct ComposerField: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let textView = scroll.documentView as? ComposerTextView else { return }
         context.coordinator.parent = self
-        bridge.textView = textView
+        bridge.attach(textView)
         bridge.textBinding = $text
         textView.onPasteImage = onPasteImage
-        if textView.string != text {
+        // 输入法拼写中（marked text）不要用 SwiftUI 的旧文本覆盖：否则正在打的首字母 / 拼音会被清掉
+        if !textView.hasMarkedText(), textView.string != text {
             let length = (text as NSString).length
             let location = min(textView.selectedRange().location, length)
             textView.string = text
@@ -139,6 +160,7 @@ struct ComposerField: NSViewRepresentable {
                 window.makeFirstResponder(textView)
             }
         }
+        bridge.applyFocusIfPossible()
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {

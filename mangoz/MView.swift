@@ -18,7 +18,6 @@ struct MView: View {
     @State private var sendHovered = false
     @State private var inputFocused = false
     @StateObject private var speech = SpeechInput()
-    @State private var composerBridge = ComposerBridge()
     @State private var pendingImage: PendingImage?
     @State private var intakeMessage: String?
     @State private var dropTargeted = false
@@ -122,7 +121,7 @@ struct MView: View {
                     if active { model.beginModalHold() } else { model.endModalHold() }
                 },
                 onInsert: { inserted in
-                    if !composerBridge.insert(inserted) {
+                    if !model.composerBridge.insert(inserted) {
                         draft += inserted
                     }
                     draftFromVoice = true
@@ -130,17 +129,19 @@ struct MView: View {
             )
         }
         .onChange(of: model.focusTick) { _, _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-                composerBridge.focus()
+            // 立即设第一响应者（不再等 40 ms）；视图 / 窗口还没就绪时由 bridge 记下，挂上后再补
+            model.composerBridge.focus()
+            DispatchQueue.main.async {
+                model.composerBridge.applyFocusIfPossible()
             }
         }
         .onChange(of: model.secondLayer) { _, layer in
             // 对话流常驻后，切进第二层（叙事 / 设置）要让隐藏的输入框放弃第一响应者（否则键盘仍打进草稿）
-            if layer != nil { composerBridge.blur() }
+            if layer != nil { model.composerBridge.blur() }
         }
         .onChange(of: model.showOnboarding) { _, show in
             // P6.6：进入引导 / 编辑态同样让隐藏输入框失焦
-            if show { composerBridge.blur() }
+            if show { model.composerBridge.blur() }
         }
         .onChange(of: model.approvals) { _, _ in
             // 已决的卡不再挂在「回答这张卡」状态上
@@ -810,7 +811,7 @@ struct MView: View {
                     ) {
                         answeringAskID = card.id
                         inputFocused = true
-                        composerBridge.focus()
+                        model.composerBridge.focus()
                     }
                     Spacer(minLength: 0)
                 }
@@ -953,7 +954,7 @@ struct MView: View {
                         isFocused: $inputFocused,
                         isDisabled: model.isWriting,
                         focusTick: model.focusTick,
-                        bridge: composerBridge,
+                        bridge: model.composerBridge,
                         onSubmit: submit,
                         onPasteImage: { handlePasteImage() },
                         onUserEdit: {
