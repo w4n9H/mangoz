@@ -294,6 +294,17 @@ final class ToolRegistryTests: XCTestCase {
         XCTAssertFalse(w1.contains("style.note"))
         XCTAssertFalse(w1.contains("连接器（日历 / 邮件）"))
         XCTAssertNotEqual(ToolRegistry.digest(webEnabled: true), ToolRegistry.digest(webEnabled: false))
+        // 工作区根写进稳定层约定：模型得知道有几个授权根、相对路径以第一个根为基准
+        let roots = ["/Users/x/Desktop", "/Users/x/Documents", "/Users/x/Code"]
+        let withRoots = ToolRegistry.conventions(webEnabled: true, workspaceRoots: roots)
+        XCTAssertTrue(withRoots.contains("工作区（授权根，按顺序）：/Users/x/Desktop、/Users/x/Documents、/Users/x/Code"), withRoots)
+        XCTAssertTrue(withRoots.contains("相对路径以第一个根（/Users/x/Desktop）为基准"), withRoots)
+        let emptyRoots = ToolRegistry.conventions(webEnabled: true, workspaceRoots: [])
+        XCTAssertTrue(emptyRoots.contains("工作区：当前 0 个授权根"), emptyRoots)
+        XCTAssertNotEqual(
+            ToolRegistry.digest(webEnabled: true, workspaceRoots: roots),
+            ToolRegistry.digest(webEnabled: true, workspaceRoots: ["/Users/x/Desktop"])
+        )
     }
 
     func testWireShapeForRequestTools() throws {

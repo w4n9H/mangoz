@@ -631,7 +631,8 @@ final class ToolLoopTests: XCTestCase {
         let runtimeOff = makeRuntime(model: plain, deepSeekKey: nil)
         let off = try await runtimeOff.send("没配 key")
 
-        let digestOff = ToolRegistry.digest(webEnabled: false)
+        let roots = WorkspaceConfig.load(projector: projector).roots.map(\.path)
+        let digestOff = ToolRegistry.digest(webEnabled: false, workspaceRoots: roots)
         XCTAssertEqual(plain.requests[0].tools.count, 28, "用户回合带常驻 18 + 按需 10")
         let systemOff = plain.requests[0].messages[0].content
         XCTAssertTrue(systemOff.contains("# 工具约定"))
@@ -647,7 +648,7 @@ final class ToolLoopTests: XCTestCase {
         let runtimeOn = makeRuntime(model: keyed, deepSeekKey: "sk-ds")
         let on = try await runtimeOn.send("配了 key")
 
-        let digestOn = ToolRegistry.digest(webEnabled: true)
+        let digestOn = ToolRegistry.digest(webEnabled: true, workspaceRoots: roots)
         XCTAssertEqual(keyed.requests[0].tools.count, 30, "用户回合带常驻 20 + 按需 10")
         let systemOn = keyed.requests[0].messages[0].content
         XCTAssertTrue(systemOn.contains("web.search"))

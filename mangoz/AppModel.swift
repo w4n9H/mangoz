@@ -1235,6 +1235,8 @@ final class AppModel: ObservableObject {
             )
             try session.projector.apply(event)
             workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
+            // 工具门的 PathGate 在 ToolExecutor init 时按根列表建好：改完工作区重建运行时，新加 / 移除的根立刻生效（不必重启）
+            await rebuildRuntimeForStage()
             return nil
         } catch {
             if workspaceRoots == next.roots { workspaceRoots = previous }

@@ -248,6 +248,12 @@ public actor AgentRuntime: WakeRunning {
         cancelCurrentTurn()
     }
 
+    /// 当前工作区授权根（每轮现读投影；写进稳定层「工具约定」，模型才知道有几个根、相对路径以哪个根为基准）。
+    private func workspaceRootPaths() -> [String] {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        return WorkspaceConfig.load(projector: projector, home: home).roots.map(\.path)
+    }
+
     private func performWake(_ request: WakeRunRequest) async throws -> WakeRunOutcome {
         try Task.checkCancellation()
         let startedAt = clock.now()
@@ -259,9 +265,10 @@ public actor AgentRuntime: WakeRunning {
         )
         let webEnabled = deepSeekKeyProvider() != nil
         let toolWires = ToolRegistry.requestSpecs(webEnabled: webEnabled).map(\.wire)
+        let workspaceRoots = workspaceRootPaths()
         let toolsContext = ToolsContext(
-            conventions: ToolRegistry.conventions(webEnabled: webEnabled),
-            digest: ToolRegistry.digest(webEnabled: webEnabled)
+            conventions: ToolRegistry.conventions(webEnabled: webEnabled, workspaceRoots: workspaceRoots),
+            digest: ToolRegistry.digest(webEnabled: webEnabled, workspaceRoots: workspaceRoots)
         )
         let profile = try narrative.profile()
         let now = clock.now()
@@ -380,9 +387,10 @@ public actor AgentRuntime: WakeRunning {
         let webEnabled = deepSeekKeyProvider() != nil
         let specs = ToolRegistry.userTurnSpecs(webEnabled: webEnabled)
         let toolWires = specs.map(\.wire)
+        let workspaceRoots = workspaceRootPaths()
         let toolsContext = ToolsContext(
-            conventions: ToolRegistry.conventions(webEnabled: webEnabled),
-            digest: ToolRegistry.digest(webEnabled: webEnabled)
+            conventions: ToolRegistry.conventions(webEnabled: webEnabled, workspaceRoots: workspaceRoots),
+            digest: ToolRegistry.digest(webEnabled: webEnabled, workspaceRoots: workspaceRoots)
         )
 
         // 3. 画像现读投影、召回带 seq（剔除本轮自己刚落的那条）；每轮层带最近工具结果 / 挂着的卡
@@ -715,9 +723,10 @@ public actor AgentRuntime: WakeRunning {
         )
         let webEnabled = deepSeekKeyProvider() != nil
         let toolWires = ToolRegistry.userTurnSpecs(webEnabled: webEnabled).map(\.wire)
+        let workspaceRoots = workspaceRootPaths()
         let toolsContext = ToolsContext(
-            conventions: ToolRegistry.conventions(webEnabled: webEnabled),
-            digest: ToolRegistry.digest(webEnabled: webEnabled)
+            conventions: ToolRegistry.conventions(webEnabled: webEnabled, workspaceRoots: workspaceRoots),
+            digest: ToolRegistry.digest(webEnabled: webEnabled, workspaceRoots: workspaceRoots)
         )
         let profile = try narrative.profile()
         let now = clock.now()
