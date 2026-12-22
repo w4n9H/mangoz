@@ -77,6 +77,26 @@ final class StatusAndTimeTextTests: XCTestCase {
             ),
             "bad ~ 2026-12-23T16:00:00+08:00"
         )
+        // 模型偶尔给不带时区的本地时间（如 2026-12-24T10:00:00）→ 按传进时区当本地时间
+        XCTAssertEqual(
+            TimeText.readableRange(
+                from: "2026-12-24T10:00:00", to: "2026-12-24T11:00:00",
+                now: now, timeZone: shanghai
+            ),
+            "后天 10:00–11:00"
+        )
+        XCTAssertEqual(
+            TimeText.readable("2026-12-24T10:00:00", now: now, timeZone: shanghai),
+            "后天 10:00"
+        )
+        XCTAssertEqual(
+            TimeText.readable("2026-12-24 10:00", now: now, timeZone: shanghai),
+            "后天 10:00"
+        )
+        XCTAssertEqual(
+            TimeText.readable("2026-12-24T10:00", now: now, timeZone: shanghai),
+            "后天 10:00"
+        )
     }
 
     func testAssistantStatusTextsAndAlert() {

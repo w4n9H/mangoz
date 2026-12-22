@@ -34,7 +34,7 @@ public enum TimeText {
     public static func readable(_ raw: String, now: Date, timeZone: TimeZone = .current) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        guard let date = Timestamp.parse(trimmed) else { return trimmed }
+        guard let date = parseLoose(trimmed, timeZone: timeZone) else { return trimmed }
         return "\(friendlyDay(date, now: now, timeZone: timeZone)) \(clockTime(date, timeZone: timeZone))"
     }
 
@@ -44,7 +44,9 @@ public enum TimeText {
     ) -> String {
         let rawStart = start.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawEnd = end.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let startDate = Timestamp.parse(rawStart), let endDate = Timestamp.parse(rawEnd) else {
+        guard let startDate = parseLoose(rawStart, timeZone: timeZone),
+              let endDate = parseLoose(rawEnd, timeZone: timeZone)
+        else {
             return "\(rawStart) ~ \(rawEnd)"
         }
         var calendar = Calendar(identifier: .gregorian)
@@ -56,6 +58,29 @@ public enum TimeText {
             return "\(startDay) \(startTime)–\(endTime)"
         }
         return "\(startDay) \(startTime) ~ \(friendlyDay(endDate, now: now, timeZone: timeZone)) \(endTime)"
+    }
+
+    /// 解析 ISO8601；模型偶尔给不带时区的本地时间（`2026-12-24T10:00:00` / `2026-12-24 10:00`），
+    /// 按传入时区当本地时间解析（不改变 `Timestamp.parse` 对账本事件的严格口径）。
+    private static func parseLoose(_ raw: String, timeZone: TimeZone) -> Date? {
+        if let date = Timestamp.parse(raw) { return date }
+        let formats = [
+            "yyyy-MM-dd'T'HH:mm:ss.SSS",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm",
+        ]
+        for format in formats {
+            let parser = DateFormatter()
+            parser.locale = Locale(identifier: "en_US_POSIX")
+            parser.calendar = Calendar(identifier: .gregorian)
+            parser.timeZone = timeZone
+            parser.dateFormat = format
+            parser.isLenient = false
+            if let date = parser.date(from: raw) { return date }
+        }
+        return nil
     }
 
     private static func friendlyDay(_ date: Date, now: Date, timeZone: TimeZone) -> String {
