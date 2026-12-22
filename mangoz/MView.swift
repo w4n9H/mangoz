@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuartzCore
 import UniformTypeIdentifiers
 import MangoZCore
 
@@ -1508,24 +1509,111 @@ private struct ToolButton: View {
 
 private struct PulseDot: View {
     let color: Color
-    @State private var animate = false
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(color.opacity(0.35))
-                .frame(width: 6, height: 6)
-                .scaleEffect(animate ? 2.2 : 1)
-                .opacity(animate ? 0 : 1)
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-        }
-        .frame(width: 6, height: 6)
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.9).repeatForever(autoreverses: false)) {
-                animate = true
-            }
-        }
+        PulseDotRepresentable(color: NSColor(color))
+            .frame(width: PulseDotNSView.diameter, height: PulseDotNSView.diameter)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct PulseDotRepresentable: NSViewRepresentable {
+    let color: NSColor
+
+    func makeNSView(context: Context) -> PulseDotNSView {
+        PulseDotNSView(color: color)
+    }
+
+    func updateNSView(_ view: PulseDotNSView, context: Context) {
+        view.setColor(color)
+    }
+}
+
+/// 6 pt 圆点 + 1.9 s 扩散脉冲环，全部走 CALayer / CABasicAnimation。
+/// 不用 SwiftUI `repeatForever` 动画：那个无限动画会让同窗口 M 对话流 ScrollView 的滚动条拇指
+/// 每 1.9 s 漂移约 5 pt 再弹回（2026-12-22 实机排查：拇指位移周期与动画时长完全同步；
+/// 叙事层「今天」没有这颗脉动点，同款滚动条不抖）。Core Animation 在渲染进程跑，不触发 SwiftUI 布局。
+private final class PulseDotNSView: NSView {
+    static let diameter: CGFloat = 6
+    private static let pulseDuration: CFTimeInterval = 1.9
+    private static let pulseScale: CGFloat = 2.2
+
+    private let pulseLayer = CALayer()
+    private let coreLayer = CALayer()
+    private var color: NSColor
+
+    init(color: NSColor) {
+        self.color = color
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        wantsLayer = true
+        layer?.masksToBounds = false
+        configureLayers()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: Self.diameter, height: Self.diameter)
+    }
+
+    /// 纯装饰点，不抢点击（「工作中」行整体是可点的 Button，点在点上也要能打开账单）。
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { startPulseIfNeeded() }
+    }
+
+    private func configureLayers() {
+        let d = Self.diameter
+        let center = CGPoint(x: d / 2, y: d / 2)
+        let bounds = CGRect(x: 0, y: 0, width: d, height: d)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pulseLayer.bounds = bounds
+        pulseLayer.position = center
+        pulseLayer.cornerRadius = d / 2
+        pulseLayer.masksToBounds = false
+        pulseLayer.backgroundColor = color.withAlphaComponent(0.35).cgColor
+        // 模型值放在动画终点：动画尚未挂上 / 被移除时不会闪出一个实心大圆
+        pulseLayer.transform = CATransform3DMakeScale(Self.pulseScale, Self.pulseScale, 1)
+        pulseLayer.opacity = 0
+        coreLayer.bounds = bounds
+        coreLayer.position = center
+        coreLayer.cornerRadius = d / 2
+        coreLayer.backgroundColor = color.cgColor
+        layer?.addSublayer(pulseLayer)
+        layer?.addSublayer(coreLayer)
+        CATransaction.commit()
+    }
+
+    private func startPulseIfNeeded() {
+        guard pulseLayer.animation(forKey: "pulse.scale") == nil else { return }
+        let timing = CAMediaTimingFunction(name: .easeOut)
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 1.0
+        scale.toValue = Self.pulseScale
+        scale.duration = Self.pulseDuration
+        scale.timingFunction = timing
+        scale.repeatCount = .infinity
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.0
+        fade.duration = Self.pulseDuration
+        fade.timingFunction = timing
+        fade.repeatCount = .infinity
+        pulseLayer.add(scale, forKey: "pulse.scale")
+        pulseLayer.add(fade, forKey: "pulse.fade")
+    }
+
+    func setColor(_ next: NSColor) {
+        guard !next.isEqual(color) else { return }
+        color = next
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pulseLayer.backgroundColor = color.withAlphaComponent(0.35).cgColor
+        coreLayer.backgroundColor = color.cgColor
+        CATransaction.commit()
     }
 }
