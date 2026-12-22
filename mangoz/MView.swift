@@ -1446,7 +1446,6 @@ struct MessageBlobView: View {
     @State private var image: NSImage?
     @State private var data: Data?
     @State private var loaded = false
-    @State private var zoomed = false
     @State private var hovering = false
     @State private var note: String?
 
@@ -1461,26 +1460,28 @@ struct MessageBlobView: View {
             }
         }
         .task(id: "\(ref.sha256)-\(reloadToken)") {
-            let url = BlobStore(root: root).url(for: ref)
-            if let loadedData = try? Data(contentsOf: url),
-               let loadedImage = NSImage(data: loadedData) {
-                image = loadedImage
-                data = loadedData
-            } else {
+            guard let url = ImagePreviewActions.locateImage(
+                ref: ref, root: root, workspaceRoots: model.workspaceRoots
+            ), let loadedData = try? Data(contentsOf: url),
+               let loadedImage = NSImage(data: loadedData) else {
                 image = nil
                 data = nil
+                loaded = true
+                return
             }
+            image = loadedImage
+            data = loadedData
             loaded = true
         }
     }
 
     private var placeholder: some View {
         VStack(spacing: 3) {
-            Text("缺 blob")
+            Text("图片已不在了")
                 .font(ZTheme.sans(10.5, .medium))
                 .foregroundStyle(ZTheme.muted)
-            Text(String(ref.sha256.prefix(8)))
-                .font(ZTheme.mono(9))
+            Text("可能被清理或删除了")
+                .font(ZTheme.sans(9.5))
                 .foregroundStyle(ZTheme.muted.opacity(0.8))
         }
         .frame(width: 132, height: 76)
@@ -1495,6 +1496,7 @@ struct MessageBlobView: View {
                     style: StrokeStyle(lineWidth: 1, dash: [4, 3])
                 )
         )
+        .help("图片文件不在本机了（可能被清理或手动删除）；如果工作区 Images/ 下有同一张副本会自动恢复显示")
     }
 
     private func thumbnail(image: NSImage, data: Data) -> some View {
@@ -1522,11 +1524,11 @@ struct MessageBlobView: View {
                     }
                 }
                 .contentShape(Rectangle())
-                .onTapGesture { zoomed = true }
+                .onTapGesture { openPreview(image: image, data: data) }
             if hovering {
                 HStack(spacing: 4) {
                     overlayButton("arrow.up.left.and.arrow.down.right", "点开放大") {
-                        zoomed = true
+                        openPreview(image: image, data: data)
                     }
                     overlayButton("doc.on.doc", "复制图片") {
                         copy(image: image, data: data)
@@ -1538,15 +1540,18 @@ struct MessageBlobView: View {
         }
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("放大") { zoomed = true }
+            Button("放大") { openPreview(image: image, data: data) }
             Button("复制图片") { copy(image: image, data: data) }
             Button("存储为…") { save(image: image, data: data) }
         }
         .help("点开放大 · 右键复制 / 存储")
-        .sheet(isPresented: $zoomed) {
-            BlobZoomSheet(ref: ref, data: data, image: image)
-                .environmentObject(model)
-        }
+    }
+
+    @MainActor
+    private func openPreview(image: NSImage, data: Data) {
+        ImagePreviewWindowController.shared.show(
+            ref: ref, data: data, image: image, model: model
+        )
     }
 
     private func overlayButton(
