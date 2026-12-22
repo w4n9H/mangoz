@@ -9,6 +9,8 @@ final class ComposerBridge {
     /// 视图尚未挂上 / 窗口还是 nil 时先记下聚焦请求，等挂上后再落第一响应者
     /// （开面板后马上打字时，第一下按键不会因为还没设 firstResponder 被吞）。
     private var wantsFocus = false
+    /// 已排了一次下一 runloop 的聚焦尝试，合并重复请求，避免一次聚焦注册多次 makeFirstResponder。
+    private var applyScheduled = false
 
     /// 插入文本到光标 / 替换选区；没有挂上输入框时返回 false（调用方退化为追加草稿）。
     func insert(_ text: String) -> Bool {
@@ -27,12 +29,27 @@ final class ComposerBridge {
 
     func focus() {
         wantsFocus = true
-        applyFocusIfPossible()
+        scheduleApply()
     }
 
     /// makeNSView / updateNSView 挂上 textView 后调用。
     func attach(_ textView: NSTextView) {
         self.textView = textView
+        // 之前在视图还没挂上时排过聚焦请求：挂上后补排一次（仍然推到下一 runloop，不在 SwiftUI 更新里同步改第一响应者）
+        if wantsFocus { scheduleApply() }
+    }
+
+    /// 合并到下一 runloop 再落第一响应者。
+    /// 绝不回到 SwiftUI 更新周期里同步调 `makeFirstResponder`（onChange / updateNSView 期间改 AppKit 焦点会让
+    /// 同窗口布局 / 状态重入，M 对话区会跟着抖）；下一 runloop 仍在下一按键之前，所以不吞首键。
+    private func scheduleApply() {
+        guard !applyScheduled else { return }
+        applyScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.applyScheduled = false
+            self.applyFocusIfPossible()
+        }
     }
 
     /// 有挂起的聚焦请求且 textView 已进窗口 → 立刻设第一响应者并清掉请求。
@@ -47,9 +64,11 @@ final class ComposerBridge {
     /// 叙事层盖住输入区时主动让出焦点（对话流常驻，不再靠视图销毁来 resign）。
     func blur() {
         wantsFocus = false
-        guard let textView, let window = textView.window else { return }
-        if window.firstResponder === textView {
-            window.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let textView = self.textView, let window = textView.window else { return }
+            if window.firstResponder === textView {
+                window.makeFirstResponder(nil)
+            }
         }
     }
 }
@@ -160,7 +179,6 @@ struct ComposerField: NSViewRepresentable {
                 window.makeFirstResponder(textView)
             }
         }
-        bridge.applyFocusIfPossible()
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {

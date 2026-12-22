@@ -129,11 +129,8 @@ struct MView: View {
             )
         }
         .onChange(of: model.focusTick) { _, _ in
-            // 立即设第一响应者（不再等 40 ms）；视图 / 窗口还没就绪时由 bridge 记下，挂上后再补
+            // 只记下聚焦请求，由 bridge 在下一 runloop / 视图挂上后落第一响应者（不在 SwiftUI 更新里同步改焦点）
             model.composerBridge.focus()
-            DispatchQueue.main.async {
-                model.composerBridge.applyFocusIfPossible()
-            }
         }
         .onChange(of: model.secondLayer) { _, layer in
             // 对话流常驻后，切进第二层（叙事 / 设置）要让隐藏的输入框放弃第一响应者（否则键盘仍打进草稿）
