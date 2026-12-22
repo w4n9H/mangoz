@@ -50,15 +50,18 @@ struct WorkBillView: View {
     private struct ThinkingItem: Identifiable {
         let step: Int
         let text: String
+        /// 本回合原文是否还留在内存（不落盘：重启 / 下一回合后就没有）
+        let retained: Bool
         var id: Int { step }
     }
 
-    /// 每个模型请求步一行（1...思考次数）；原文只在本次回复内存里，没有的步显示「没有原文」。
+    /// 每个模型请求步一行（1...思考次数）；原文只在本次回复内存里，没有的步区分「没返回」与「已清掉」。
     private var thinkingItems: [ThinkingItem] {
         guard let count = thinkingCount, count > 0 else { return [] }
-        let texts = reasoningStore.turn == turn ? reasoningStore.steps : [:]
+        let retained = reasoningStore.turn == turn
+        let texts = retained ? reasoningStore.steps : [:]
         return (1...count).map { step in
-            ThinkingItem(step: step, text: texts[step] ?? "")
+            ThinkingItem(step: step, text: texts[step] ?? "", retained: retained)
         }
     }
 
@@ -183,7 +186,7 @@ struct WorkBillView: View {
 
     private var thinkingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("思考 · 点开看原文（不存档）")
+            Text("思考 · 点开看原文（只在当次回复里，不存档）")
                 .font(ZTheme.mono(9))
                 .foregroundStyle(ZTheme.muted)
             ForEach(thinkingItems) { item in
@@ -194,6 +197,10 @@ struct WorkBillView: View {
 
     private func thinkingRow(_ item: ThinkingItem) -> some View {
         let hasText = !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let emptyTitle = item.retained
+            ? "思考 \(item.step) · 这一步没有返回原文"
+            : "思考 \(item.step) · 原文不存档，已不可看"
+        let title = hasText ? "思考 \(item.step) · \(item.text.count) 字" : emptyTitle
         let isExpanded = expandedThinking.contains(item.step)
         return VStack(alignment: .leading, spacing: 5) {
             Button {
@@ -213,7 +220,7 @@ struct WorkBillView: View {
                     } else {
                         Color.clear.frame(width: 9, height: 1)
                     }
-                    Text(hasText ? "思考 \(item.step) · \(item.text.count) 字" : "思考 \(item.step) · 没有原文")
+                    Text(title)
                         .font(ZTheme.mono(11))
                         .foregroundStyle(hasText ? ZTheme.ink2 : ZTheme.muted)
                         .lineLimit(1)
@@ -222,8 +229,8 @@ struct WorkBillView: View {
             }
             .buttonStyle(.plain)
             .disabled(!hasText)
-            .help(hasText ? "点开看这一步的思考原文" : "这一步没有返回思考原文")
-            .accessibilityLabel(hasText ? "思考 \(item.step)，\(item.text.count) 字" : "思考 \(item.step)，没有原文")
+            .help(hasText ? "点开看这一步的思考原文" : (item.retained ? "这一步没有返回思考原文" : "思考原文只在当次回复的内存里，重启或下一回合后不保留"))
+            .accessibilityLabel(hasText ? "思考 \(item.step)，\(item.text.count) 字" : title)
 
             if isExpanded, hasText {
                 ScrollView(.vertical) {
