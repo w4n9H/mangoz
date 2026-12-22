@@ -98,7 +98,7 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 - **起点与 23:30**：08:00 是清醒起点；23:00 最后一次心跳；23:30 静默起点兼夜间整理；23:30–08:00 之间任何到期 / 自定唤醒只允许只读检查且不开口（§5 门 2）。
 - **08:00 合并规则**：`heartbeat` 的 08:00 格与 `day_rhythm·morning` 同一刻 → 只醒一次，按清晨简报路径跑（心跳格不另记一行、不另调模型）；若当天清晨无事，仍算该格一次心跳、侧账记 `day_rhythm_morning / noop`。因此纯静默日侧账仍有 08:00–23:00 共 **31** 个格行（08:00 那行路径是清晨，其余 30 行 heartbeat）+ 23:30 夜间 1 行；午前至 23:00 合计 31 个清醒时段格，口径写进测试断言名以免歧义。
 - **connector 的 P4 边界**：只定义 `ConnectorEvent { id, kind, title, summary, payload, at, evidenceSeqs }` 与 `WakeScheduler.enqueueConnectorEvent(_:)`（P7 适配器调用）；P4 没有 `connector.*` 工具、不联网轮询、不注册连接器。去重键 = 连接器事件 `id`。
-- **user_message 不与主动预算冲突**：你发起的对话回复不消耗 `proactive_speak` 3 次/天，也不受静默时段 / 刚聊过 1h 限制（你说话时她当然能回）；但它会重置心跳退避、并让到期 / 自定唤醒在 1h 冷却内保持沉默。
+- **user_message 不与主动预算冲突**：你发起的对话回复不消耗 `proactive_speak` 3 次/天，也不受静默时段 / 刚聊过 1h 限制（你说话时她当然能回）；但它会重置心跳退避、并让普通主动开口（心跳 / 清晨 / 周记等）在 1h 冷却内保持沉默；**用户或她约好的定时事（`wake.schedule` 自醒 / 到期前瞻承诺）例外，到点就开口、不被「刚聊过 1h」挡住**（静默时段 / userBusy / 每日主动预算仍照常判）。
 - **`origin_seq`**：`wake(fire)` 的 `origin_seq` 指回触发源——`self_scheduled` → 该次 `wake(schedule)` 事件 seq；`prospective_due` → 前瞻创建 / 上次提醒 seq；`connector_event` → 注入事件对应记录 seq（P4 测试可空）；`heartbeat` / 清晨可空。`wake(schedule)` 自身 `origin_seq` 指向调用它的 `tool_call` seq（或批准卡 `approval` seq）。
 
 ## 5. 三道门与硬约束
@@ -341,3 +341,5 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 - **未做而留痕**：系统通知 / 角标 / 声音、P5「今天」展示与取消入口（P5.7 已接折叠事流展示与承诺收口）、P7 真连接器、v0.3 专注模式 / 日历联动均不在 P4；本文不承诺其行为。
 
 - **2026-12-22 修复（同名承诺重复）**：用户回合 `wake.schedule` 传 `title` 时，若已有同名 open 前瞻（典型：刚批准的 `prospective.add`）直接复用其 id 绑定并按它计单目标上限，不再新建第二条 `prospect(add)`；只有没有同名 open 前瞻才新建（`WakeToolTests.testScheduleWithTitleReusesExistingOpenSameTitleProspect` / `testScheduleWithTitleIgnoresClosedSameTitleProspect`）。
+
+- **2026-12-22 修复（自醒 1 分钟后不触发）**：用户 15:13 让 `wake.schedule` 定 15:16 自醒（`wk_7ffa515e`·`p_492d1e6d`，15:14 回完话），15:16 没触发、15:18 承诺墙显示逾期。真因不是调度丢了：`WakeScheduler.tick` 看到 armed wake 且到点，但门 2 `WakeGate.canSpeak` 的 **1h 刚聊过冷却**（`WakeLimits.chatCooldown = 3600`，lastChat = 15:14 的助手回复）把它 deferred 到 16:14，而 `expire_at` 是 15:25，结果被过期；同样卡住所有「刚聊完就定的提醒 / 到期的承诺」。修法：`WakeGate.canSpeak` 加 `recentChatExempt: Bool = false`（默认 false，心跳 / 清晨 / 周记等仍受冷却）；`WakeScheduler` 的 `self_scheduled`（正常触发 + 过期补说）与 `prospective_due` 传 `recentChatExempt: true`——约好的定时事到点就说，静默时段 / userBusy / 每日预算照旧。测试：`WakeGateTests.testScheduledWakeBypassesRecentChatCooldownButNotQuietOrBudget`、`WakeSchedulerTests.testScheduledWakeIgnoresRecentChatButDefersWhileUserBusy`（原 recent chat 延后用例改为 userBusy 延后 + 10 分钟内仍触发）。门禁 `GATE GREEN`（868 cases，warnings=0）。

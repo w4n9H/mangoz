@@ -1544,7 +1544,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences()
+            preferences: relationPreferences(), recentChatExempt: true
         )
         var gateQuiet = false
         switch gate2 {
@@ -1668,7 +1668,7 @@ public actor WakeScheduler: WakeScheduling {
             let gate2 = WakeGate.canSpeak(
                 now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
                 budget: budget, userBusy: userBusy, isMorningBrief: false,
-                preferences: relationPreferences()
+                preferences: relationPreferences(), recentChatExempt: true
             )
             if gate2.passed {
                 let evidence = [wake.createdSeq]
@@ -1878,7 +1878,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences()
+            preferences: relationPreferences(), recentChatExempt: true
         )
         var gateQuiet = false
         switch gate2 {

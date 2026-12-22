@@ -89,6 +89,38 @@ final class WakeGateTests: XCTestCase {
         )
     }
 
+    func testScheduledWakeBypassesRecentChatCooldownButNotQuietOrBudget() {
+        let lastChat = date(2026, 12, 21, 10, 0)
+        let now = date(2026, 12, 21, 10, 1)
+        XCTAssertEqual(
+            WakeGate.canSpeak(now: now, timeZone: tz, lastChatAt: lastChat),
+            .deferred(.recentChat, until: date(2026, 12, 21, 11, 0)),
+            "普通主动开口仍受刚聊过 1h 冷却"
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(
+                now: now, timeZone: tz, lastChatAt: lastChat, recentChatExempt: true
+            ),
+            .pass,
+            "用户约好的自醒 / 到期承诺到点就说，不被刚聊过挡住"
+        )
+        // 静默时段与每日主动预算不豁免
+        XCTAssertEqual(
+            WakeGate.canSpeak(
+                now: date(2026, 12, 21, 23, 30), timeZone: tz,
+                lastChatAt: lastChat, recentChatExempt: true
+            ),
+            .deferred(.quiet, until: date(2026, 12, 22, 8, 0))
+        )
+        XCTAssertEqual(
+            WakeGate.canSpeak(
+                now: now, timeZone: tz, lastChatAt: lastChat,
+                budget: WakeBudgetSnapshot(proactiveSpeakUsed: 3), recentChatExempt: true
+            ),
+            .deferred(.budget, until: date(2026, 12, 22, 8, 0))
+        )
+    }
+
     func testProactiveSpeakBudgetThreePerDay() {
         let now = date(2026, 12, 21, 14, 0)
         let tomorrowMorning = date(2026, 12, 22, 8, 0)

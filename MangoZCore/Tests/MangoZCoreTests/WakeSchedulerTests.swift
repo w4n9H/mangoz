@@ -656,9 +656,9 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(used, 1)
     }
 
-    // MARK: - 门 2 刚聊过 / 用户优先：延后不出模型；让位解除后恢复
+    // MARK: - 门 2 用户优先：延后不出模型；让位解除后恢复；约好的定时事不被刚聊过挡住
 
-    func testGateTwoRecentChatAndUserBusyDeferThenFire() async throws {
+    func testScheduledWakeIgnoresRecentChatButDefersWhileUserBusy() async throws {
         await wire()
         _ = try await appendUser("我先说一句")
         try await appendProspect(
@@ -669,32 +669,22 @@ final class WakeSchedulerTests: XCTestCase {
             ModelResponse(text: "有结果了。")
         }
 
-        // 14:20 刚聊过 → 14:30 的醒被延后
+        // 14:20 刚聊过 + 用户正在输入 → 14:30 的醒被 user_busy 延后
         clock.set(date(2026, 12, 21, 14, 20))
         _ = try await appendUser("再聊一句")
         clock.set(date(2026, 12, 21, 14, 30))
+        await scheduler.yieldToUser()
         await scheduler.tick()
         XCTAssertTrue(model.requests.isEmpty)
         XCTAssertEqual(try wakes()[0].status, "armed")
         let deferredTick = scheduler.ticks.read().last { $0.kind == .selfScheduled }
         XCTAssertEqual(deferredTick?.decision, .deferred)
-        XCTAssertEqual(deferredTick?.why, "gate.recent_chat")
+        XCTAssertEqual(deferredTick?.why, "gate.user_busy")
         XCTAssertNil(try events().first {
             $0.type == .wake && WakePayload(json: $0.payload).op == "fire"
         })
 
-        // 15:25 已过 1h，但用户正在输入 → user_busy 延后
-        clock.set(date(2026, 12, 21, 15, 25))
-        await scheduler.yieldToUser()
-        await scheduler.tick()
-        XCTAssertTrue(model.requests.isEmpty)
-        XCTAssertEqual(
-            scheduler.ticks.read().last { $0.kind == .selfScheduled }?.why,
-            "gate.user_busy"
-        )
-        XCTAssertEqual(try wakes()[0].status, "armed")
-
-        // 用户回合结束 → 同刻 tick 受理
+        // 用户回合结束 → 同刻 tick 受理；此时距上次对话仅 10 分钟，自醒不受「刚聊过 1h」冷却阻塞
         await scheduler.endUserTurn()
         await scheduler.tick()
         let rows = try wakes()
