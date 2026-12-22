@@ -34,6 +34,7 @@
 		A1000000000000000000003F /* WakeLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003E /* WakeLoop.swift */; };
 		A10000000000000000000040 /* NarrativeLayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000041 /* NarrativeLayerView.swift */; };
 		A10000000000000000000043 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* OnboardingView.swift */; };
+		A1000000000000000000004F /* ImagePreviewSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004E /* ImagePreviewSupport.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -63,6 +64,7 @@
 		A1000000000000000000003E /* WakeLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WakeLoop.swift; sourceTree = "<group>"; };
 		A10000000000000000000041 /* NarrativeLayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NarrativeLayerView.swift; sourceTree = "<group>"; };
 		A10000000000000000000042 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		A1000000000000000000004E /* ImagePreviewSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePreviewSupport.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -108,6 +110,7 @@
 				A10000000000000000000032 /* SpeechInput.swift */,
 				A10000000000000000000033 /* ComposerField.swift */,
 				A10000000000000000000034 /* ImageIntake.swift */,
+				A1000000000000000000004E /* ImagePreviewSupport.swift */,
 				A10000000000000000000023 /* EdgeHandleView.swift */,
 				A10000000000000000000024 /* PanelController.swift */,
 				A10000000000000000000044 /* LayerTabBar.swift */,
@@ -215,6 +218,7 @@
 				A10000000000000000000035 /* SpeechInput.swift in Sources */,
 				A10000000000000000000036 /* ComposerField.swift in Sources */,
 				A10000000000000000000037 /* ImageIntake.swift in Sources */,
+				A1000000000000000000004F /* ImagePreviewSupport.swift in Sources */,
 				A10000000000000000000027 /* EdgeHandleView.swift in Sources */,
 				A10000000000000000000028 /* PanelController.swift in Sources */,
 				A10000000000000000000045 /* LayerTabBar.swift in Sources */,

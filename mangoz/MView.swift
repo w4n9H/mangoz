@@ -1442,54 +1442,148 @@ struct MessageBlobView: View {
     let ref: BlobRef
     let root: URL
     let reloadToken: Int
+    @EnvironmentObject private var model: AppModel
     @State private var image: NSImage?
+    @State private var data: Data?
     @State private var loaded = false
+    @State private var zoomed = false
+    @State private var hovering = false
+    @State private var note: String?
 
     var body: some View {
         Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 200, maxHeight: 200, alignment: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(ZTheme.line, lineWidth: 0.5)
-                    )
+            if let image, let data {
+                thumbnail(image: image, data: data)
             } else if loaded {
-                VStack(spacing: 3) {
-                    Text("缺 blob")
-                        .font(ZTheme.sans(10.5, .medium))
-                        .foregroundStyle(ZTheme.muted)
-                    Text(String(ref.sha256.prefix(8)))
-                        .font(ZTheme.mono(9))
-                        .foregroundStyle(ZTheme.muted.opacity(0.8))
-                }
-                .frame(width: 132, height: 76)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(ZTheme.lineSoft.opacity(0.45))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(
-                            ZTheme.line,
-                            style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                        )
-                )
+                placeholder
             } else {
                 Color.clear.frame(width: 0, height: 0)
             }
         }
         .task(id: "\(ref.sha256)-\(reloadToken)") {
             let url = BlobStore(root: root).url(for: ref)
-            if let data = try? Data(contentsOf: url), let loadedImage = NSImage(data: data) {
+            if let loadedData = try? Data(contentsOf: url),
+               let loadedImage = NSImage(data: loadedData) {
                 image = loadedImage
+                data = loadedData
             } else {
                 image = nil
+                data = nil
             }
             loaded = true
+        }
+    }
+
+    private var placeholder: some View {
+        VStack(spacing: 3) {
+            Text("缺 blob")
+                .font(ZTheme.sans(10.5, .medium))
+                .foregroundStyle(ZTheme.muted)
+            Text(String(ref.sha256.prefix(8)))
+                .font(ZTheme.mono(9))
+                .foregroundStyle(ZTheme.muted.opacity(0.8))
+        }
+        .frame(width: 132, height: 76)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(ZTheme.lineSoft.opacity(0.45))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    ZTheme.line,
+                    style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                )
+        )
+    }
+
+    private func thumbnail(image: NSImage, data: Data) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 200, maxHeight: 200, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(ZTheme.line, lineWidth: 0.5)
+                )
+                .overlay(alignment: .bottomLeading) {
+                    if let note {
+                        Text(note)
+                            .font(ZTheme.sans(9.5, .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.black.opacity(0.65)))
+                            .padding(6)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { zoomed = true }
+            if hovering {
+                HStack(spacing: 4) {
+                    overlayButton("arrow.up.left.and.arrow.down.right", "点开放大") {
+                        zoomed = true
+                    }
+                    overlayButton("doc.on.doc", "复制图片") {
+                        copy(image: image, data: data)
+                    }
+                }
+                .padding(5)
+                .transition(.opacity)
+            }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("放大") { zoomed = true }
+            Button("复制图片") { copy(image: image, data: data) }
+            Button("存储为…") { save(image: image, data: data) }
+        }
+        .help("点开放大 · 右键复制 / 存储")
+        .sheet(isPresented: $zoomed) {
+            BlobZoomSheet(ref: ref, data: data, image: image)
+                .environmentObject(model)
+        }
+    }
+
+    private func overlayButton(
+        _ symbol: String, _ help: String, _ action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(ZTheme.ink2)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(ZTheme.surface.opacity(0.94)))
+                .overlay(Circle().strokeBorder(ZTheme.line, lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    @MainActor
+    private func copy(image: NSImage, data: Data) {
+        let ok = ImagePreviewActions.copyToPasteboard(image: image, data: data)
+        flash(ok ? "已复制图片" : "复制失败")
+    }
+
+    @MainActor
+    private func save(image: NSImage, data: Data) {
+        if let message = ImagePreviewActions.saveWithDialog(data: data, ref: ref, model: model) {
+            flash(message)
+        }
+    }
+
+    @MainActor
+    private func flash(_ text: String) {
+        note = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if note == text { note = nil }
         }
     }
 }
