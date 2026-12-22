@@ -1819,9 +1819,7 @@ final class AppModel: ObservableObject {
             if let adapter = await hub.adapter(for: "calendar") {
                 try await adapter.connectProbe()
             }
-            _ = try await hub.connect(
-                connector: "calendar", scopes: retainedScopes(for: "calendar"), source: .user
-            )
+            _ = try await hub.connect(connector: "calendar", source: .user)
             refreshFromProjection()
         } catch let error as ConnectorAdapterError {
             _ = try? await hub.connectDenied(connector: "calendar", reason: error.message)
@@ -1867,21 +1865,12 @@ final class AppModel: ObservableObject {
             if debugConnectorFake, let fake = debugFakeMailAdapter {
                 await hub.setAdapter(fake)
             }
-            _ = try await hub.connect(
-                connector: "mail", scopes: retainedScopes(for: "mail"), source: .user
-            )
+            _ = try await hub.connect(connector: "mail", source: .user)
             mailFormOpen = false
             refreshFromProjection()
         } catch {
             connectorNotice = "没存上凭证：\(error)"
         }
-    }
-
-    /// 重新连接时要保住的已授 scope：写权限是用户批准确认卡时才授予的，重连 / 过期重连不应
-    /// 悄悄退回只读（撤写权限 / 断开后 scopes 已清空，这里自然回到默认只读）。
-    private func retainedScopes(for id: String) -> [String]? {
-        guard let state = connectorStates[id], !state.scopes.isEmpty else { return nil }
-        return state.scopes
     }
 
     /// 重新连接（过期 / 换账号）：日历重探权限；邮件用钥匙串里已有凭证重探，没有则展开表单。
@@ -1933,7 +1922,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 撤销已授的写权限（退回到只读）。
+    /// 撤销已授的写权限（退回到只读；下次写经审批卡批准后会重新补授写 scope，重新连接也会恢复读写）。
     func revokeConnectorWriteScope(_ id: String) async {
         guard let hub = connectorHub, let manifest = ConnectorManifests.manifest(id: id) else {
             connectorNotice = "还没准备好，稍后再试"

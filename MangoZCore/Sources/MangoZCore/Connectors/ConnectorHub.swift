@@ -80,13 +80,13 @@ public actor ConnectorHub {
         return try state(for: connector)
     }
 
-    /// 连接成功：先写 `connect`（scopes 缺省取 manifest 默认只读），再按 Q10 默认订阅 manifest 事件。
+    /// 连接成功：先写 `connect`（scopes 缺省取 manifest 默认读写全部），再按 Q10 默认订阅 manifest 事件。
     @discardableResult
     public func connect(
         connector: String, scopes: [String]? = nil, source: EventSource = .system
     ) async throws -> ConnectorState {
         let manifest = ConnectorManifests.manifest(id: connector)
-        let resolved = scopes ?? manifest?.defaultReadScopes ?? []
+        let resolved = scopes ?? manifest?.defaultScopes ?? []
         var state = try await append(
             op: "connect",
             connector: connector,

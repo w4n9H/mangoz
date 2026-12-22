@@ -685,7 +685,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
                     ])
                 }
             let tools: [JSONValue] = manifest.tools
-                .filter { state.hasScope($0.scope) }
                 .map { spec in
                     .object([
                         "name": .string(spec.name),
@@ -711,18 +710,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
             )
         }
         return ToolOutcome(status: .ok, content: text, summary: "已连接 \(rows.count) 个连接器")
-    }
-
-    private func upgradePreview(
-        manifest: ConnectorManifest, preview: ApprovalPreview, scope: String
-    ) -> ApprovalPreview {
-        let title = manifest.scope(scope)?.title ?? scope
-        return ApprovalPreview(
-            title: "允许写入并执行？",
-            lines: ["将申请写入权限：\(title)"] + preview.lines,
-            effect: preview.effect,
-            note: preview.note
-        )
     }
 
     private func connectorReadOutcome(
@@ -801,7 +788,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             if let missingScope {
                 return connectorErrorOutcome(
                     .scopeDenied,
-                    message: "还没有这个操作的授权 scope（缺 \(missingScope)），先在设置 → 连接器页签里开启。",
+                    message: "还没有这个操作的授权 scope（缺 \(missingScope)），重新连接一下连接器即可恢复读权限。",
                     connector: connector, tool: toolName
                 )
             }
@@ -833,18 +820,15 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
 
         let idem = approvalIdem ?? ConnectorPlan.idempotencyKey(callSeq: callSeq)
-        // 未批准：出第一张卡（缺写 scope → 同一张卡兼授权：标题「允许写入并执行？」）
+        // 未批准：出第一张卡（默认读写全部 scope，普通写预览卡，不再有单独申请写权限的升级卡）
         if !approved {
-            let card = missingScope.map {
-                upgradePreview(manifest: manifest, preview: preview, scope: $0)
-            } ?? preview
             return await requestApproval(
                 callID: callID, callSeq: callSeq, tool: "connector.call", args: args,
-                preview: card, stage: 1, idem: ConnectorPlan.idempotencyKey(callSeq: callSeq)
+                preview: preview, stage: 1, idem: ConnectorPlan.idempotencyKey(callSeq: callSeq)
             )
         }
 
-        // 两段确认：第一张卡（stage 1）批准后不执行 → 缺写 scope 先 grant，再出第二张卡（stage 2）
+        // 两段确认：第一张卡（stage 1）批准后不执行 → 旧只读连接 / 撤过写权限时先补 grant，再出第二张卡（stage 2）
         if spec.effect == .irreversible, approvalStage <= 1 {
             if let missingScope {
                 _ = try? await hub.grant(connector: connector, scope: missingScope)
@@ -861,7 +845,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             )
         }
 
-        // 批准回放执行：缺写 scope 先补 grant（external 的授权 + 确认同一张卡）
+        // 批准回放执行：旧只读连接 / 撤过写权限时先补 grant，再执行
         if let missingScope {
             _ = try? await hub.grant(connector: connector, scope: missingScope)
         }

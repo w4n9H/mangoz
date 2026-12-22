@@ -111,7 +111,7 @@ public enum ConnectorStates {
             state.status = .connected
             let scopes = (value["scopes"]?.arrayValue ?? []).compactMap(\.stringValue)
             state.scopes = scopes.isEmpty
-                ? (ConnectorManifests.manifest(id: connector)?.defaultReadScopes ?? [])
+                ? (ConnectorManifests.manifest(id: connector)?.defaultScopes ?? [])
                 : scopes
             state.epoch += 1
             state.seen = []

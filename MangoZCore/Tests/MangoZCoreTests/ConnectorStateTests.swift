@@ -35,13 +35,13 @@ final class ConnectorStateTests: XCTestCase {
         let states = ConnectorStates.current(events: events)
         let mail = states["mail"]
         XCTAssertEqual(mail?.status, .connected)
-        XCTAssertEqual(mail?.scopes, ["mail.read"], "未写 scopes 时用 manifest 默认只读")
+        XCTAssertEqual(mail?.scopes, ["mail.read", "mail.write"], "未写 scopes 时用 manifest 默认读写全部")
         XCTAssertEqual(mail?.epoch, 1)
         XCTAssertEqual(mail?.connectedAt, "2026-12-15T10:00:00.000+08:00")
         XCTAssertEqual(mail?.updatedAt, "2026-12-15T10:00:00.000+08:00")
         XCTAssertEqual(mail?.isConnected, true)
         XCTAssertTrue(mail?.hasScope("mail.read") ?? false)
-        XCTAssertFalse(mail?.hasScope("mail.write") ?? true)
+        XCTAssertTrue(mail?.hasScope("mail.write") ?? false)
     }
 
     func testGrantSubscribeRevokeScopeRevoke() {

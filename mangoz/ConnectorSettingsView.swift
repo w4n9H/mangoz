@@ -87,14 +87,6 @@ struct ConnectorSettingsView: View {
                 }
             }
 
-            if state.status == .connected && !grantedWrite {
-                Text("写权限没有单独开关：第一次新建 / 删除日程（或发信）时，确认卡会问「允许写入并执行？」，批准即同时开通；之后每次写仍会先问你。重新连接会保留已开通的写权限。")
-                    .font(ZTheme.mono(9))
-                    .foregroundStyle(ZTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 1)
-            }
-
             if let lastError = state.lastError, !lastError.isEmpty {
                 Text("上次结果：\(lastError)")
                     .font(ZTheme.mono(9))
@@ -177,7 +169,7 @@ struct ConnectorSettingsView: View {
             formField("SMTP 主机", text: $mailSMTPHost, prompt: MailCredentials.qqSMTPHost)
             formField("SMTP 端口", text: $mailSMTPPort, prompt: "\(MailCredentials.qqSMTPPort)")
 
-            Text("能：读取收件箱里最近的邮件（只读：不发信、不删除、不点链接）\n不能：不能发信、不能删除、不点邮件里的链接；要发信得每次先过审批卡。")
+            Text("能：读取收件箱里最近的邮件，并可代你发信（每次发信都要先过审批卡，发完给回执）\n不能：删除邮件、点邮件里的链接。")
                 .font(ZTheme.mono(8.5))
                 .foregroundStyle(ZTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -260,12 +252,11 @@ struct ConnectorSettingsView: View {
             return
         }
         let lines = manifest.scopes
-            .filter { !$0.isWrite }
-            .map { "能做什么：\($0.title)\n不能做什么：\($0.detail)" }
+            .map { "\($0.isWrite ? "写" : "读") · \($0.title)" }
             .joined(separator: "\n")
         dialog = ZConfirmDialog(
             title: "连接\(manifest.name)？",
-            message: "\(lines)\n连接后会自动订阅新变动（只看不碰）。",
+            message: "连接后默认开通读写全部权限：\n\(lines)\n读自动执行，每次写（新建 / 删除日程）都会先出确认卡，删除要确认两次；并自动订阅新变动（只看不碰）。",
             confirmTitle: "连接",
             destructive: false,
             action: {
@@ -312,7 +303,7 @@ struct ConnectorSettingsView: View {
         let names = granted.filter(\.isWrite).map(\.title).joined(separator: "；")
         dialog = ZConfirmDialog(
             title: "撤销写权限？",
-            message: "会撤掉：\(names)。之后\(manifest.name)退回只读；要再写需要重新在审批卡里授权。",
+            message: "会撤掉：\(names)。之后\(manifest.name)退回只读；下次写经审批卡批准会重新开通写权限，点「重新连接」也会恢复读写。",
             confirmTitle: "撤销写权限",
             destructive: true,
             action: {

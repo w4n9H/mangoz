@@ -21,7 +21,7 @@ final class ConnectorManifestTests: XCTestCase {
         XCTAssertEqual(m.scope("calendar.write")?.isWrite, true)
         XCTAssertEqual(m.readScopes, ["calendar.read"])
         XCTAssertEqual(m.writeScopes, ["calendar.write"])
-        XCTAssertEqual(m.defaultReadScopes, ["calendar.read"])
+        XCTAssertEqual(m.defaultScopes, ["calendar.read", "calendar.write"])
 
         XCTAssertEqual(m.tools.map(\.name), ["calendar.list_events", "calendar.create_event", "calendar.delete_event"])
         XCTAssertEqual(m.tool("calendar.list_events")?.effect, .read)
@@ -43,7 +43,7 @@ final class ConnectorManifestTests: XCTestCase {
         XCTAssertEqual(m.auth, .password)
         XCTAssertEqual(m.scope("mail.read")?.title, "读取收件箱里最近的邮件（只读：不发信、不删除、不点链接）")
         XCTAssertEqual(m.scope("mail.write")?.title, "代你发邮件（每次都要你确认，发完给回执）")
-        XCTAssertEqual(m.defaultReadScopes, ["mail.read"])
+        XCTAssertEqual(m.defaultScopes, ["mail.read", "mail.write"])
         XCTAssertEqual(m.tools.map(\.name), ["mail.list_unread", "mail.search", "mail.read", "mail.send"])
         for name in ["mail.list_unread", "mail.search", "mail.read"] {
             XCTAssertEqual(m.tool(name)?.effect, .read, name)

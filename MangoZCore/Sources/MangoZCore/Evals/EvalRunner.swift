@@ -505,7 +505,7 @@ public struct EvalRunner: Sendable {
                     switch status {
                     case "connected":
                         let scopes = entry["scopes"]?.arrayValue?.compactMap(\.stringValue)
-                            ?? manifest?.defaultReadScopes ?? []
+                            ?? manifest?.defaultScopes ?? []
                         _ = try await hub.connect(connector: id, scopes: scopes)
                     case "expired":
                         _ = try await hub.connect(connector: id)

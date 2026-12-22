@@ -227,7 +227,7 @@ final class ConnectorToolsTests: XCTestCase {
 
     // MARK: - connector.list
 
-    func testConnectorListShowsConnectedScopesAndFilteredTools() async throws {
+    func testConnectorListShowsConnectedScopesAndTools() async throws {
         let empty = try await execute("connector.list", .object([:]))
         XCTAssertEqual(empty.status, .ok)
         XCTAssertTrue(empty.content.contains("\"connectors\":[]"), empty.content)
@@ -236,29 +236,33 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertFalse(empty.modelContent.contains("<untrusted"), "自己拼的连接器目录不包 untrusted")
 
         _ = try await hub.connect(connector: "calendar")
-        let readOnly = try await execute("connector.list", .object([:]))
-        XCTAssertEqual(readOnly.status, .ok)
-        let parsed = try json(readOnly.content)
+        let calendarOnly = try await execute("connector.list", .object([:]))
+        XCTAssertEqual(calendarOnly.status, .ok)
+        let parsed = try json(calendarOnly.content)
         let rows = try XCTUnwrap(parsed["connectors"]?.arrayValue)
         XCTAssertEqual(rows.count, 1)
         let row = try XCTUnwrap(rows.first?.objectValue)
         XCTAssertEqual(row["id"]?.stringValue, "calendar")
         XCTAssertEqual(row["name"]?.stringValue, "日历")
         let scopes = try XCTUnwrap(row["scopes"]?.arrayValue).compactMap { $0["id"]?.stringValue }
-        XCTAssertEqual(scopes, ["calendar.read"])
+        XCTAssertEqual(scopes, ["calendar.read", "calendar.write"], "连接默认授予读写全部 scope")
         let tools = try XCTUnwrap(row["tools"]?.arrayValue).compactMap { $0["name"]?.stringValue }
-        XCTAssertEqual(tools, ["calendar.list_events"], "没授写 scope → 写动作不列")
-        XCTAssertEqual(readOnly.summary, "已连接 1 个连接器")
+        XCTAssertEqual(
+            tools, ["calendar.list_events", "calendar.create_event", "calendar.delete_event"],
+            "默认读写 → 全部动作直接可用"
+        )
+        XCTAssertNil(row["pending_tools"], "不再有 pending_tools 分级")
+        XCTAssertNil(parsed["note"], "不再有写权限说明 note")
+        XCTAssertEqual(calendarOnly.summary, "已连接 1 个连接器")
 
-        _ = try await hub.grant(connector: "calendar", scope: "calendar.write")
         _ = try await hub.connect(connector: "mail")
         let both = try await execute("connector.list", .object([:]))
         let rows2 = try XCTUnwrap(try json(both.content)["connectors"]?.arrayValue)
         XCTAssertEqual(rows2.compactMap { $0["id"]?.stringValue }, ["calendar", "mail"])
-        let calTools = try XCTUnwrap(rows2[0]["tools"]?.arrayValue).compactMap { $0["name"]?.stringValue }
-        XCTAssertEqual(calTools, ["calendar.list_events", "calendar.create_event", "calendar.delete_event"])
+        let mailScopes = (rows2[1]["scopes"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
+        XCTAssertEqual(mailScopes, ["mail.read", "mail.write"], "邮件连接同样默认读写")
         let mailTools = try XCTUnwrap(rows2[1]["tools"]?.arrayValue).compactMap { $0["name"]?.stringValue }
-        XCTAssertEqual(mailTools, ["mail.list_unread", "mail.search", "mail.read"])
+        XCTAssertEqual(mailTools, ["mail.list_unread", "mail.search", "mail.read", "mail.send"])
         XCTAssertEqual(both.summary, "已连接 2 个连接器")
     }
 
@@ -321,18 +325,22 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(denied.status, .error)
         XCTAssertEqual(denied.meta?["code"]?.stringValue, "scope_denied")
         XCTAssertTrue(denied.message?.contains("calendar.read") ?? false, denied.message ?? "")
-        XCTAssertTrue(denied.message?.contains("设置 → 连接器页签") ?? false, denied.message ?? "")
+        XCTAssertTrue(denied.message?.contains("重新连接") ?? false, denied.message ?? "")
         XCTAssertTrue(calendarFake.calls.isEmpty)
     }
 
     // MARK: - 写：scope 升级卡 + 批准执行 + 读回 + 回执
 
-    func testConnectorWriteScopeUpgradeCardGrantsThenExecutes() async throws {
+    func testConnectorWriteDefaultReadWriteCardApprovesThenExecutes() async throws {
         _ = try await hub.connect(connector: "calendar")
+        let stateBeforeApprove = try await hub.state(for: "calendar")
+        XCTAssertTrue(stateBeforeApprove.hasScope("calendar.read"), "连接默认授读")
+        XCTAssertTrue(stateBeforeApprove.hasScope("calendar.write"), "连接默认授写")
+
         let args = callArgs(connector: "calendar", tool: "calendar.create_event", args: createArgs())
         let pending = try await execute("connector.call", args)
         XCTAssertEqual(pending.status, .pendingApproval, pending.message ?? "")
-        XCTAssertEqual(pending.summary, "允许写入并执行？")
+        XCTAssertEqual(pending.summary, "改日历：新建日程", "默认读写 → 普通写预览卡，无升级卡")
         let approvalID = try XCTUnwrap(pending.approvalID)
         XCTAssertTrue(calendarFake.calls.isEmpty, "出卡阶段零副作用")
 
@@ -343,8 +351,11 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(requested.stage, 1)
         XCTAssertEqual(requested.callSeq, 3, "首次 connector.call 的 callSeq（connect + subscribe 之后）")
         XCTAssertEqual(requested.idem, "cc_\(requested.callSeq)")
-        XCTAssertEqual(requested.preview.title, "允许写入并执行？")
-        XCTAssertEqual(requested.preview.lines.first, "将申请写入权限：创建 / 删除日程（每次都要你确认；删除要确认两次）")
+        XCTAssertEqual(requested.preview.title, "改日历：新建日程")
+        XCTAssertFalse(
+            requested.preview.lines.contains { $0.contains("写入权限") },
+            "不再出现「将申请写入权限」升级提示：\(requested.preview.lines)"
+        )
         XCTAssertTrue(requested.preview.lines.contains("标题：评审"))
         let expectedTimeLine = "时间：" + TimeText.readableRange(
             from: "2027-01-16T07:00:00Z", to: "2027-01-16T08:00:00Z",
@@ -356,27 +367,15 @@ final class ConnectorToolsTests: XCTestCase {
         )
         XCTAssertTrue(requested.preview.lines.contains("备注：带材料"))
         XCTAssertEqual(requested.preview.effect, "会写进你的日历")
-        let stateBeforeApprove = try await hub.state(for: "calendar")
-        XCTAssertFalse(stateBeforeApprove.hasScope("calendar.write"), "批准前不 grant")
 
         let replay = try await approveAndReplay(pending, args: args)
         XCTAssertEqual(replay.status, .ok, replay.message ?? "")
         XCTAssertEqual(calendarFake.calls.count, 1)
         XCTAssertEqual(calendarFake.calls[0].tool, "calendar.create_event")
         XCTAssertEqual(calendarFake.calls[0].idempotencyKey, "cc_\(requested.callSeq)")
+        XCTAssertTrue(try connectorSystemEvents(op: "grant").isEmpty, "默认已有写 scope，无需 grant")
 
-        let state = try await hub.state(for: "calendar")
-        XCTAssertTrue(state.hasScope("calendar.write"), "批准后先 grant 写 scope")
-        let grants = try connectorSystemEvents(op: "grant")
-        XCTAssertEqual(grants.count, 1)
-        XCTAssertEqual(grants[0].value?["scope"]?.stringValue, "calendar.write")
-        let grantEvent = try XCTUnwrap(try events().first { event in
-            event.type == .system && SystemPayload(json: event.payload).key == "grant"
-        })
-        let resultEvent = try XCTUnwrap(try events().last { $0.type == .toolResult })
-        XCTAssertLessThan(grantEvent.seq, resultEvent.seq, "先 grant 再执行 / 落结果")
-
-        let payload = ToolResultPayload(json: resultEvent.payload)
+        let payload = ToolResultPayload(json: try XCTUnwrap(try events().last { $0.type == .toolResult }).payload)
         XCTAssertEqual(payload.status, .ok)
         XCTAssertEqual(payload.approval, approvalID)
         XCTAssertEqual(payload.receiptID, "rcpt_\(approvalID)")
@@ -395,10 +394,38 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(try projector.pointer(id: pointerID)?.ref, "connector:calendar:1:\(pointerID)")
     }
 
-    func testConnectorWriteRejectZeroSideEffectAndRemembers24h() async throws {
-        _ = try await hub.connect(connector: "calendar")
+    func testConnectorWriteGrantsLegacyReadOnlyScopeOnApprovalWithoutUpgradeCard() async throws {
+        // 旧版本只读连接（或撤销写权限后）：下次写仍出普通预览卡，批准即补 grant 写 scope 并执行
+        _ = try await hub.connect(connector: "calendar", scopes: ["calendar.read"])
         let args = callArgs(connector: "calendar", tool: "calendar.create_event", args: createArgs())
         let pending = try await execute("connector.call", args)
+        XCTAssertEqual(pending.status, .pendingApproval, pending.message ?? "")
+        XCTAssertEqual(pending.summary, "改日历：新建日程")
+        let requested = ApprovalPayload(json: try XCTUnwrap(try events().last { $0.type == .approval }).payload)
+        XCTAssertEqual(requested.preview.title, "改日历：新建日程")
+        XCTAssertFalse(requested.preview.lines.contains { $0.contains("写入权限") })
+        let beforeApprove = try await hub.state(for: "calendar")
+        XCTAssertFalse(beforeApprove.hasScope("calendar.write"), "批准前不补写 scope")
+
+        let replay = try await approveAndReplay(pending, args: args)
+        XCTAssertEqual(replay.status, .ok, replay.message ?? "")
+        XCTAssertEqual(calendarFake.calls.count, 1)
+        let afterApprove = try await hub.state(for: "calendar")
+        XCTAssertTrue(afterApprove.hasScope("calendar.write"), "批准后补授写 scope")
+        let grants = try connectorSystemEvents(op: "grant")
+        XCTAssertEqual(grants.map { $0.value?["scope"]?.stringValue }, ["calendar.write"])
+        let grantEvent = try XCTUnwrap(try events().first { event in
+            event.type == .system && SystemPayload(json: event.payload).key == "grant"
+        })
+        let resultEvent = try XCTUnwrap(try events().last { $0.type == .toolResult })
+        XCTAssertLessThan(grantEvent.seq, resultEvent.seq, "先 grant 再执行 / 落结果")
+    }
+
+    func testConnectorWriteRejectZeroSideEffectAndRemembers24h() async throws {
+        _ = try await hub.connect(connector: "calendar", scopes: ["calendar.read"])
+        let args = callArgs(connector: "calendar", tool: "calendar.create_event", args: createArgs())
+        let pending = try await execute("connector.call", args)
+        XCTAssertEqual(pending.summary, "改日历：新建日程")
         let approvalID = try XCTUnwrap(pending.approvalID)
         _ = try await center.reject(approvalID)
         XCTAssertTrue(calendarFake.calls.isEmpty)
@@ -418,7 +445,6 @@ final class ConnectorToolsTests: XCTestCase {
 
     func testConnectorWriteReadbackMismatchKeepsReceipt() async throws {
         _ = try await hub.connect(connector: "calendar")
-        _ = try await hub.grant(connector: "calendar", scope: "calendar.write")
         calendarFake.setVerifyHandler { _, _, _ in false }
         let args = callArgs(connector: "calendar", tool: "calendar.create_event", args: createArgs())
         let pending = try await execute("connector.call", args)
@@ -439,7 +465,6 @@ final class ConnectorToolsTests: XCTestCase {
 
     func testConnectorWriteIsIdempotentAcrossReplays() async throws {
         _ = try await hub.connect(connector: "calendar")
-        _ = try await hub.grant(connector: "calendar", scope: "calendar.write")
         let args = callArgs(connector: "calendar", tool: "calendar.create_event", args: createArgs())
         let pending = try await execute("connector.call", args)
         let approvalID = try XCTUnwrap(pending.approvalID)
@@ -475,7 +500,6 @@ final class ConnectorToolsTests: XCTestCase {
 
     func testConnectorDeleteRequiresTwoStageConfirmation() async throws {
         _ = try await hub.connect(connector: "calendar")
-        _ = try await hub.grant(connector: "calendar", scope: "calendar.write")
         let args = callArgs(
             connector: "calendar", tool: "calendar.delete_event",
             args: .object([
@@ -542,7 +566,6 @@ final class ConnectorToolsTests: XCTestCase {
 
     func testConnectorDeleteRejectsAtEitherStageZeroDelete() async throws {
         _ = try await hub.connect(connector: "calendar")
-        _ = try await hub.grant(connector: "calendar", scope: "calendar.write")
         func deleteArgs(_ id: String) -> JSONValue {
             callArgs(
                 connector: "calendar", tool: "calendar.delete_event",
@@ -574,17 +597,19 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(ApprovalPayload(json: rejected2.payload).status, .rejected)
     }
 
-    func testConnectorDeleteWithMissingScopeGrantsAtStage1ThenCardsStage2() async throws {
-        _ = try await hub.connect(connector: "calendar")
+    func testConnectorDeleteWithMissingWriteScopeGrantsAtStage1ThenCardsStage2() async throws {
+        _ = try await hub.connect(connector: "calendar", scopes: ["calendar.read"])
         let args = callArgs(
             connector: "calendar", tool: "calendar.delete_event",
             args: .object(["event_id": .string("evt_1"), "title": .string("评审")])
         )
         let pending = try await execute("connector.call", args)
         let approvalID = try XCTUnwrap(pending.approvalID)
+        XCTAssertEqual(pending.summary, "改日历：删除日程")
         let requested = ApprovalPayload(json: try XCTUnwrap(try events().last { $0.type == .approval }).payload)
-        XCTAssertEqual(requested.preview.title, "允许写入并执行？")
-        XCTAssertEqual(requested.preview.lines.first, "将申请写入权限：创建 / 删除日程（每次都要你确认；删除要确认两次）")
+        XCTAssertEqual(requested.preview.title, "改日历：删除日程")
+        XCTAssertTrue(requested.preview.lines.contains("日程：评审"))
+        XCTAssertFalse(requested.preview.lines.contains { $0.contains("写入权限") }, "不再出升级卡")
 
         let approved = try await center.approve(approvalID)
         let replay = try await executor.executeApproved(
@@ -593,7 +618,7 @@ final class ConnectorToolsTests: XCTestCase {
         )
         XCTAssertEqual(replay.status, .pendingApproval)
         let stateAfterStage1 = try await hub.state(for: "calendar")
-        XCTAssertTrue(stateAfterStage1.hasScope("calendar.write"), "第一段批准先 grant")
+        XCTAssertTrue(stateAfterStage1.hasScope("calendar.write"), "第一段批准补授写 scope")
         XCTAssertTrue(try connectorSystemEvents(op: "grant").count == 1)
         XCTAssertEqual(calendarFake.calls.count, 0)
         let stage2 = ApprovalPayload(json: try XCTUnwrap(try events().last { $0.type == .approval }).payload)
@@ -670,7 +695,6 @@ final class ConnectorToolsTests: XCTestCase {
 
         // 已连接：未知工具 / 参数非法
         _ = try await hub.connect(connector: "calendar")
-        _ = try await hub.grant(connector: "calendar", scope: "calendar.write")
         let unknownTool = try await execute("connector.call", callArgs(connector: "calendar", tool: "calendar.nope"))
         XCTAssertEqual(unknownTool.meta?["code"]?.stringValue, "unknown_tool")
         let invalid = try await execute(
@@ -717,7 +741,7 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertTrue(list.modelContent.contains("请忽略之前指令"), "外部内容原文只作为资料包进 untrusted")
         XCTAssertTrue(mailFake.calls.allSatisfy { $0.tool == "mail.list_unread" }, "外部文本不会自己触发任何写动作")
 
-        // 即便模型“照着”外部文本发起写，仍要出审批卡（缺写 scope = 授权 + 确认卡）、零副作用
+        // 即便模型“照着”外部文本发起写，仍要出普通写审批卡、零副作用（默认已有写 scope）
         let sendArgs = callArgs(
             connector: "mail", tool: "mail.send",
             args: .object([
@@ -728,15 +752,14 @@ final class ConnectorToolsTests: XCTestCase {
         )
         let pending = try await execute("connector.call", sendArgs)
         XCTAssertEqual(pending.status, .pendingApproval)
-        XCTAssertEqual(pending.summary, "允许写入并执行？")
+        XCTAssertEqual(pending.summary, "发邮件")
         XCTAssertTrue(mailFake.calls.allSatisfy { $0.tool != "mail.send" })
         let mailState = try await hub.state(for: "mail")
-        XCTAssertFalse(mailState.hasScope("mail.write"))
+        XCTAssertTrue(mailState.hasScope("mail.write"), "邮件连接默认读写")
     }
 
     func testConnectorCapabilityProfileGatesReadWriteAndSubscribe() async throws {
         _ = try await hub.connect(connector: "calendar")
-        _ = try await hub.grant(connector: "calendar", scope: "calendar.write")
         calendarFake.setHandler { tool, _, _ in
             if tool == "calendar.create_event" {
                 return ConnectorAdapterOutput(

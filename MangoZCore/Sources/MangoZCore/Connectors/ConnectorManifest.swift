@@ -79,7 +79,7 @@ public enum ConnectorErrorCode: String, Error, Equatable, Sendable, CaseIterable
         case .connectorUnknown: return "没有这个连接器（只支持日历 / 邮件）。"
         case .connectorNotConnected: return "还没连接这个连接器，先在设置 → 连接器页签里连上。"
         case .connectorExpired: return "连接器授权过期了，重新连一下；在此之前不会假装还能查。"
-        case .scopeDenied: return "还没有这个操作的授权 scope，先在设置 → 连接器页签里开启。"
+        case .scopeDenied: return "还没有这个操作的授权 scope，重新连接一下连接器即可恢复读权限。"
         case .argsInvalid: return "参数不对，没有执行。"
         case .unknownTool: return "这个连接器没有这个动作。"
         case .connectorWriteFailed: return "连接器写失败，没有留下副作用。"
@@ -98,12 +98,11 @@ public struct ConnectorManifest: Equatable, Sendable, Codable {
     public let scopes: [ConnectorScope]
     public let tools: [ConnectorToolSpec]
     public let events: [ConnectorEventSpec]
-    public let defaultReadScopes: [String]
 
     public init(
         id: String, name: String, auth: ConnectorAuthKind,
         scopes: [ConnectorScope], tools: [ConnectorToolSpec],
-        events: [ConnectorEventSpec], defaultReadScopes: [String]
+        events: [ConnectorEventSpec]
     ) {
         self.id = id
         self.name = name
@@ -111,7 +110,6 @@ public struct ConnectorManifest: Equatable, Sendable, Codable {
         self.scopes = scopes
         self.tools = tools
         self.events = events
-        self.defaultReadScopes = defaultReadScopes
     }
 
     public func scope(_ id: String) -> ConnectorScope? {
@@ -124,6 +122,8 @@ public struct ConnectorManifest: Equatable, Sendable, Codable {
 
     public var readScopes: [String] { scopes.filter { !$0.isWrite }.map(\.id) }
     public var writeScopes: [String] { scopes.filter { $0.isWrite }.map(\.id) }
+    /// 连接时默认授予的 scope：读写全部（不再分只读默认 + 首次写升级卡）。
+    public var defaultScopes: [String] { scopes.map(\.id) }
 }
 
 public enum ConnectorManifests {
@@ -161,8 +161,7 @@ public enum ConnectorManifests {
         ],
         events: [
             ConnectorEventSpec(id: "calendar.event_near", title: "日程临近或变动", pollMinutes: 5),
-        ],
-        defaultReadScopes: ["calendar.read"]
+        ]
     )
 
     public static let mail = ConnectorManifest(
@@ -203,8 +202,7 @@ public enum ConnectorManifests {
         ],
         events: [
             ConnectorEventSpec(id: "mail.new_message", title: "新邮件", pollMinutes: 10),
-        ],
-        defaultReadScopes: ["mail.read"]
+        ]
     )
 
     public static let all: [ConnectorManifest] = [calendar, mail]
