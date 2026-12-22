@@ -1362,14 +1362,20 @@ struct MView: View {
         let channel = draftFromVoice ? "voice" : "m"
         let image = pendingImage
         let askID = answeringAskID
+        // 回车 / 点发送立即清空输入条，不等整轮跑完（否则流式期间旧内容一直留在框里）
+        draft = ""
+        pendingImage = nil
+        intakeMessage = nil
+        draftFromVoice = false
+        if let askID, answeringAskID == askID { answeringAskID = nil }
         Task {
             let ok = await model.send(text, channel: channel, image: image, answeringAsk: askID)
-            if ok {
-                draft = ""
-                pendingImage = nil
-                intakeMessage = nil
-                draftFromVoice = false
-                if let askID, answeringAskID == askID { answeringAskID = nil }
+            if !ok, draft.isEmpty {
+                // 没发出去（还没配 key / 写 blob 失败 / 追加前被取消）：把内容还给输入条
+                draft = text
+                if pendingImage == nil { pendingImage = image }
+                draftFromVoice = channel == "voice"
+                if let askID, answeringAskID == nil { answeringAskID = askID }
             }
         }
     }
