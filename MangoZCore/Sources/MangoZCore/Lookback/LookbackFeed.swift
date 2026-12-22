@@ -34,6 +34,8 @@ public struct FeedGroup: Equatable, Sendable {
     /// 对应账本 seq 范围（ticks-only 组为 nil）
     public var seqRange: ClosedRange<Int64>?
     /// 展开后的原始行（UI 只控制显示，不重算）
+    /// 折叠后的时间（用于「最近 N 小时」切片）
+    public var date: Date?
     public var rows: [FeedRow]
     public var canExpand: Bool
 
@@ -44,7 +46,8 @@ public struct FeedGroup: Equatable, Sendable {
         headline: String,
         seqRange: ClosedRange<Int64>?,
         rows: [FeedRow],
-        canExpand: Bool
+        canExpand: Bool,
+        date: Date? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -53,6 +56,7 @@ public struct FeedGroup: Equatable, Sendable {
         self.seqRange = seqRange
         self.rows = rows
         self.canExpand = canExpand
+        self.date = date
     }
 }
 
@@ -134,7 +138,8 @@ public enum LookbackFeed {
                         text: summarized(payload.text, limit: rowTextLimit),
                         source: event.source.rawValue
                     )],
-                    canExpand: false
+                    canExpand: false,
+                    date: date
                 )
                 // 周记组置顶
                 buckets[day, default: []].append(TimedGroup(
@@ -153,7 +158,8 @@ public enum LookbackFeed {
                         seq: event.seq, timeLabel: clock, kind: "redacted",
                         text: "已抹除", source: "system"
                     )],
-                    canExpand: false
+                    canExpand: false,
+                    date: date
                 )
                 buckets[day, default: []].append(TimedGroup(
                     date: date, rank: 1, minSeq: event.seq, order: 1, group: group
@@ -174,7 +180,8 @@ public enum LookbackFeed {
                     seq: event.seq, timeLabel: clock, kind: event.type.rawValue,
                     text: headline, source: event.source.rawValue
                 )],
-                canExpand: false
+                canExpand: false,
+                date: date
             )
             buckets[day, default: []].append(TimedGroup(
                 date: date, rank: 1, minSeq: event.seq, order: 1, group: group
@@ -206,7 +213,8 @@ public enum LookbackFeed {
                 headline: "影子候选 ×\(ordered.count)",
                 seqRange: first.seq...last.seq,
                 rows: rows,
-                canExpand: ordered.count > 1
+                canExpand: ordered.count > 1,
+                date: date
             )
             buckets[day, default: []].append(TimedGroup(
                 date: date, rank: 1, minSeq: first.seq, order: 2, group: group
@@ -260,6 +268,83 @@ public enum LookbackFeed {
                 groups: ordered.map(\.group)
             )
         }
+    }
+
+    // MARK: - 最近窗口切片（「今天」默认只看最近一段，避免一次铺出整天几百上千组）
+
+    public struct RecentSlice: Equatable, Sendable {
+        public let days: [FeedDay]
+        public let shownGroups: Int
+        public let totalGroups: Int
+        public let hours: Int
+        /// 窗口内组数少于 `minimumGroups` → 退回「最近 N 组」，不显示空页
+        public let usedMinimum: Bool
+
+        public init(
+            days: [FeedDay], shownGroups: Int, totalGroups: Int, hours: Int, usedMinimum: Bool
+        ) {
+            self.days = days
+            self.shownGroups = shownGroups
+            self.totalGroups = totalGroups
+            self.hours = hours
+            self.usedMinimum = usedMinimum
+        }
+    }
+
+    public static let recentWindowHours = 1
+    public static let recentMinimumGroups = 8
+
+    /// 按组时间取最近 `hours` 小时（含恰好 cutoff）；不足 `minimumGroups` 则至少保留最近这么多组。
+    /// 保持日升序 / 组内顺序；无任何组时返回空。
+    public static func recentSlice(
+        days: [FeedDay],
+        now: Date,
+        hours: Int = recentWindowHours,
+        minimumGroups: Int = recentMinimumGroups
+    ) -> RecentSlice {
+        let total = days.reduce(0) { $0 + $1.groups.count }
+        let hours = max(1, hours)
+        guard total > 0 else {
+            return RecentSlice(days: [], shownGroups: 0, totalGroups: 0, hours: hours, usedMinimum: false)
+        }
+        let cutoff = now.addingTimeInterval(-TimeInterval(hours) * 3600)
+        var flags: [Bool] = []
+        flags.reserveCapacity(total)
+        for day in days {
+            for group in day.groups {
+                if let date = group.date, date < cutoff {
+                    flags.append(false)
+                } else {
+                    flags.append(true)
+                }
+            }
+        }
+        var usedMinimum = false
+        if flags.filter({ $0 }).count < minimumGroups {
+            flags = Array(repeating: false, count: total)
+            let keep = max(1, minimumGroups)
+            for index in max(0, total - keep)..<total { flags[index] = true }
+            usedMinimum = true
+        }
+        var output: [FeedDay] = []
+        var index = 0
+        for day in days {
+            var kept: [FeedGroup] = []
+            for group in day.groups {
+                if flags[index] { kept.append(group) }
+                index += 1
+            }
+            if !kept.isEmpty {
+                output.append(FeedDay(day: day.day, label: day.label, groups: kept))
+            }
+        }
+        return RecentSlice(
+            days: output,
+            shownGroups: flags.filter { $0 }.count,
+            totalGroups: total,
+            hours: hours,
+            usedMinimum: usedMinimum
+        )
     }
 
     // MARK: - 内部类型 / 判定
@@ -349,7 +434,8 @@ public enum LookbackFeed {
             headline: headline,
             seqRange: nil,
             rows: rows,
-            canExpand: count > 1
+            canExpand: count > 1,
+            date: firstDate
         )
     }
 
@@ -392,7 +478,8 @@ public enum LookbackFeed {
             headline: "你问 \"\(userText)\" → \(assistantPart)",
             seqRange: first.seq...last.seq,
             rows: rows,
-            canExpand: rows.count > 1
+            canExpand: rows.count > 1,
+            date: Timestamp.parse(first.ts)
         )
     }
 

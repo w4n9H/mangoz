@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 import MangoZCore
 
-/// P5.8 叙事层（M 的第二层，不新开窗）：对齐 raw 原型的「她记得的你」头部 + 八页签
-/// （今天 / 承诺 / 关系 / 状态 高频前四 + 用户模型 / 情景 / 程序 / 工作 由右侧小三角滑出）。
+/// P5.8 叙事层（M 的第二层，不新开窗）：对齐 raw 原型的「她记得的你」头部 + 九页签
+/// （承诺 / 用户模型 / 情景 / 关系 / 状态 / 今天 高频前六 + 程序 / 工作 / 记分卡 由右侧小三角滑出）。
 /// 只读为主：只有承诺操作 / 事实菜单 / 设置开关 / 命令行才让账本多行。
 struct NarrativeLayerView: View {
     @EnvironmentObject private var model: AppModel
@@ -19,6 +19,8 @@ struct NarrativeLayerView: View {
     @State private var correctText = ""
     @State private var confirmDialog: ZConfirmDialog?
     @State private var expandedEpisodeID: String?
+    /// 「今天」默认只看最近 1 小时；点「更早 1 小时」递增
+    @State private var todayWindowHours = 1
     /// 用户模型页「修订历史」默认只展开最近几条（历史倒序，最多 20 条），避免把提权 / 降权挤到很下面
     @State private var revisionHistoryExpanded = false
     private static let revisionHistoryCollapsedCount = 3
@@ -68,7 +70,7 @@ struct NarrativeLayerView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("返回今天")
+            .help("返回对话层")
             .accessibilityLabel("返回对话层")
 
             VStack(alignment: .leading, spacing: 1) {
@@ -137,6 +139,7 @@ struct NarrativeLayerView: View {
         rescheduleID = nil
         correctFactID = nil
         expandedEpisodeID = nil
+        todayWindowHours = 1
     }
 
     private func noticeBar(_ text: String) -> some View {
@@ -246,15 +249,17 @@ struct NarrativeLayerView: View {
     private var todaySection: some View {
         VStack(spacing: 0) {
             archiveOverview
+            todayScopeBar
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
-                    // 全量 VStack（非 LazyVStack）：长事流下 Lazy 只按已实例化的前几屏估算高度，
-                    // 贴底锚点 / scrollTo 会把「底」停在旧位置 → 空白或只看到早上的账本
+                    // 只铺当前窗口（默认最近 1 小时，点「更早」才往前加一段），不把整天几百上千组塞进
+                    // 一次布局；全量 VStack 也避免 LazyVStack 只按已实例化前缀估算高度导致的空白 / 旧账本
+                    let slice = model.todayNarrativeSlice(hours: todayWindowHours)
                     VStack(alignment: .leading, spacing: 10) {
-                        if model.narrativeDays.isEmpty {
+                        if slice.days.isEmpty {
                             emptyState("今天还没有过什么")
                         } else {
-                            ForEach(model.narrativeDays, id: \.day) { day in
+                            ForEach(slice.days, id: \.day) { day in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(day.label)
                                         .font(ZTheme.sans(10.5, .semibold))
@@ -276,11 +281,58 @@ struct NarrativeLayerView: View {
                 .scrollContentBackground(.hidden)
                 .background(ZTheme.paper)
                 .onAppear { scrollTodayToBottom(proxy) }
-                .onChange(of: model.narrativeDays.count) { _, _ in
+                .onChange(of: model.narrativeGroupCount) { _, _ in
                     scrollTodayToBottom(proxy)
                 }
             }
         }
+    }
+
+    /// 「今天」范围条：最近 N 小时 / 全部 · 条数 + 「更早 1 小时」增量展开。
+    private var todayScopeBar: some View {
+        let slice = model.todayNarrativeSlice(hours: todayWindowHours)
+        return HStack(spacing: 8) {
+            Text(todayScopeText(slice))
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            if slice.shownGroups < slice.totalGroups {
+                Button {
+                    todayWindowHours = model.nextTodayWindowHours(after: todayWindowHours)
+                } label: {
+                    Text("更早 1 小时")
+                        .font(ZTheme.sans(10, .medium))
+                        .foregroundStyle(ZTheme.green)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(ZTheme.greenSoft)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("再往前看 1 小时（也可继续点）")
+                .accessibilityLabel("再看更早 1 小时")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(ZTheme.paper)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+        }
+    }
+
+    private func todayScopeText(_ slice: LookbackFeed.RecentSlice) -> String {
+        if slice.totalGroups == 0 { return "今天还没有过什么" }
+        if slice.shownGroups >= slice.totalGroups { return "全部 \(slice.totalGroups) 条" }
+        if slice.usedMinimum {
+            return "最近 \(slice.hours) 小时内容较少 · 先看最近 \(slice.shownGroups) 条（共 \(slice.totalGroups) 条）"
+        }
+        return "最近 \(slice.hours) 小时 · \(slice.shownGroups) / \(slice.totalGroups) 条"
     }
 
     private func scrollTodayToBottom(_ proxy: ScrollViewProxy) {

@@ -530,4 +530,75 @@ final class LookbackFeedTests: XCTestCase {
         XCTAssertFalse(groups.contains { $0.id == "ev-1" || $0.id == "ev-2" })
         XCTAssertTrue(groups.contains { $0.rows.contains { $0.text == "记分卡 · 2026-W51 周报出了" } })
     }
+
+    // MARK: - 20. 最近窗口切片（「今天」默认只看最近 1 小时）
+
+    private func recentEvents() -> [LedgerEvent] {
+        var events: [LedgerEvent] = []
+        events.append(user(1, "2026-12-22T12:30:00+08:00", turn: "t_old1", "老事一"))
+        events.append(user(2, "2026-12-22T12:45:00+08:00", turn: "t_old2", "老事二"))
+        events.append(user(3, "2026-12-22T13:00:00+08:00", turn: "t_old3", "老事三"))
+        for i in 0..<9 {
+            let minute = 5 + i * 5
+            let seq = Int64(10 + i)
+            events.append(user(
+                seq, String(format: "2026-12-22T14:%02d:00+08:00", minute),
+                turn: "t_new\(i)", "新事\(i)"
+            ))
+        }
+        return events
+    }
+
+    func testRecentSliceKeepsLastHourAndExpandsWithHours() {
+        let now = date("2026-12-22T15:00:00+08:00")
+        let days = LookbackFeed.build(events: recentEvents(), ticks: [], now: now, timeZone: tz)
+        XCTAssertEqual(days.count, 1)
+        XCTAssertEqual(days[0].groups.count, 12)
+        XCTAssertTrue(days[0].groups.allSatisfy { $0.date != nil }, "每组带时间供切片")
+
+        let oneHour = LookbackFeed.recentSlice(days: days, now: now, hours: 1)
+        XCTAssertEqual(oneHour.totalGroups, 12)
+        XCTAssertEqual(oneHour.shownGroups, 9)
+        XCTAssertFalse(oneHour.usedMinimum)
+        XCTAssertEqual(oneHour.days.map(\.day), ["2026-12-22"])
+        let shown = oneHour.days.flatMap(\.groups)
+        XCTAssertEqual(shown.count, 9)
+        XCTAssertTrue(shown.allSatisfy { $0.headline.contains("新事") }, "只留 14:00 之后")
+        XCTAssertEqual(shown.first?.headline.contains("新事0"), true)
+
+        // 再看更早 1 小时（窗口 = 2h → cutoff 13:00，恰好 13:00 算在内）
+        let twoHours = LookbackFeed.recentSlice(days: days, now: now, hours: 2)
+        XCTAssertEqual(twoHours.shownGroups, 10)
+        XCTAssertFalse(twoHours.usedMinimum)
+        XCTAssertTrue(twoHours.days.flatMap(\.groups).contains { $0.headline.contains("老事三") })
+        XCTAssertFalse(twoHours.days.flatMap(\.groups).contains { $0.headline.contains("老事二") })
+    }
+
+    func testRecentSliceFallsBackToLatestGroupsWhenWindowIsSparse() {
+        var events: [LedgerEvent] = []
+        for i in 0..<12 {
+            events.append(user(
+                Int64(i + 1),
+                String(format: "2026-12-22T09:%02d:00+08:00", i * 4),
+                turn: "t_old\(i)", "早间\(i)"
+            ))
+        }
+        let now = date("2026-12-22T15:00:00+08:00")
+        let days = LookbackFeed.build(events: events, ticks: [], now: now, timeZone: tz)
+        let slice = LookbackFeed.recentSlice(days: days, now: now, hours: 1)
+        XCTAssertTrue(slice.usedMinimum, "1 小时内没有新组 → 退回最近 N 组")
+        XCTAssertEqual(slice.totalGroups, 12)
+        XCTAssertEqual(slice.shownGroups, LookbackFeed.recentMinimumGroups)
+        let shown = slice.days.flatMap(\.groups)
+        XCTAssertEqual(shown.map(\.headline).first?.contains("早间4"), true, "保留最近 8 组")
+        XCTAssertEqual(shown.last?.headline.contains("早间11"), true)
+    }
+
+    func testRecentSliceEmptyLedger() {
+        let slice = LookbackFeed.recentSlice(days: [], now: date("2026-12-22T15:00:00+08:00"))
+        XCTAssertTrue(slice.days.isEmpty)
+        XCTAssertEqual(slice.shownGroups, 0)
+        XCTAssertEqual(slice.totalGroups, 0)
+        XCTAssertFalse(slice.usedMinimum)
+    }
 }

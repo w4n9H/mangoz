@@ -99,28 +99,29 @@ private final class ReasoningCoalescer: @unchecked Sendable {
     }
 }
 
-/// P5.8 叙事层八页签（M 的第二层，不新开窗）：高频前四 + 右侧三角滑出后四。
+/// P5.8 叙事层九页签（M 的第二层，不新开窗）：高频前四 + 右侧三角滑出后五。
 /// P7.7 追加第 9 页签「记分卡」（排最后）。
-/// 顺序即展示顺序：今天 / 承诺 / 朋友 / 状态 / 用户模型 / 情景 / 程序 / 工作 / 记分卡。
+/// 顺序即展示顺序：承诺 / 用户模型 / 情景 / 关系 / 状态 / 今天 / 程序 / 工作 / 记分卡。
+/// 「今天」是原始事流，放第六位（不再默认占首位）；默认打开承诺。
 enum NarrativeTab: String, CaseIterable, Equatable {
-    case today
     case commitments
-    case people
-    case states
     case userModel = "user_model"
     case episodes
+    case people
+    case states
+    case today
     case procedures
     case work
     case scorecard
 
     var title: String {
         switch self {
-        case .today: return "今天"
         case .commitments: return "承诺"
-        case .people: return "关系"
-        case .states: return "状态"
         case .userModel: return "用户模型"
         case .episodes: return "情景"
+        case .people: return "关系"
+        case .states: return "状态"
+        case .today: return "今天"
         case .procedures: return "程序"
         case .work: return "工作"
         case .scorecard: return "记分卡"
@@ -137,6 +138,11 @@ enum NarrativeTab: String, CaseIterable, Equatable {
             default: return true
             }
         }
+    }
+
+    /// 打开叙事层 / 当前页签被隐藏时的落点：可见页签里排第一的（正常是承诺）。
+    static func defaultTab(stage: DogfoodProfile) -> NarrativeTab {
+        visible(stage: stage).first ?? .commitments
     }
 }
 
@@ -241,8 +247,8 @@ final class AppModel: ObservableObject {
     var narrativeOpen: Bool { secondLayer == .narrative }
     /// 是否在设置层（P7.1）
     var settingsOpen: Bool { secondLayer == .settings }
-    /// 当前段的 tab（八页签，默认 `今天`）
-    @Published var narrativeTab: NarrativeTab = .today
+    /// 当前段的 tab（九页签，默认 `承诺`；不可见时由 refreshEval 落到第一个可见页签）
+    @Published var narrativeTab: NarrativeTab = .commitments
     /// 设置层当前分类（本次会话记住最近分类；默认「模型」）
     @Published var settingsTab: SettingsTab = .model
     /// 折叠事流（按日分组，只读）
@@ -1353,7 +1359,7 @@ final class AppModel: ObservableObject {
     /// ESC / 面板缩回：回到对话层（不收起面板由调用方决定）。
     func closeNarrative() {
         if secondLayer == .narrative { secondLayer = nil }
-        narrativeTab = .today
+        narrativeTab = NarrativeTab.defaultTab(stage: dogfoodStage)
         narrativeNotice = nil
     }
 
@@ -1391,10 +1397,10 @@ final class AppModel: ObservableObject {
         requestInputFocus()
     }
 
-    /// 面板缩回 / 重开：不记状态，回到对话层与第一段（设置层分类保留本次会话最近选择）。
+    /// 面板缩回 / 重开：不记状态，回到对话层与默认首签（设置层分类保留本次会话最近选择）。
     func resetNarrativeState() {
         secondLayer = nil
-        narrativeTab = .today
+        narrativeTab = NarrativeTab.defaultTab(stage: dogfoodStage)
         narrativeNotice = nil
     }
 
@@ -1456,6 +1462,32 @@ final class AppModel: ObservableObject {
     /// 原文卡：按 seq 找事件（账本原文在 `narrativeEvents`）。
     func narrativeEvent(seq: Int64) -> LedgerEvent? {
         narrativeEvents.first { $0.seq == seq }
+    }
+
+    /// 「今天」默认只看最近一段（默认 1 小时；窗口内组太少则退回最近 N 组）。
+    func todayNarrativeSlice(hours: Int) -> LookbackFeed.RecentSlice {
+        LookbackFeed.recentSlice(
+            days: narrativeDays, now: clock?.now() ?? Date(), hours: hours
+        )
+    }
+
+    /// 点「更早」时下一个窗口小时数：窗口内因记录太稀疏退回最近 N 组时，一次跨到最早一组之前 1 小时。
+    func nextTodayWindowHours(after hours: Int) -> Int {
+        let now = clock?.now() ?? Date()
+        let slice = LookbackFeed.recentSlice(days: narrativeDays, now: now, hours: hours)
+        let cutoff = now.addingTimeInterval(-TimeInterval(hours) * 3600)
+        if slice.usedMinimum,
+           let earliest = slice.days.flatMap(\.groups).compactMap(\.date).min(),
+           earliest < cutoff {
+            let needed = Int(ceil(now.timeIntervalSince(earliest) / 3600)) + 1
+            return max(hours + 1, needed)
+        }
+        return hours + 1
+    }
+
+    /// 「今天」当前事流总组数（用于底部跟随刷新）。
+    var narrativeGroupCount: Int {
+        narrativeDays.reduce(0) { $0 + $1.groups.count }
     }
 
     /// 主权动作统一入口：失败只置 `narrativeNotice`（零写入），成功刷新投影 / 读模型。
@@ -1759,9 +1791,10 @@ final class AppModel: ObservableObject {
             ))
         }
         shadowCandidates = Array(candidates.suffix(20))
-        // 当前页签若被狗粮档隐藏 → 回「今天」
-        if !NarrativeTab.visible(stage: stage).contains(narrativeTab) {
-            narrativeTab = .today
+        // 当前页签若被狗粮档隐藏 → 回第一个可见页签（默认承诺）
+        let tabs = NarrativeTab.visible(stage: stage)
+        if !tabs.contains(narrativeTab) {
+            narrativeTab = tabs.first ?? .commitments
         }
     }
 
