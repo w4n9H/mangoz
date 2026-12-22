@@ -802,7 +802,9 @@ struct SettingsLayerView: View {
     }
 
     private func hiddenPersonRow(_ id: String) -> some View {
-        let name = model.peopleBoard.people.first { $0.id == id }?.name ?? id
+        let name = model.peopleBoard.hiddenPeople.first { $0.id == id }?.name
+            ?? model.peopleBoard.people.first { $0.id == id }?.name
+            ?? id
         return HStack(spacing: 6) {
             Text(name)
                 .font(ZTheme.mono(10.5))

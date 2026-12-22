@@ -818,6 +818,9 @@ struct NarrativeLayerView: View {
                         }
                     }
                 }
+                if !model.peopleBoard.hidden && !model.peopleBoard.hiddenPeople.isEmpty {
+                    hiddenPeopleBlock
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -825,6 +828,49 @@ struct NarrativeLayerView: View {
         }
         .scrollContentBackground(.hidden)
         .background(ZTheme.paper)
+    }
+
+    /// 已隐藏的人 / 宠物：隐藏后仍在这里列出真名，点 × 重新显示（数据一直没删）。
+    private var hiddenPeopleBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("已隐藏的人 / 宠物")
+                .font(ZTheme.sans(11, .semibold))
+                .foregroundStyle(ZTheme.ink2)
+                .padding(.top, 6)
+            Text("不在关系页显示，数据还在；点 × 重新显示。")
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
+            ForEach(model.peopleBoard.hiddenPeople) { person in
+                HStack(spacing: 6) {
+                    Text(person.name)
+                        .font(ZTheme.sans(11.5))
+                        .foregroundStyle(ZTheme.ink2)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Button {
+                        model.unhidePerson(person.id)
+                    } label: {
+                        Text("×")
+                            .font(ZTheme.sans(11.5, .semibold))
+                            .foregroundStyle(ZTheme.muted)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(Color(hex: 0x14171E, opacity: 0.05)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("重新显示 \(person.name)")
+                    .accessibilityLabel("重新显示 \(person.name)")
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(ZTheme.line, lineWidth: 1)
+                )
+            }
+        }
     }
 
     private func personRow(_ card: PersonCard) -> some View {

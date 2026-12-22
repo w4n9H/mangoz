@@ -72,6 +72,17 @@ public struct PersonCard: Equatable, Sendable {
     }
 }
 
+/// 已隐藏的人 / 宠物（恢复用；数据仍在投影里，不删）。`name` 取投影里的真名，查不到回退 id。
+public struct HiddenPerson: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 /// 人际关系读模型（P5 §5.2；覆盖亲朋好友 / 同事 / 宠物等）：只读现有 `people` + `facts`，不建档、不扫通讯录、不替你跟人说话。
 public struct PeopleBoard: Equatable, Sendable {
     /// 整个抽屉隐藏时的空态文案（`config.peopleHidden`）
@@ -83,12 +94,18 @@ public struct PeopleBoard: Equatable, Sendable {
     public var people: [PersonCard]
     /// `config.peopleHidden == true` → 整个抽屉空态
     public var hidden: Bool
+    /// 被单个隐藏的人 / 宠物（按配置顺序；供叙事层 / 设置里显示名字并恢复）
+    public var hiddenPeople: [HiddenPerson]
 
     public var isEmpty: Bool { people.isEmpty }
 
-    public init(people: [PersonCard] = [], hidden: Bool = false) {
+    public init(
+        people: [PersonCard] = [], hidden: Bool = false,
+        hiddenPeople: [HiddenPerson] = []
+    ) {
         self.people = people
         self.hidden = hidden
+        self.hiddenPeople = hiddenPeople
     }
 
     /// 从投影 + 配置建人际关系（只读，确定性）。
@@ -97,18 +114,26 @@ public struct PeopleBoard: Equatable, Sendable {
         config: LookbackConfig,
         timeZone: TimeZone = .current
     ) throws -> PeopleBoard {
+        let allPeople = try projector.people()
+        var namesByID: [String: String] = [:]
+        for person in allPeople where namesByID[person.id] == nil {
+            namesByID[person.id] = person.name
+        }
+        let hiddenList = config.hiddenPeople.map { id in
+            HiddenPerson(id: id, name: namesByID[id] ?? id)
+        }
         if config.peopleHidden {
-            return PeopleBoard(people: [], hidden: true)
+            return PeopleBoard(people: [], hidden: true, hiddenPeople: hiddenList)
         }
         let hiddenIDs = Set(config.hiddenPeople)
-        let people = try projector.people().filter { !hiddenIDs.contains($0.id) }
+        let people = allPeople.filter { !hiddenIDs.contains($0.id) }
         var cards: [PersonCard] = []
         for person in people {
             let facts = try projector.facts(about: person.id)
             let rows = facts.map { makeRow($0, timeZone: timeZone) }
             cards.append(makeCard(person: person, rows: rows))
         }
-        return PeopleBoard(people: cards, hidden: false)
+        return PeopleBoard(people: cards, hidden: false, hiddenPeople: hiddenList)
     }
 
     // MARK: - 卡片与行

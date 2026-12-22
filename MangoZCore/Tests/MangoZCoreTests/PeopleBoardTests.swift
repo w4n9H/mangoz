@@ -190,6 +190,29 @@ final class PeopleBoardTests: XCTestCase {
         XCTAssertTrue(try projector.people().count == 2, "整个抽屉隐藏也不删数据")
     }
 
+    func testHiddenPeopleKeepNamesInConfigOrder() throws {
+        let projector = try makeProjector([
+            personEvent(1, name: "阿哲", rel: "朋友"),
+            personEvent(2, name: "小满"),
+        ])
+        let config = LookbackConfig(hiddenPeople: ["p_2", "ghost", "p_1"])
+        let board = try PeopleBoard.build(projector: projector, config: config, timeZone: tz)
+        XCTAssertTrue(board.people.isEmpty, "两人都隐藏")
+        XCTAssertEqual(board.hiddenPeople.map(\.id), ["p_2", "ghost", "p_1"], "按配置顺序列已隐藏")
+        XCTAssertEqual(board.hiddenPeople.map(\.name), ["小满", "ghost", "阿哲"], "投影里有名字就用真名，查不到回退 id")
+    }
+
+    func testHiddenPeopleListSurvivesWholesaleDrawerHide() throws {
+        let projector = try makeProjector([
+            personEvent(1, name: "阿哲"),
+            personEvent(2, name: "小满"),
+        ])
+        let config = LookbackConfig(peopleHidden: true, hiddenPeople: ["p_1"])
+        let board = try PeopleBoard.build(projector: projector, config: config, timeZone: tz)
+        XCTAssertTrue(board.hidden, "整个抽屉隐藏态不变")
+        XCTAssertEqual(board.hiddenPeople.map(\.name), ["阿哲"], "整个抽屉隐藏时仍能列出单个已隐藏的人")
+    }
+
     // MARK: - 空态与过滤
 
     func testPersonWithoutFactsHasEmptyTimeline() throws {
