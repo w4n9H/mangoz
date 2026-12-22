@@ -339,3 +339,5 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 - **醒来回合只读**：即使模型在醒来回合误判想写文件，也只拿到 `tool_result(error)`；所有真正写 / 外部动作仍需你的回话或审批卡（P3 闸门不变）。
 - **前瞻归属 / 收口**：P4 允许 `wake.schedule` 在**用户回合**顺手 `prospect(add)`（`source_seq` 绑当前 user_message），醒来回合只许沿用同一 `prospective_id`；`self_scheduled` 有结果后自动 `prospect(done)` 是 P4 的简化（P6 的修订工具 / 用户明确 done 之前先如此）；若你之后在 P6 / P5 改了前瞻状态，调度器以投影 `status == open` 为准（已关闭就不醒），至多留下一条 `wake` 行，不破坏账本（P5 主权收口 / 改期已按此取消 armed 唤醒）。
 - **未做而留痕**：系统通知 / 角标 / 声音、P5「今天」展示与取消入口（P5.7 已接折叠事流展示与承诺收口）、P7 真连接器、v0.3 专注模式 / 日历联动均不在 P4；本文不承诺其行为。
+
+- **2026-12-22 修复（同名承诺重复）**：用户回合 `wake.schedule` 传 `title` 时，若已有同名 open 前瞻（典型：刚批准的 `prospective.add`）直接复用其 id 绑定并按它计单目标上限，不再新建第二条 `prospect(add)`；只有没有同名 open 前瞻才新建（`WakeToolTests.testScheduleWithTitleReusesExistingOpenSameTitleProspect` / `testScheduleWithTitleIgnoresClosedSameTitleProspect`）。

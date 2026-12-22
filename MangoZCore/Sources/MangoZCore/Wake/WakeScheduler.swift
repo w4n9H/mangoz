@@ -2083,6 +2083,14 @@ public actor WakeScheduler: WakeScheduling {
             }
         }
 
+        // 同名 open 前瞻（例如刚批准 `prospective.add` 的承诺）直接用：不新建第二条
+        let reusedProspectiveID: String? = hasTitle
+            ? (try? projector.prospects())?.first {
+                $0.status == "open"
+                    && $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == title
+            }?.id
+            : nil
+
         // 归属校验：引用已有前瞻时必须存在且 open
         if hasProspective {
             guard let prospect = prospectRow(id: prospectiveArg) else {
@@ -2132,10 +2140,11 @@ public actor WakeScheduler: WakeScheduling {
         }
 
         // 单目标连续上限（已受理的 arm / 已 fire 都计入）
+        let boundProspectiveID: String? = hasProspective ? prospectiveArg : reusedProspectiveID
         let targetWakes: [ProjectedWake]
-        if hasProspective {
+        if let boundProspectiveID {
             targetWakes = ((try? projector.wakes()) ?? [])
-                .filter { $0.prospectiveID == prospectiveArg }
+                .filter { $0.prospectiveID == boundProspectiveID }
         } else {
             targetWakes = []
         }
@@ -2244,35 +2253,39 @@ public actor WakeScheduler: WakeScheduling {
         // 归属 / 用户消息（新建前瞻绑定当前 user_message.seq）
         let targetProspectiveID: String
         if hasTitle {
-            targetProspectiveID = idGen.entityID(prefix: "p_")
-            let userSeq = latestUserMessageSeq(turn: turn)
-            guard userSeq > 0 else {
-                if approved { await usageMeter.record("self_wake") }
-                return .failed(
-                    status: .error, kind: .toolFailed,
-                    message: "no_owner：找不到当前用户消息，不能新建前瞻"
-                )
-            }
-            do {
-                let prospectEvent = try await writer.append(
-                    type: .prospect,
-                    source: .assistant,
-                    turn: turn,
-                    originSeq: userSeq,
-                    payload: ProspectPayload(
-                        op: "add", id: targetProspectiveID, kind: "promise",
-                        title: title,
-                        dueAt: Timestamp.string(from: window.dueAt, timeZone: timeZone),
-                        expireAt: Timestamp.string(from: window.expireAt, timeZone: timeZone)
-                    ).json
-                )
-                try projector.apply(prospectEvent)
-            } catch {
-                if approved { await usageMeter.record("self_wake") }
-                return .failed(
-                    status: .error, kind: .toolFailed,
-                    message: "tool_failed：写前瞻失败（\(error.localizedDescription)）"
-                )
+            if let reusedProspectiveID {
+                targetProspectiveID = reusedProspectiveID
+            } else {
+                targetProspectiveID = idGen.entityID(prefix: "p_")
+                let userSeq = latestUserMessageSeq(turn: turn)
+                guard userSeq > 0 else {
+                    if approved { await usageMeter.record("self_wake") }
+                    return .failed(
+                        status: .error, kind: .toolFailed,
+                        message: "no_owner：找不到当前用户消息，不能新建前瞻"
+                    )
+                }
+                do {
+                    let prospectEvent = try await writer.append(
+                        type: .prospect,
+                        source: .assistant,
+                        turn: turn,
+                        originSeq: userSeq,
+                        payload: ProspectPayload(
+                            op: "add", id: targetProspectiveID, kind: "promise",
+                            title: title,
+                            dueAt: Timestamp.string(from: window.dueAt, timeZone: timeZone),
+                            expireAt: Timestamp.string(from: window.expireAt, timeZone: timeZone)
+                        ).json
+                    )
+                    try projector.apply(prospectEvent)
+                } catch {
+                    if approved { await usageMeter.record("self_wake") }
+                    return .failed(
+                        status: .error, kind: .toolFailed,
+                        message: "tool_failed：写前瞻失败（\(error.localizedDescription)）"
+                    )
+                }
             }
         } else {
             targetProspectiveID = prospectiveArg

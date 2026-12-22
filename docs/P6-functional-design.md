@@ -548,3 +548,5 @@ public enum GrowthGate {
 - **`UsageMeter` 与账本双口径的漂移**：运行时计数与账本查询理论上可能因中途崩溃 / 手改事件不一致；预算判定以 `GrowthGate` 读账本为准，`UsageMeter` 只做记录与镜像；启动回填（含补上 `ask`）消除重启重置；单测比对两者。
 - **未核对 / 未验证**：raw 的「每年 / 每周」示例数字、探针「出厂语音指纹」的原始指标、`probe 03 完全同意比例` 的阈值都是草案值；`skill.load` 的 `<untrusted>` 防注入效果未真机测（只单测包裹形状）；Q5 `origin` / Q4 `conf` 是对 P2 / P3 既有 schema 的向后兼容扩展（新增可选字段，旧行不受影响，但 `tools` digest 会随 schema 变）。
 - **既有测试要同步**：`ToolRegistryTests`（计数 19 → 27，requestNames 16/18 → 18/20，conventions 新行，lint 按需 / 第 8 入口）、`LedgerCodecTests`（EventSource 12）、`ToolFeedTests`（新工具行文案）、`ContextAssemblerTests`（digest / systemVersion 变）、`GoldenNarrativeTests`（新事件例）按 P6.2–P6.6 更新；旧 golden 不改。按 P1–P5 惯例，P6 设计稿与 P6.1 同步落提交，之后每步一提交（本稿落盘时尚未改代码）。
+
+- **2026-12-22 修复（承诺回执缺 id + 确认卡原始时间）**：`prospective.add` 批准后的 `tool_result.content` 追加 `（承诺 p_<apply seq>）` 并写 `meta.prospect_id`，模型后续 `wake.schedule` 可用 `prospective_id` 绑定而不用 `title` 新建；`confirmPreview` 的时间行从 ISO8601 原文改为本地 `yyyy-MM-dd HH:mm`（空 = 未定）。`wake.schedule` 仍带同名 open 前瞻复用兜底（见 P4）。

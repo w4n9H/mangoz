@@ -535,7 +535,10 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(payload.callSeq, callSeq)
         XCTAssertEqual(payload.status, .requested)
         XCTAssertEqual(payload.preview.title, "我想记住这个承诺：周五交房租")
-        XCTAssertEqual(payload.preview.lines, ["时间：\(due)", "到期作废：\(expire)"])
+        let expectedDue = Timestamp.minuteString(from: try XCTUnwrap(Timestamp.parse(due)))
+        let expectedExpire = Timestamp.minuteString(from: try XCTUnwrap(Timestamp.parse(expire)))
+        XCTAssertEqual(payload.preview.lines, ["时间：\(expectedDue)", "到期作废：\(expectedExpire)"])
+        XCTAssertFalse(payload.preview.lines.joined().contains("T"), "确认卡时间用本地可读格式，不露 ISO8601 原文")
         XCTAssertEqual(payload.preview.effect, "write")
         XCTAssertTrue(payload.preview.note.contains("30 分钟"))
         let proposal = try XCTUnwrap(try projector.growthProposal(id: "gp_\(callSeq)"))
@@ -561,6 +564,8 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(apply.args, args)
         XCTAssertEqual(apply.evidence, [u.seq])
         XCTAssertEqual(applyEvent.source, .user)
+        XCTAssertEqual(replay.content, "记住承诺：周五交房租（承诺 p_\(applyEvent.seq)）")
+        XCTAssertEqual(replay.meta?["prospect_id"]?.stringValue, "p_\(applyEvent.seq)")
         let ok = try XCTUnwrap(after.last(where: {
             $0.type == .toolResult && ToolResultPayload(json: $0.payload).approval == approvalID
         }))

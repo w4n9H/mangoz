@@ -248,6 +248,41 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(result.meta?["clamped"]?.boolValue, false)
     }
 
+    /// 同名 open 前瞻（例如刚批准 `prospective.add`）在用户回合用 `title` 排唤醒时直接复用，不再新建第二条。
+    func testScheduleWithTitleReusesExistingOpenSameTitleProspect() async throws {
+        _ = try await appendUser("下午提醒我京东买一盒巧克力")
+        try await appendOpenProspect(id: "p_buy_choc", title: "京东买一盒巧克力")
+        let before = try events().filter { $0.type == .prospect }.count
+
+        let result = try await execute(args(title: "京东买一盒巧克力"), callID: "reuse1")
+        XCTAssertEqual(result.status, .ok, result.message ?? "")
+        XCTAssertEqual(try events().filter { $0.type == .prospect }.count, before, "不新建第二条同名前瞻")
+        let wake = try XCTUnwrap(try payloads(op: "schedule").last)
+        XCTAssertEqual(wake.prospectiveID, "p_buy_choc")
+        XCTAssertEqual(try receipt(result)["prospective_id"]?.stringValue, "p_buy_choc")
+        let row = try XCTUnwrap(try projector.prospects().first { $0.id == "p_buy_choc" })
+        XCTAssertEqual(row.title, "京东买一盒巧克力")
+        XCTAssertEqual(row.status, "open")
+    }
+
+    /// 已关闭的同名前瞻不复用：用户回合用 `title` 仍会新建一条。
+    func testScheduleWithTitleIgnoresClosedSameTitleProspect() async throws {
+        _ = try await appendUser("下午提醒我京东买一盒巧克力")
+        try await appendOpenProspect(id: "p_old_choc", title: "京东买一盒巧克力")
+        let done = try await writer.appendProspect(op: "done", id: "p_old_choc", source: .assistant)
+        try projector.apply(done)
+        let before = try events().filter { $0.type == .prospect }.count
+
+        let result = try await execute(args(title: "京东买一盒巧克力"), callID: "new1")
+        XCTAssertEqual(result.status, .ok, result.message ?? "")
+        XCTAssertEqual(try events().filter { $0.type == .prospect }.count, before + 1)
+        let wake = try XCTUnwrap(try payloads(op: "schedule").last)
+        XCTAssertNotEqual(wake.prospectiveID, "p_old_choc")
+        let created = try XCTUnwrap(try projector.prospects().first { $0.id == wake.prospectiveID })
+        XCTAssertEqual(created.status, "open")
+        XCTAssertEqual(created.title, "京东买一盒巧克力")
+    }
+
     // MARK: - 已有前瞻 / 退避 / 替换 / 单目标 3
 
     func testExistingProspectBackoffClampSupersedeAndTargetLimit() async throws {

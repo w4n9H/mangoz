@@ -574,6 +574,8 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(okPayload.status, .ok)
         XCTAssertEqual(okPayload.receiptID, "rcpt_" + approvalID)
         XCTAssertEqual(okPayload.summary, "记住承诺：周五交房租")
+        XCTAssertEqual(okPayload.content, "记住承诺：周五交房租（承诺 p_\(applies[0].seq)）")
+        XCTAssertEqual(okPayload.meta?["prospect_id"]?.stringValue, "p_\(applies[0].seq)")
         XCTAssertEqual(try projector.growthProposal(id: proposalID)?.status, "accepted")
         let row = try XCTUnwrap(try projector.prospects().first)
         XCTAssertEqual(row.id, "p_\(applies[0].seq)")

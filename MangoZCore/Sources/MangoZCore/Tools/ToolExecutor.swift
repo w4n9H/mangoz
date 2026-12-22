@@ -1678,14 +1678,22 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
+    /// 确认卡上的时间：ISO8601 → 本地 `yyyy-MM-dd HH:mm`；空 = 未定；解析不了原样。
+    private static func displayTime(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "未定" }
+        guard let date = Timestamp.parse(trimmed) else { return trimmed }
+        return Timestamp.minuteString(from: date)
+    }
+
     private static func confirmPreview(
         tool: String, args: JSONValue, evidence: [Int64]
     ) -> ApprovalPreview {
         switch tool {
         case "prospective.add":
             let title = args.string("title")
-            let due = args.string("due_at")
-            let expire = args.string("expire_at")
+            let due = Self.displayTime(args.string("due_at"))
+            let expire = Self.displayTime(args.string("expire_at"))
             return ApprovalPreview(
                 title: "我想记住这个承诺：\(title)",
                 lines: ["时间：\(due)", "到期作废：\(expire)"],
@@ -1908,6 +1916,16 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
         try projector.apply(applyEvent)
         let summary = Self.revisionAppliedSummary(tool: tool, args: args)
+        if tool == "prospective.add" {
+            // 落账即投影出 `p_<growth apply seq>`；回执带 id，模型随后 wake.schedule 用 prospective_id 绑定而不是再用 title 新建
+            let prospectID = "p_\(applyEvent.seq)"
+            return ToolOutcome(
+                status: .ok,
+                content: "\(summary)（承诺 \(prospectID)）",
+                summary: summary,
+                meta: .object(["prospect_id": .string(prospectID)])
+            )
+        }
         return ToolOutcome(status: .ok, content: summary, summary: summary)
     }
 
