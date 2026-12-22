@@ -699,6 +699,55 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(AssistantMessagePayload(json: assistants[0].payload).kind, "proactive")
     }
 
+    /// 预算延后把唤醒 snooze 到次日时，过了 expire_at 仍要收口为 expired + 前瞻 expire，
+    /// `nextFireDate` 也要把 expire_at 算成候选（否则旧实现会一直 armed 到 snooze 时刻）。
+    func testDeferredWakeStillExpiresAtWindowEnd() async throws {
+        await wire()
+        clock.set(date(2026, 12, 21, 14, 0))
+        _ = try await appendUser("半小时后提醒我")
+        try await appendProspect(
+            id: "p_late", title: "午后的自醒",
+            dueAt: "2026-12-21T14:30:00.000+08:00",
+            expireAt: "2026-12-21T14:45:00.000+08:00"
+        )
+        let wakeID = try await scheduleWake(
+            "p_late", expireAt: "2026-12-21T14:45:00.000+08:00", callSeq: 1
+        )
+        model.setHandler { _, _ in
+            throw ModelClientError.invalidResponse("过期不该调模型")
+        }
+
+        // 当日主动预算已用完（3 条 proactive）→ 14:30 的醒被延到次日 08:00
+        for index in 0..<WakeLimits.proactiveSpeakDailyLimit {
+            let message = try await writer.appendAssistantMessage(
+                text: "主动 \(index)", ctxHash: "", usage: nil, turn: "t_budget",
+                kind: "proactive"
+            )
+            try projector.apply(message)
+        }
+        clock.set(date(2026, 12, 21, 14, 30))
+        await scheduler.tick()
+        XCTAssertEqual(try wakes()[0].status, "armed", "预算延后先不动")
+        XCTAssertEqual(
+            scheduler.ticks.read().last { $0.kind == .selfScheduled }?.why, "gate.budget"
+        )
+
+        XCTAssertEqual(
+            scheduler.nextFireDate(after: date(2026, 12, 21, 14, 40)),
+            date(2026, 12, 21, 14, 45),
+            "已到点但被 snooze 的 armed 唤醒要给出 expire_at 作为下一次 tick 时刻"
+        )
+        clock.set(date(2026, 12, 21, 14, 46))
+        await scheduler.tick()
+        let row = try XCTUnwrap(try wakes().first { $0.id == wakeID })
+        XCTAssertEqual(row.status, "expired")
+        XCTAssertEqual(row.result, "过期没追上")
+        XCTAssertEqual(try prospectStatus("p_late"), "expired")
+        XCTAssertEqual(
+            scheduler.ticks.read().last { $0.kind == .selfScheduled }?.decision, .expired
+        )
+    }
+
     // MARK: - prospective_due：到期前瞻提醒一次 + 标 remind（不重复）
 
     func testProspectiveDueRemindsOnce() async throws {

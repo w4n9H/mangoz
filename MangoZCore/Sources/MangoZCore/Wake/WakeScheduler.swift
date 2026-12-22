@@ -238,6 +238,10 @@ public actor WakeScheduler: WakeScheduling {
             if let due = Timestamp.parse(wake.dueAt), due > date {
                 candidates.append(due)
             }
+            // 已到点但被延后 / 没来得及收口的 armed 唤醒：窗口终点也要排一次 tick，到点按过期收口
+            if let expire = wake.expireAt.flatMap(Timestamp.parse), expire > date {
+                candidates.append(expire)
+            }
         }
         for prospect in openProspects() where prospect.remindCount == 0 {
             if let raw = prospect.dueAt, let due = Timestamp.parse(raw), due > date {
@@ -310,7 +314,9 @@ public actor WakeScheduler: WakeScheduling {
         if caps.selfScheduledWake {
             for wake in ((try? projector.armedWakes()) ?? []) {
                 guard let due = Timestamp.parse(wake.dueAt), due <= at else { continue }
-                if let snooze = deferredUntilByWake[wake.id], snooze > at { continue }
+                // 延后（snooze）不能挡住过期收口：已过 expire_at 的（哪怕 snooze 在明早）照常进 pending → expired
+                let pastExpire = wake.expireAt.flatMap(Timestamp.parse).map { $0 <= at } ?? false
+                if !pastExpire, let snooze = deferredUntilByWake[wake.id], snooze > at { continue }
                 pending.append(.selfScheduled(wake, due: due))
             }
         }
@@ -2083,15 +2089,21 @@ public actor WakeScheduler: WakeScheduling {
             }
         }
 
-        // 同名 open 前瞻（例如刚批准 `prospective.add` 的承诺）直接用：不新建第二条
+        // 同名 open 前瞻（例如刚批准 `prospective.add` 的承诺）直接用：不新建第二条；
+        // 已过 expire_at（还没被 tick 收口）的不复用
+        let isPastExpire: (String?) -> Bool = { raw in
+            guard let raw, let expire = Timestamp.parse(raw) else { return false }
+            return expire <= now
+        }
         let reusedProspectiveID: String? = hasTitle
             ? (try? projector.prospects())?.first {
                 $0.status == "open"
+                    && !isPastExpire($0.expireAt)
                     && $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == title
             }?.id
             : nil
 
-        // 归属校验：引用已有前瞻时必须存在且 open
+        // 归属校验：引用已有前瞻时必须存在、open 且窗口没过 expire_at
         if hasProspective {
             guard let prospect = prospectRow(id: prospectiveArg) else {
                 return .failed(
@@ -2103,6 +2115,12 @@ public actor WakeScheduler: WakeScheduling {
                 return .failed(
                     status: .error, kind: .toolFailed,
                     message: "prospective_not_open：前瞻 \(prospectiveArg) 状态是 \(prospect.status)"
+                )
+            }
+            if isPastExpire(prospect.expireAt) {
+                return .failed(
+                    status: .error, kind: .toolFailed,
+                    message: "prospective_not_open：前瞻 \(prospectiveArg) 已过 expire_at（\(prospect.expireAt ?? "")），请用 title 新建或改期"
                 )
             }
         }
@@ -2139,7 +2157,7 @@ public actor WakeScheduler: WakeScheduling {
             requestedInterval = WakeLimits.defaultWakeInterval
         }
 
-        // 单目标连续上限（已受理的 arm / 已 fire 都计入）
+        // 单目标连续上限（已受理的 arm / 已 fire 都计入）；退避基准也只看这条连续链
         let boundProspectiveID: String? = hasProspective ? prospectiveArg : reusedProspectiveID
         let targetWakes: [ProjectedWake]
         if let boundProspectiveID {
@@ -2148,7 +2166,13 @@ public actor WakeScheduler: WakeScheduling {
         } else {
             targetWakes = []
         }
-        let previousFires = targetWakes.count
+        // 已过 expire_at 的旧条（一直没触发、窗口已作废，哪怕还没来得及被 tick 标 expired）
+        // 不算「连续自醒」，既不占次数也不触发 3× / 6× 退避
+        let liveWakes = targetWakes.filter { wake in
+            guard let raw = wake.expireAt, let expire = Timestamp.parse(raw) else { return true }
+            return expire > now
+        }
+        let previousFires = liveWakes.count
         guard WakeSchedule.canScheduleMoreFires(previousFires: previousFires) else {
             return .failed(
                 status: .error, kind: .toolFailed,
@@ -2156,9 +2180,9 @@ public actor WakeScheduler: WakeScheduling {
             )
         }
 
-        // 退避：基准 = 该目标首次成功 schedule 的请求间隔
+        // 退避：基准 = 该目标连续链里首次成功 schedule 的请求间隔
         let targetBase: TimeInterval
-        if let first = targetWakes.min(by: { $0.createdSeq < $1.createdSeq }) {
+        if let first = liveWakes.min(by: { $0.createdSeq < $1.createdSeq }) {
             let stored = TimeInterval(first.baseInterval)
             targetBase = stored > 0 ? stored : requestedInterval
         } else {
@@ -2394,12 +2418,14 @@ public actor WakeScheduler: WakeScheduling {
         )
     }
 
-    private func prospectRow(id: String) -> (status: String, title: String)? {
+    private func prospectRow(id: String) -> (status: String, title: String, expireAt: String?)? {
         let rows = (try? projector.readLocked { box in
-            try box.rows("SELECT status, title FROM prospects WHERE id = ?;", [.text(id)])
+            try box.rows(
+                "SELECT status, title, expire_at FROM prospects WHERE id = ?;", [.text(id)]
+            )
         }) ?? []
         guard let row = rows.first, let status = row[0].stringValue else { return nil }
-        return (status, row[1].stringValue ?? "")
+        return (status, row[1].stringValue ?? "", row[2].stringValue)
     }
 
     private func latestUserMessageSeq(turn: String?) -> Int64 {
