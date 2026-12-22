@@ -389,6 +389,7 @@ public actor NightlyOrganizer {
         根据今天的情景摘要与现有用户画像，提出最多 3 条修订提案（只提案，不生效）。没有把握就少提或不提。
         只能从这些工具里选：user_model.propose / style.note / procedural.learn / relationship.propose / prospective.add。
         args 形状：user_model.propose {topic, statement}；style.note {trait, note}；procedural.learn {name, when_to_use, steps:[…]}；relationship.propose {name, rel, privacy?}；prospective.add {kind, title, due_at, expire_at?}。
+        选择口径：多步骤流程 / 做法 → procedural.learn；语气、长短、用词等个人偏好 → style.note；具体的人或宠物 → relationship.propose；自己的情况 → user_model.propose；承诺 / 待办 → prospective.add。
         Output JSON: {"proposals":[{"tool":"…","args":{…},"evidence":[seq]}]}
         evidence 必须非空且每个 seq 都在当天账本 seq（\(daySeqSet.sorted().map(String.init).joined(separator: ","))）里。
 

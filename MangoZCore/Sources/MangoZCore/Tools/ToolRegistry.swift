@@ -354,10 +354,10 @@ public enum ToolRegistry {
         item(
             "style.note", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
-            summary: "记一条风格 / 默契（自动但有预算：≤3 条/周，必带 evidence seq）。",
+            summary: "记一条风格 / 默契（说话方式、回复长短、用词等个人偏好；多步流程别用这个，用 procedural.learn；自动但有预算：与程序合计 ≤3 条/周，必带 evidence seq）。",
             properties: [
-                "trait": JSONSchema.string(minLength: 1, maxLength: 80),
-                "note": JSONSchema.string(minLength: 1, maxLength: 500),
+                "trait": JSONSchema.string(minLength: 1, maxLength: 80, description: "主题（简短，如 回复精简 / 称呼）"),
+                "note": JSONSchema.string(minLength: 1, maxLength: 500, description: "具体要求（一两句）"),
                 "evidence": JSONSchema.array(items: .integer(minimum: 1), minItems: 1, maxItems: 20),
                 "conf": JSONSchema.string(`enum`: ["observed", "explicit"]),
             ],
@@ -366,11 +366,11 @@ public enum ToolRegistry {
         item(
             "procedural.learn", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
-            summary: "把反复成功的做法记成程序（名字 + 何时用 + 步骤）。",
+            summary: "记下一个可复用的做法 / 流程（名字 + 何时用 + 步骤；用户说「以后就按这个步骤来」也直接记成程序，不要求先反复成功；自动、与默契合计 ≤3 条/周）。",
             properties: [
-                "name": JSONSchema.string(minLength: 1, maxLength: 80),
-                "when_to_use": JSONSchema.string(minLength: 1, maxLength: 300),
-                "steps": JSONSchema.array(items: .string(minLength: 1, maxLength: 500), minItems: 1, maxItems: 20),
+                "name": JSONSchema.string(minLength: 1, maxLength: 80, description: "做法名字（如 整理笔记三段）"),
+                "when_to_use": JSONSchema.string(minLength: 1, maxLength: 300, description: "什么时候用（如 帮你整理笔记时）"),
+                "steps": JSONSchema.array(items: .string(minLength: 1, maxLength: 500, description: "一步一句"), minItems: 1, maxItems: 20),
             ],
             required: ["name", "when_to_use", "steps"]
         ),
@@ -521,6 +521,7 @@ public enum ToolRegistry {
             if capabilities.revisionTools {
                 lines.append("- 修订成长只能走这 7 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止。")
                 lines.append("- 记你认识的人或宠物（朋友 / 同事 / 家人 / 宠物等，说出了名字或关系）用 relationship.propose（name=名字，rel=关系，可附一句说明）；只说自己的情况 / 偏好才用 user_model.propose；回复里别复述 rcpt_… / seq 这类内部编号。")
+                lines.append("- 用户给的是多步骤流程（先…再…最后…，或「以后就按这个步骤来」）用 procedural.learn（name / when_to_use / steps 列表）；说话语气、回复长短、用词等个人偏好 / 默契才用 style.note；别把流程记成 style.note。")
             }
         }
         if capabilities.connectorRead {
