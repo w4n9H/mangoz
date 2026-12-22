@@ -823,7 +823,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         // 写（external / irreversible）：能力档关 → 不写、不出卡
         guard capabilities.connectorWrite else { return capabilityDisabledOutcome() }
         guard let preview = ConnectorPlan.makePreview(
-            manifest: manifest, tool: toolName, args: callArgs
+            manifest: manifest, tool: toolName, args: callArgs, now: clock.now()
         ) else {
             return connectorErrorOutcome(
                 .argsInvalid,

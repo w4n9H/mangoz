@@ -23,7 +23,8 @@ public enum ConnectorPlan {
 
     /// 从真实 args 生成审批卡预览（不是模型写的）；参数非法 → nil。
     public static func makePreview(
-        manifest: ConnectorManifest, tool: String, args: JSONValue
+        manifest: ConnectorManifest, tool: String, args: JSONValue,
+        now: Date, timeZone: TimeZone = .current
     ) -> ApprovalPreview? {
         guard let spec = manifest.tool(tool) else { return nil }
         switch spec.name {
@@ -31,7 +32,8 @@ public enum ConnectorPlan {
             guard let title = trimmed(args, "title"), let start = trimmed(args, "start"),
                   let end = trimmed(args, "end"), end > start
             else { return nil }
-            var lines = ["标题：\(title)", "时间：\(start) ~ \(end)"]
+            let timeLine = TimeText.readableRange(from: start, to: end, now: now, timeZone: timeZone)
+            var lines = ["标题：\(title)", "时间：\(timeLine)"]
             if let calendar = trimmed(args, "calendar") { lines.append("日历：\(calendar)") }
             if let notes = trimmed(args, "notes") { lines.append("备注：\(notes)") }
             return ApprovalPreview(
@@ -43,7 +45,9 @@ public enum ConnectorPlan {
         case "calendar.delete_event":
             guard let id = trimmed(args, "event_id") else { return nil }
             var lines = ["日程：\(trimmed(args, "title") ?? id)"]
-            if let start = trimmed(args, "start") { lines.append("时间：\(start)") }
+            if let start = trimmed(args, "start") {
+                lines.append("时间：\(TimeText.readable(start, now: now, timeZone: timeZone))")
+            }
             lines.append("删除后不可撤回")
             return ApprovalPreview(
                 title: "改日历：删除日程",

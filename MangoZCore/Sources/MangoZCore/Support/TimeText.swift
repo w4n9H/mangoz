@@ -28,4 +28,63 @@ public enum TimeText {
         }
         return out.string(from: now)
     }
+
+    /// 审批卡 / 预览里的口语时间：`明天 15:00`（今天 / 明天 / 后天 / 昨天；更远 `12月25日`，跨年 `2027年1月3日`）。
+    /// 解析不了原样返回（不吞数据）；空串返回空串。
+    public static func readable(_ raw: String, now: Date, timeZone: TimeZone = .current) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        guard let date = Timestamp.parse(trimmed) else { return trimmed }
+        return "\(friendlyDay(date, now: now, timeZone: timeZone)) \(clockTime(date, timeZone: timeZone))"
+    }
+
+    /// 口语区间：同日 `明天 15:00–16:00`；跨日 `明天 23:30 ~ 后天 00:30`；任一端解析不了保留原串。
+    public static func readableRange(
+        from start: String, to end: String, now: Date, timeZone: TimeZone = .current
+    ) -> String {
+        let rawStart = start.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawEnd = end.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let startDate = Timestamp.parse(rawStart), let endDate = Timestamp.parse(rawEnd) else {
+            return "\(rawStart) ~ \(rawEnd)"
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let startDay = friendlyDay(startDate, now: now, timeZone: timeZone)
+        let startTime = clockTime(startDate, timeZone: timeZone)
+        let endTime = clockTime(endDate, timeZone: timeZone)
+        if calendar.isDate(startDate, inSameDayAs: endDate) {
+            return "\(startDay) \(startTime)–\(endTime)"
+        }
+        return "\(startDay) \(startTime) ~ \(friendlyDay(endDate, now: now, timeZone: timeZone)) \(endTime)"
+    }
+
+    private static func friendlyDay(_ date: Date, now: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)
+        ).day ?? 0
+        switch days {
+        case 0: return "今天"
+        case 1: return "明天"
+        case 2: return "后天"
+        case -1: return "昨天"
+        default:
+            let comps = calendar.dateComponents([.year, .month, .day], from: date)
+            let nowYear = calendar.component(.year, from: now)
+            if comps.year == nowYear {
+                return "\(comps.month ?? 0)月\(comps.day ?? 0)日"
+            }
+            return "\(comps.year ?? 0)年\(comps.month ?? 0)月\(comps.day ?? 0)日"
+        }
+    }
+
+    private static func clockTime(_ date: Date, timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
 }

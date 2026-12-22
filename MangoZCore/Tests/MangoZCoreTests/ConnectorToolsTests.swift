@@ -346,7 +346,14 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(requested.preview.title, "允许写入并执行？")
         XCTAssertEqual(requested.preview.lines.first, "将申请写入权限：创建 / 删除日程（每次都要你确认；删除要确认两次）")
         XCTAssertTrue(requested.preview.lines.contains("标题：评审"))
-        XCTAssertTrue(requested.preview.lines.contains("时间：2027-01-16T07:00:00Z ~ 2027-01-16T08:00:00Z"))
+        let expectedTimeLine = "时间：" + TimeText.readableRange(
+            from: "2027-01-16T07:00:00Z", to: "2027-01-16T08:00:00Z",
+            now: fixedDate, timeZone: .current
+        )
+        XCTAssertTrue(
+            requested.preview.lines.contains(expectedTimeLine),
+            "预览时间按本地时区口语化：\(requested.preview.lines)"
+        )
         XCTAssertTrue(requested.preview.lines.contains("备注：带材料"))
         XCTAssertEqual(requested.preview.effect, "会写进你的日历")
         let stateBeforeApprove = try await hub.state(for: "calendar")

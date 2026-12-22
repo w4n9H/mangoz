@@ -28,6 +28,8 @@ struct MView: View {
     @State private var expandedCards: Set<String> = []
     /// P3.7：点问询卡「自己写…」后，下一条发的消息带这张卡的 `ask_id`
     @State private var answeringAskID: String?
+    /// 自动跟底的合并器：审批卡 / 回合结束会连着改多处状态，合并成一次「不带动画」的滚底
+    @State private var bottomScroll = BottomScrollCoalescer()
 
     private static let maxBubbleWidth: CGFloat = ZLayout.mBubbleMaxWidth
 
@@ -288,17 +290,27 @@ struct MView: View {
                     }
                 }
             }
-            .onChange(of: model.messages.count) { _, _ in scrollToBottom(proxy, animated: true) }
-            .onChange(of: model.feedEvents.count) { _, _ in scrollToBottom(proxy, animated: true) }
-            .onChange(of: model.approvals) { _, _ in scrollToBottom(proxy, animated: true) }
-            .onChange(of: model.isWriting) { _, _ in scrollToBottom(proxy, animated: true) }
-            .onChange(of: model.liveActivity) { _, _ in scrollToBottom(proxy, animated: false) }
-            .onChange(of: model.focusTick) { _, _ in scrollToBottom(proxy, animated: false) }
+            .onChange(of: model.messages.count) { _, _ in scheduleBottomScroll(proxy) }
+            .onChange(of: model.feedEvents.count) { _, _ in scheduleBottomScroll(proxy) }
+            .onChange(of: model.approvals) { _, _ in scheduleBottomScroll(proxy) }
+            .onChange(of: model.isWriting) { _, _ in scheduleBottomScroll(proxy) }
+            .onChange(of: model.liveActivity) { _, _ in scheduleBottomScroll(proxy) }
+            .onChange(of: model.focusTick) { _, _ in scheduleBottomScroll(proxy) }
             .onChange(of: model.focusCardTick) { _, _ in
                 if let id = model.focusCardID {
                     scrollToCard(proxy, id: id, animated: true)
                 }
             }
+        }
+    }
+
+    /// 合并自动滚底：等布局量完新卡高度再滚一次，不带动画。
+    /// 原来每个 onChange 各起一次 `withAnimation(scrollTo)`：审批卡插入时 approvals / feedEvents /
+    /// isWriting / liveActivity 连着变，几次动画互相抢目标、卡高还没量完就贴底 → 对话区持续抖动，
+    /// 只有手动滚一下滚轮（打断 AppKit 滚动动画）才停。
+    private func scheduleBottomScroll(_ proxy: ScrollViewProxy) {
+        bottomScroll.schedule {
+            proxy.scrollTo("m-stream-bottom", anchor: .bottom)
         }
     }
 
@@ -1411,6 +1423,19 @@ struct MView: View {
 }
 
 /// 打开 M 时初始滚动位置在底部（`initialOffset` 不改变内容不足一屏时的顶部对齐；macOS 14 回退旧行为 + 延时滚底）。
+/// 把短时间内的多次「滚到底」合并成最后一次：先取消排队里的旧任务，等一小会儿让新内容
+/// （审批卡 / 消息 / 工作行切换）完成布局，再执行一次非动画 `scrollTo`。
+private final class BottomScrollCoalescer {
+    private var pending: DispatchWorkItem?
+
+    func schedule(after delay: TimeInterval = 0.05, _ action: @escaping () -> Void) {
+        pending?.cancel()
+        let item = DispatchWorkItem(block: action)
+        pending = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+}
+
 private struct InitialBottomAnchor: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 15.0, *) {

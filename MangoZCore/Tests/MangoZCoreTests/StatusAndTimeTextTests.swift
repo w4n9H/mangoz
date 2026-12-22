@@ -36,6 +36,49 @@ final class StatusAndTimeTextTests: XCTestCase {
         )
     }
 
+    func testReadableTimeLabelsForApprovalPreviews() {
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = shanghai
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 22
+        comps.hour = 10
+        let now = comps.date!
+        // 今天 / 明天 / 其他 / 跨年
+        XCTAssertEqual(TimeText.readable("2026-12-22T09:05:00+08:00", now: now, timeZone: shanghai), "今天 09:05")
+        XCTAssertEqual(TimeText.readable("2026-12-23T15:00:00+08:00", now: now, timeZone: shanghai), "明天 15:00")
+        XCTAssertEqual(TimeText.readable("2026-12-25T09:00:00+08:00", now: now, timeZone: shanghai), "12月25日 09:00")
+        XCTAssertEqual(TimeText.readable("2027-01-03T09:00:00+08:00", now: now, timeZone: shanghai), "2027年1月3日 09:00")
+        // 解析不了 / 空串原样
+        XCTAssertEqual(TimeText.readable("bad", now: now, timeZone: shanghai), "bad")
+        XCTAssertEqual(TimeText.readable("", now: now, timeZone: shanghai), "")
+        // 同日区间收成一段
+        XCTAssertEqual(
+            TimeText.readableRange(
+                from: "2026-12-23T15:00:00+08:00", to: "2026-12-23T16:00:00+08:00",
+                now: now, timeZone: shanghai
+            ),
+            "明天 15:00–16:00"
+        )
+        // 跨日两端各带日期
+        XCTAssertEqual(
+            TimeText.readableRange(
+                from: "2026-12-23T23:30:00+08:00", to: "2026-12-24T00:30:00+08:00",
+                now: now, timeZone: shanghai
+            ),
+            "明天 23:30 ~ 后天 00:30"
+        )
+        // 任一端解析不了 → 保留原串（不吞数据）
+        XCTAssertEqual(
+            TimeText.readableRange(
+                from: "bad", to: "2026-12-23T16:00:00+08:00",
+                now: now, timeZone: shanghai
+            ),
+            "bad ~ 2026-12-23T16:00:00+08:00"
+        )
+    }
+
     func testAssistantStatusTextsAndAlert() {
         XCTAssertEqual(AssistantStatus.idle.text, "在的")
         XCTAssertEqual(AssistantStatus.writing.text, "在写…")

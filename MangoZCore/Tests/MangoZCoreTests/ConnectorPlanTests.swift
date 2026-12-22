@@ -5,6 +5,17 @@ import XCTest
 final class ConnectorPlanTests: XCTestCase {
     private let calendar = ConnectorManifests.calendar
     private let mail = ConnectorManifests.mail
+    private let tz = TimeZone(secondsFromGMT: 8 * 3600)!
+    private let now: Date = {
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 17
+        comps.hour = 10
+        return comps.date!
+    }()
 
     func testResolveEffect() {
         XCTAssertEqual(ConnectorPlan.resolveEffect(manifest: calendar, tool: "calendar.list_events"), .read)
@@ -39,31 +50,31 @@ final class ConnectorPlanTests: XCTestCase {
             "calendar": .string("个人"),
             "notes": .string("带病历"),
         ])
-        let preview = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.create_event", args: args)
+        let preview = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.create_event", args: args, now: now, timeZone: tz)
         XCTAssertNotNil(preview)
         XCTAssertEqual(preview?.title, "改日历：新建日程")
-        XCTAssertEqual(preview?.lines, ["标题：看牙医", "时间：2026-12-18T14:00:00+08:00 ~ 2026-12-18T15:00:00+08:00", "日历：个人", "备注：带病历"])
+        XCTAssertEqual(preview?.lines, ["标题：看牙医", "时间：明天 14:00–15:00", "日历：个人", "备注：带病历"])
         XCTAssertEqual(preview?.effect, "会写进你的日历")
 
         // 缺字段 / end 不晚于 start / 空白 → nil
-        XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.create_event", args: .object(["title": .string("x")])))
+        XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.create_event", args: .object(["title": .string("x")]), now: now, timeZone: tz))
         XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.create_event", args: .object([
             "title": .string("x"), "start": .string("2026-12-18T15:00:00+08:00"), "end": .string("2026-12-18T14:00:00+08:00"),
-        ])))
+        ]), now: now, timeZone: tz))
         XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.create_event", args: .object([
             "title": .string("   "), "start": .string("a"), "end": .string("b"),
-        ])))
+        ]), now: now, timeZone: tz))
     }
 
     func testPreviewDeleteEvent() {
         let args: JSONValue = .object(["event_id": .string("evt-1"), "title": .string("评审"), "start": .string("2026-12-18T10:00:00+08:00")])
-        let preview = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.delete_event", args: args)
+        let preview = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.delete_event", args: args, now: now, timeZone: tz)
         XCTAssertEqual(preview?.title, "改日历：删除日程")
-        XCTAssertEqual(preview?.lines, ["日程：评审", "时间：2026-12-18T10:00:00+08:00", "删除后不可撤回"])
+        XCTAssertEqual(preview?.lines, ["日程：评审", "时间：明天 10:00", "删除后不可撤回"])
         XCTAssertEqual(preview?.effect, "删掉就回不来了（要确认两次）")
-        let fallback = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.delete_event", args: .object(["event_id": .string("evt-1")]))
+        let fallback = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.delete_event", args: .object(["event_id": .string("evt-1")]), now: now, timeZone: tz)
         XCTAssertEqual(fallback?.lines.first, "日程：evt-1")
-        XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.delete_event", args: .object([:])))
+        XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.delete_event", args: .object([:]), now: now, timeZone: tz))
     }
 
     func testPreviewMailSend() {
@@ -71,7 +82,7 @@ final class ConnectorPlanTests: XCTestCase {
         let args: JSONValue = .object([
             "to": .string("friend@qq.com"), "subject": .string("聚会"), "body": .string(longBody),
         ])
-        let preview = ConnectorPlan.makePreview(manifest: mail, tool: "mail.send", args: args)
+        let preview = ConnectorPlan.makePreview(manifest: mail, tool: "mail.send", args: args, now: now, timeZone: tz)
         XCTAssertEqual(preview?.title, "发邮件")
         XCTAssertEqual(preview?.lines[0], "收件人：friend@qq.com")
         XCTAssertEqual(preview?.lines[1], "主题：聚会")
@@ -81,15 +92,15 @@ final class ConnectorPlanTests: XCTestCase {
         // to 不含 @ → nil
         XCTAssertNil(ConnectorPlan.makePreview(manifest: mail, tool: "mail.send", args: .object([
             "to": .string("friend"), "subject": .string("s"), "body": .string("b"),
-        ])))
+        ]), now: now, timeZone: tz))
         XCTAssertNil(ConnectorPlan.makePreview(manifest: mail, tool: "mail.send", args: .object([
             "to": .string("a@b.com"), "subject": .string("s"),
-        ])))
+        ]), now: now, timeZone: tz))
     }
 
     func testPreviewUnknownTool() {
-        XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "nope", args: .object([:])))
-        let read = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.list_events", args: .object([:]))
+        XCTAssertNil(ConnectorPlan.makePreview(manifest: calendar, tool: "nope", args: .object([:]), now: now, timeZone: tz))
+        let read = ConnectorPlan.makePreview(manifest: calendar, tool: "calendar.list_events", args: .object([:]), now: now, timeZone: tz)
         XCTAssertEqual(read?.effect, "只读")
     }
 
