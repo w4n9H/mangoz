@@ -1,4 +1,7 @@
 import XCTest
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import MangoZKit
 @testable import MangoZCore
 
@@ -315,6 +318,52 @@ final class ApprovalTests: XCTestCase {
             }.count,
             1
         )
+    }
+
+    /// 回归（2026-12-22）：历史里有带图消息时，批准后回合也要先 materialize 字节再请求模型；
+    /// 否则 MiniMaxClient.encodeBody 遇到 image.data == nil 会抛 missingImage →「没连上模型：图片字节缺失」。
+    func testApprovedTurnMaterializesHistoryImageBytes() async throws {
+        let model = ApprovalMockModel { _, index in
+            if index == 0 {
+                return ModelResponse(
+                    text: "", finishReason: "tool_calls",
+                    usage: TokenUsage(prompt: 10, completion: 5),
+                    toolCalls: [Self.toolCall("c1", "write", Self.outArgs)]
+                )
+            }
+            return ModelResponse(text: "记下了。", usage: TokenUsage(prompt: 20, completion: 4))
+        }
+        let runtime = makeRuntime(model: model)
+        let pending = try makePendingImage()
+        let first = try await runtime.send("看这张，再写到工作区外", image: pending)
+        let approvalID = try XCTUnwrap(first.pendingApprovalID)
+        _ = try await center.approve(approvalID)
+        let ran = try await runtime.runApproved(approvalID: approvalID)
+        XCTAssertNotNil(ran)
+
+        let request = try XCTUnwrap(model.requests.last)
+        let images = request.messages.compactMap(\.image)
+        XCTAssertFalse(images.isEmpty, "历史图仍要带进批准后回合的请求")
+        for image in images {
+            XCTAssertNotNil(image.data, "批准后回合不能把 ref-only 图片消息直接发给模型")
+        }
+        XCTAssertEqual(images.first?.ref.sha256, BlobStore.sha256Hex(pending.data))
+    }
+
+    private func makePendingImage() throws -> PendingImage {
+        let context = CGContext(
+            data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 32))
+        let image = context.makeImage()!
+        let buffer = NSMutableData()
+        let dest = CGImageDestinationCreateWithData(buffer, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return try ImageNormalizer.validate(buffer as Data)
     }
 
     // MARK: - 拒绝 24 h 记忆

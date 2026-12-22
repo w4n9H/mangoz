@@ -763,7 +763,11 @@ public actor AgentRuntime: WakeRunning {
         }
 
         // 把批准的那次调用与结果喂给模型，再走同一套 ≤200 步 loop 说一句带回执的话
-        var messages = context.messages
+        // 历史里带图的消息只存 blob 引用：和 runTurn / performWake 一样先 materialize 成字节
+        // （缺 blob 降级为文本标记），否则 encodeBody 见 image.data == nil 直接抛 missingImage
+        var messages = Self.materializeRequestMessages(
+            context.messages, outgoing: nil, blobs: blobs
+        )
         let argsText = (try? LedgerCodec.encodePayloadText(call.args)) ?? "{}"
         messages.append(ChatMessage(
             role: "assistant", content: "",
