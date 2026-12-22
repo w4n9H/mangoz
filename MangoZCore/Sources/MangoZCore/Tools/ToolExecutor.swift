@@ -1706,8 +1706,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
             let rawPrivacy = args.string("privacy")
             let privacy = rawPrivacy.isEmpty ? "normal" : rawPrivacy
             return ApprovalPreview(
-                title: "我想记住我们之间：\(rel)",
-                lines: ["称呼：\(name)", "隐私：\(privacy)"],
+                title: "我想记下关系：\(name)",
+                lines: ["关系：\(rel)", "隐私：\(privacy)"],
                 effect: "write",
                 note: "确认后不衰减、到期触发；30 分钟不点默认拒"
             )

@@ -393,3 +393,4 @@ mangozctl import [--home <dir>] --in <file.mangozpack> [--force]
 - **导入只进空目录**：不做合并 / 冲突解决；`--force` 旧数据移入 `backup/import-<stamp>/`（多次 `--force` 各按 stamp 保留，不互相覆盖）。
 - **不改叙事 / 装配 / 调度口径**：P5 只加读视图与主权动作——`ContextAssembler` 稳定层 / 七块、`RecallPlanner`、`NightlyOrganizer`、`WakeScheduler` 七路与三道门均不变（周记只搭已有 `day_rhythm·morning` 便车）；不因 P5 让召回 / 装配 / 夜间行为漂移。
 - **未核对**：raw `[L]` 中周记 / 状态页的示例数字是示意，文案定稿以本文 §6 / §9.2 为准（P0 P5 行「8 个状态页文案走查」= §6 逐条单测 + 手测第 5 项）；P5 设计稿照 P1–P4 惯例与 P5.1 同步落提交。
+- **2026-12-22 修复（叙事「朋友」改名「关系」并纳入宠物）**：用户反馈「朋友」太窄，亲朋好友、同事、宠物都应放进来 → `NarrativeTab.people` 页签标题「朋友」→「关系」；关系页空态「朋友抽屉还是空的」→「还没记下你认识的人或宠物」、隐藏态 `PeopleBoard.hiddenNotice`「朋友抽屉已隐藏」→「关系已隐藏」、行菜单「隐藏这个人」→「隐藏 TA」；设置窗同段说明改「人际关系（亲朋好友、宠物）」、开关「人际关系」、隐藏列表「已隐藏的人 / 宠物」；评分开关与 W4 摘要同步「关系页签」。数据键 / 表（`people`、`people_hidden`、`hidden_people`）与读写 API 不变。

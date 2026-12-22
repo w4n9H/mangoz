@@ -23,7 +23,7 @@ public enum DogfoodProfile: String, Codable, Equatable, CaseIterable, Sendable {
         case .w1: return "只读问答 + 记分卡；连接器 / 心跳 / 简报 / 自定唤醒 / 修订全关"
         case .w2: return "心跳只记不说；连接器只读；夜间提案只挂待审"
         case .w3: return "清晨简报 / 自定唤醒 / 承诺 / 周记 / 记分卡送报；连接器写仍关"
-        case .w4: return "连接器写（审批卡）/ 朋友抽屉 / 成长修订全开"
+        case .w4: return "连接器写（审批卡）/ 关系页签 / 成长修订全开"
         case .steady: return "与 P6 一致：全部既有能力照旧"
         }
     }

@@ -399,11 +399,11 @@ public enum ToolRegistry {
         item(
             "relationship.propose", group: "自我修订", resident: false,
             effect: .write, gate: .confirm, timeout: 10,
-            summary: "提议关系层的称呼 / 仪式 / 边界调整，发确认卡给你点头。",
+            summary: "记下你认识的人或宠物（朋友 / 同事 / 家人 / 宠物等）：名字 + 关系，发确认卡给你点头；确认后进叙事层「关系」。",
             properties: [
-                "name": JSONSchema.string(minLength: 1, maxLength: 80),
-                "rel": JSONSchema.string(minLength: 1, maxLength: 120),
-                "privacy": JSONSchema.string(`enum`: ["normal", "private"]),
+                "name": JSONSchema.string(minLength: 1, maxLength: 80, description: "名字（人，或宠物的名字）"),
+                "rel": JSONSchema.string(minLength: 1, maxLength: 120, description: "关系（如 朋友 / 同事 / 家人 / 宠物·猫；可附一句说明，如「同事 · 管 Hadoop/TiDB 集群」）"),
+                "privacy": JSONSchema.string(`enum`: ["normal", "private"], description: "normal 默认；private 显示「私密」"),
             ],
             required: ["name", "rel"]
         ),
@@ -520,6 +520,7 @@ public enum ToolRegistry {
             lines.append("- 按需能力（要用时再取）：\(onDemand.joined(separator: "、"))\(tail)")
             if capabilities.revisionTools {
                 lines.append("- 修订成长只能走这 7 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止。")
+                lines.append("- 记你认识的人或宠物（朋友 / 同事 / 家人 / 宠物等，说出了名字或关系）用 relationship.propose（name=名字，rel=关系，可附一句说明）；只说自己的情况 / 偏好才用 user_model.propose；回复里别复述 rcpt_… / seq 这类内部编号。")
             }
         }
         if capabilities.connectorRead {

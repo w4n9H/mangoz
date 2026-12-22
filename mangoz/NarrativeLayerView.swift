@@ -3,7 +3,7 @@ import AppKit
 import MangoZCore
 
 /// P5.8 叙事层（M 的第二层，不新开窗）：对齐 raw 原型的「她记得的你」头部 + 八页签
-/// （今天 / 承诺 / 朋友 / 状态 高频前四 + 用户模型 / 情景 / 程序 / 工作 由右侧小三角滑出）。
+/// （今天 / 承诺 / 关系 / 状态 高频前四 + 用户模型 / 情景 / 程序 / 工作 由右侧小三角滑出）。
 /// 只读为主：只有承诺操作 / 事实菜单 / 设置开关 / 命令行才让账本多行。
 struct NarrativeLayerView: View {
     @EnvironmentObject private var model: AppModel
@@ -741,7 +741,7 @@ struct NarrativeLayerView: View {
         )
     }
 
-    // MARK: - 朋友
+    // MARK: - 关系（亲朋好友 / 同事 / 宠物等人际关系）
 
     private var peopleSection: some View {
         ScrollView(.vertical) {
@@ -756,7 +756,7 @@ struct NarrativeLayerView: View {
                     personDetail(card)
                 } else {
                     if model.peopleBoard.people.isEmpty {
-                        emptyState("朋友抽屉还是空的")
+                        emptyState("还没记下你认识的人或宠物")
                     } else {
                         ForEach(model.peopleBoard.people, id: \.id) { card in
                             personRow(card)
@@ -811,7 +811,7 @@ struct NarrativeLayerView: View {
             .buttonStyle(.plain)
 
             Menu {
-                Button("隐藏这个人") {
+                Button("隐藏 TA") {
                     if selectedPersonID == card.id { selectedPersonID = nil }
                     model.hidePerson(card.id)
                 }

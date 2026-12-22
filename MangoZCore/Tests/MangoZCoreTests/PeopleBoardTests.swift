@@ -186,7 +186,7 @@ final class PeopleBoardTests: XCTestCase {
         let board = try PeopleBoard.build(projector: projector, config: config, timeZone: tz)
         XCTAssertTrue(board.hidden)
         XCTAssertTrue(board.people.isEmpty)
-        XCTAssertEqual(PeopleBoard.hiddenNotice, "朋友抽屉已隐藏")
+        XCTAssertEqual(PeopleBoard.hiddenNotice, "关系已隐藏")
         XCTAssertTrue(try projector.people().count == 2, "整个抽屉隐藏也不删数据")
     }
 

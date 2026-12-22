@@ -117,7 +117,7 @@ enum NarrativeTab: String, CaseIterable, Equatable {
         switch self {
         case .today: return "今天"
         case .commitments: return "承诺"
-        case .people: return "朋友"
+        case .people: return "关系"
         case .states: return "状态"
         case .userModel: return "用户模型"
         case .episodes: return "情景"
@@ -127,7 +127,7 @@ enum NarrativeTab: String, CaseIterable, Equatable {
         }
     }
 
-    /// P7.7：按狗粮档隐藏页签（记分卡始终可见；承诺 < W3、朋友 < W4 隐藏）。
+    /// P7.7：按狗粮档隐藏页签（记分卡始终可见；承诺 < W3、关系 < W4 隐藏）。
     static func visible(stage: DogfoodProfile) -> [NarrativeTab] {
         let caps = CapabilityProfile(stage: stage)
         return allCases.filter { tab in
@@ -249,9 +249,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var narrativeEvents: [LedgerEvent] = []
     /// 承诺墙三组卡（从投影现读）
     @Published private(set) var commitmentBoard = CommitmentBoard()
-    /// 朋友抽屉（从投影 + 配置现读）
+    /// 人际关系（从投影 + 配置现读）
     @Published private(set) var peopleBoard = PeopleBoard()
-    /// `meta.lookback` 配置（周记 / 朋友抽屉 / 隐藏的人）
+    /// `meta.lookback` 配置（周记 / 关系页签 / 隐藏的人或宠物）
     @Published private(set) var lookbackConfig = LookbackConfig.default
     /// 8 个状态页的实时命中集合
     @Published private(set) var liveStatusKinds: Set<StatusPageKind> = []
@@ -1318,7 +1318,7 @@ final class AppModel: ObservableObject {
             lastReplyTime = nil
         }
         // 设置窗开关也要读到最新 `meta.lookback`（轻量投影查询），但全量折叠事流 / 承诺墙 /
-        // 朋友抽屉只在叙事层打开时才算（长对话时每次刷新重读全账本 + build 是纯浪费）。
+        // 关系页签只在叙事层打开时才算（长对话时每次刷新重读全账本 + build 是纯浪费）。
         lookbackConfig = LookbackConfig.load(projector: session.projector)
         refreshEval(events: feedEvents)
         if narrativeOpen {
@@ -1508,7 +1508,7 @@ final class AppModel: ObservableObject {
         performLookback { try await $0.delete(id: id) }
     }
 
-    // MARK: 叙事层配置（settings + 朋友抽屉）
+    // MARK: 叙事层配置（settings + 关系页签）
 
     private func saveLookback(_ config: LookbackConfig) {
         guard let session else {
@@ -1539,7 +1539,7 @@ final class AppModel: ObservableObject {
         saveLookback(next)
     }
 
-    /// 朋友抽屉开关：`people_hidden` 反向显示。
+    /// 关系页签开关：`people_hidden` 反向显示。
     func setPeopleDrawerVisible(_ visible: Bool) {
         var next = lookbackConfig
         next.peopleHidden = !visible

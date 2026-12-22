@@ -72,10 +72,10 @@ public struct PersonCard: Equatable, Sendable {
     }
 }
 
-/// 朋友抽屉读模型（P5 §5.2）：只读现有 `people` + `facts`，不建档、不扫通讯录、不替你跟人说话。
+/// 人际关系读模型（P5 §5.2；覆盖亲朋好友 / 同事 / 宠物等）：只读现有 `people` + `facts`，不建档、不扫通讯录、不替你跟人说话。
 public struct PeopleBoard: Equatable, Sendable {
     /// 整个抽屉隐藏时的空态文案（`config.peopleHidden`）
-    public static let hiddenNotice = "朋友抽屉已隐藏"
+    public static let hiddenNotice = "关系已隐藏"
     /// 某人没有任何事实时的空态文案
     public static let emptyFactsNotice = "只知道名字，你还没细说"
 
@@ -91,7 +91,7 @@ public struct PeopleBoard: Equatable, Sendable {
         self.hidden = hidden
     }
 
-    /// 从投影 + 配置建朋友抽屉（只读，确定性）。
+    /// 从投影 + 配置建人际关系（只读，确定性）。
     public static func build(
         projector: Projector,
         config: LookbackConfig,

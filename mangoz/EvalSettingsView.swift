@@ -109,7 +109,7 @@ struct EvalSettingsView: View {
             ("周记", caps.weeklyReview),
             ("夜间提案", caps.nightlyProposals),
             ("成长修订", caps.revisionTools),
-            ("朋友抽屉", caps.friendDrawer),
+            ("关系页签", caps.friendDrawer),
             ("记分卡", caps.scorecard),
             ("记分卡送报", caps.deliverScorecard),
         ]

@@ -617,7 +617,7 @@ struct SettingsLayerView: View {
             Text("叙事层")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
-            Text("她记得的你：周记、承诺、朋友和状态页；原文永远都在账本。")
+            Text("她记得的你：周记、承诺、人际关系（亲朋好友、宠物）和状态页；原文永远都在账本。")
                 .font(ZTheme.sans(10.5))
                 .foregroundStyle(ZTheme.muted)
                 .padding(.top, 4)
@@ -640,19 +640,19 @@ struct SettingsLayerView: View {
                     get: { !model.lookbackConfig.peopleHidden },
                     set: { model.setPeopleDrawerVisible($0) }
                 )) {
-                    Text("朋友抽屉")
+                    Text("人际关系")
                         .font(ZTheme.sans(11.5))
                         .foregroundStyle(ZTheme.ink)
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .accessibilityLabel("朋友抽屉开关")
+                .accessibilityLabel("人际关系开关")
             }
             .padding(.top, 10)
 
             if !model.lookbackConfig.hiddenPeople.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("隐藏的人")
+                    Text("已隐藏的人 / 宠物")
                         .font(ZTheme.sans(11))
                         .foregroundStyle(ZTheme.ink2)
                         .padding(.top, 4)
@@ -819,7 +819,7 @@ struct SettingsLayerView: View {
                     .background(Circle().fill(Color(hex: 0x14171E, opacity: 0.05)))
             }
             .buttonStyle(.plain)
-            .help("重新显示这个人")
+            .help("重新显示 TA")
             .accessibilityLabel("重新显示 \(name)")
         }
         .padding(.horizontal, 8)
