@@ -66,7 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installUI() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.title = "Z"
+            button.title = ""
+            button.image = MenuBarGlyph.templateImage()
+            button.imagePosition = .imageOnly
             button.toolTip = "MangoZ"
             button.target = self
             button.action = #selector(statusItemClicked(_:))
@@ -221,5 +223,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RemoveEventHandler(hotKeyHandler)
             self.hotKeyHandler = nil
         }
+    }
+}
+
+
+
+/// 菜单栏模板图标（18 pt，单色随系统明暗自动反色）：黑色圆角方块里镂空白色芒果 + 叶片（学 Buddy 的方形底标）。
+/// 用矢量 `NSBezierPath` 直接画（不落位图 / 不改资源），Retina 与各缩放都清晰。
+private enum MenuBarGlyph {
+    private static let side: CGFloat = 18
+
+    /// 果身（与 `icon_work/draw_icon.py` 同一组贝塞尔：右上肩宽、向左下收成软尖）
+    private static let fruit: [[CGPoint]] = [
+        [CGPoint(x: 0.44, y: 0.06), CGPoint(x: 0.80, y: 0.02), CGPoint(x: 1.02, y: 0.24), CGPoint(x: 1.00, y: 0.50)],
+        [CGPoint(x: 1.00, y: 0.50), CGPoint(x: 0.98, y: 0.78), CGPoint(x: 0.78, y: 1.00), CGPoint(x: 0.50, y: 1.00)],
+        [CGPoint(x: 0.50, y: 1.00), CGPoint(x: 0.32, y: 1.02), CGPoint(x: 0.10, y: 0.96), CGPoint(x: 0.03, y: 0.82)],
+        [CGPoint(x: 0.03, y: 0.82), CGPoint(x: 0.01, y: 0.64), CGPoint(x: 0.13, y: 0.36), CGPoint(x: 0.24, y: 0.17)],
+        [CGPoint(x: 0.24, y: 0.17), CGPoint(x: 0.30, y: 0.07), CGPoint(x: 0.36, y: 0.02), CGPoint(x: 0.44, y: 0.06)],
+    ]
+
+    /// 叶片：中间饱满的杏仁形
+    private static let leaf: [[CGPoint]] = [
+        [CGPoint(x: 0.00, y: 0.52), CGPoint(x: 0.20, y: 0.04), CGPoint(x: 0.62, y: -0.06), CGPoint(x: 1.00, y: 0.06)],
+        [CGPoint(x: 1.00, y: 0.06), CGPoint(x: 0.74, y: 0.58), CGPoint(x: 0.34, y: 0.80), CGPoint(x: 0.00, y: 0.52)],
+    ]
+
+    static func templateImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            // 底：圆角方块（浅色栏显示黑块，深色栏由模板自动反白）
+            NSColor.black.setFill()
+            NSBezierPath(
+                roundedRect: NSRect(x: 0.65, y: 0.65, width: 16.7, height: 16.7),
+                xRadius: 4.5, yRadius: 4.5
+            ).fill()
+
+            // 方块里镂空芒果 + 叶片（透明挖空 → 模板反色后呈现白色芒果）
+            ctx.saveGState()
+            ctx.setBlendMode(.clear)
+            NSColor.black.setFill()
+            shape(fruit, box: CGRect(x: 3.49, y: 4.25, width: 10.69, height: 11.77), rotation: -6).fill()
+            shape(leaf, box: CGRect(x: 9.0, y: 1.63, width: 7.56, height: 3.48), rotation: -10).fill()
+            ctx.restoreGState()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private static func shape(_ segments: [[CGPoint]], box: CGRect, rotation: CGFloat) -> NSBezierPath {
+        let path = NSBezierPath()
+        for (index, seg) in segments.enumerated() {
+            let p0 = point(seg[0], in: box, rotation: rotation)
+            let p1 = point(seg[1], in: box, rotation: rotation)
+            let p2 = point(seg[2], in: box, rotation: rotation)
+            let p3 = point(seg[3], in: box, rotation: rotation)
+            if index == 0 { path.move(to: p0) }
+            path.curve(to: p3, controlPoint1: p1, controlPoint2: p2)
+        }
+        path.close()
+        return path
+    }
+
+    /// 设计坐标（左上原点，y 向下）→ AppKit 坐标（左下原点）。
+    private static func point(_ p: CGPoint, in box: CGRect, rotation: CGFloat) -> CGPoint {
+        var x = box.minX + p.x * box.width
+        var y = box.minY + p.y * box.height
+        if rotation != 0 {
+            let cx = box.midX, cy = box.midY
+            let rad = rotation * .pi / 180
+            let dx = x - cx, dy = y - cy
+            x = cx + dx * cos(rad) - dy * sin(rad)
+            y = cy + dx * sin(rad) + dy * cos(rad)
+        }
+        return CGPoint(x: x, y: side - y)
     }
 }
