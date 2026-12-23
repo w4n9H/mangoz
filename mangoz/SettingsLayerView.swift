@@ -20,6 +20,7 @@ struct SettingsLayerView: View {
     @State private var deepSeekSaveHovered = false
     @State private var deepSeekError: String?
     @State private var imageError: String?
+    @State private var powerError: String?
     @State private var workspaceError: String?
     @State private var exportIncludeBlobs = false
     @State private var exportStatus: String?
@@ -139,6 +140,8 @@ struct SettingsLayerView: View {
                         modelsBlock
                         sectionDivider
                         imageBlock
+                        sectionDivider
+                        powerBlock
                     case .workspace:
                         workspaceBlock
                     case .narrative:
@@ -520,6 +523,59 @@ struct SettingsLayerView: View {
         }
     }
 
+    // MARK: - 区块 4b · 运行（允许锁屏运行）
+
+    private var powerBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("运行")
+                .font(ZTheme.sans(12.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text("选择锁屏后的运行方式，保障后台心跳与夜间整理持续执行。")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.muted)
+                .padding(.top, 3)
+
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("允许锁屏运行")
+                        .font(ZTheme.sans(11.5, .medium))
+                        .foregroundStyle(ZTheme.ink)
+                    Text(model.lockScreenRunMode.detail)
+                        .font(ZTheme.sans(10))
+                        .foregroundStyle(ZTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                dropdown(
+                    title: model.lockScreenRunMode.title,
+                    width: 158,
+                    options: LockScreenRunMode.allCases.map { ($0.rawValue, $0.title) },
+                    selected: model.lockScreenRunMode.rawValue
+                ) { raw in
+                    guard let mode = LockScreenRunMode(rawValue: raw) else { return }
+                    writeLockScreenRunMode(mode)
+                }
+            }
+            .padding(10)
+            .padding(.top, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
+            .padding(.top, 10)
+
+            if let powerError { errorLine(powerError) }
+            Text("「熄屏后保持唤醒 / 保持屏幕常亮」会阻止 Mac 空闲休眠（合盖仍会休眠）；完全退出 MangoZ 后不会后台运行，下次打开会自动补夜间整理。")
+                .font(ZTheme.sans(10))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+        }
+    }
+
     // MARK: - 区块 5 · 工作区
 
     private var workspaceBlock: some View {
@@ -896,6 +952,12 @@ struct SettingsLayerView: View {
     private func writeImageQuality(_ quality: ImageQuality) {
         Task { @MainActor in
             imageError = await model.setImageQuality(quality)
+        }
+    }
+
+    private func writeLockScreenRunMode(_ mode: LockScreenRunMode) {
+        Task { @MainActor in
+            powerError = await model.setLockScreenRunMode(mode)
         }
     }
 

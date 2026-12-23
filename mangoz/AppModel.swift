@@ -233,6 +233,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var imageQuality: ImageQuality = .fast
     /// P3.7：设置窗「工作区」根列表（`meta.workspace`，缺省三目录存在者）
     @Published private(set) var workspaceRoots: [URL] = []
+    /// 设置层「允许锁屏运行」（`meta.power`，缺省熄屏后保持唤醒；同时控制电源断言）
+    @Published private(set) var lockScreenRunMode: LockScreenRunMode = .keepAwake
     /// P3.7：DeepSeek key 是否已配（只看钥匙串有无，不校验）
     @Published private(set) var deepSeekKeyConfigured = false
     /// P3.7：S「去看」→ 打开 M 并滚到这张卡
@@ -636,6 +638,7 @@ final class AppModel: ObservableObject {
         loop.start(scheduler: scheduler, clock: clock) { [weak self] in
             self?.pumpAfterWake()
         }
+        loop.applyLockScreenRunMode(lockScreenRunMode)
     }
 
     /// 系统唤醒 / 回到前台：立刻补一次账（关屏 / 合盖 / 退后台期间漏掉的夜间整理与到期承诺在这里补）。
@@ -1235,6 +1238,29 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 设置层改「允许锁屏运行」：乐观更新并立即换电源断言 → 追加 `system(config, key:"power")` → 折库；失败回滚。
+    func setLockScreenRunMode(_ mode: LockScreenRunMode) async -> String? {
+        guard mode != lockScreenRunMode else { return nil }
+        guard let session else { return "还没准备好，稍后再试" }
+        let previous = lockScreenRunMode
+        lockScreenRunMode = mode
+        wakeLoop?.applyLockScreenRunMode(mode)
+        do {
+            let event = try await session.writer.appendSystemConfig(
+                key: "power", value: LockScreenRunConfig(mode: mode).json
+            )
+            try session.projector.apply(event)
+            lockScreenRunMode = LockScreenRunConfig.load(projector: session.projector).mode
+            wakeLoop?.applyLockScreenRunMode(lockScreenRunMode)
+            return nil
+        } catch {
+            if lockScreenRunMode == mode { lockScreenRunMode = previous }
+            wakeLoop?.applyLockScreenRunMode(lockScreenRunMode)
+            NSLog("MangoZ save lock screen run mode failed: \(error)")
+            return "没存上：\(Self.shortReason(error))"
+        }
+    }
+
     /// 设置窗改「工作区」根列表：乐观更新 → 追加 `system(config, key:"workspace")` → 折库；失败回滚。
     /// 允许 0 个根（读全 denied、写全确认）。
     func setWorkspaceRoots(_ roots: [URL]) async -> String? {
@@ -1322,6 +1348,8 @@ final class AppModel: ObservableObject {
         )
         imageQuality = ImageQualityConfig.load(projector: session.projector).quality
         workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
+        lockScreenRunMode = LockScreenRunConfig.load(projector: session.projector).mode
+        wakeLoop?.applyLockScreenRunMode(lockScreenRunMode)
         let rows = (try? session.projector.messages()) ?? []
         messages = rows
         feedItems = ToolFeed.items(

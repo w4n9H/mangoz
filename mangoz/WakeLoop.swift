@@ -27,6 +27,9 @@ final class WakeLoop {
     private var task: Task<Void, Never>?
     /// 关屏 / 应用退到后台时防 App Nap 把定时器冻住（允许系统空闲睡眠，不强行亮屏 / 阻止合盖）。
     private var activity: NSObjectProtocol?
+    /// 设置项「允许锁屏运行」对应的电源断言（nil = 不保持唤醒 / 只关掉旧断言）。
+    private var powerActivity: NSObjectProtocol?
+    private var appliedMode: LockScreenRunMode?
 
     /// 启动：先 `reconcile` 一次合盖补账（P4 §6），再进入定时循环。
     func start(
@@ -68,6 +71,32 @@ final class WakeLoop {
         }
     }
 
+    /// 应用设置层三档「允许锁屏运行」：
+    /// 关闭 = 不阻止系统空闲休眠；熄屏后保持唤醒 = 禁止系统空闲睡眠但允许熄屏；
+    /// 保持屏幕常亮 = 同时禁止熄屏与系统空闲睡眠。合盖睡眠不受此控制。
+    func applyLockScreenRunMode(_ mode: LockScreenRunMode) {
+        guard appliedMode != mode else { return }
+        appliedMode = mode
+        if let powerActivity {
+            ProcessInfo.processInfo.endActivity(powerActivity)
+            self.powerActivity = nil
+        }
+        switch mode {
+        case .off:
+            break
+        case .keepAwake:
+            powerActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated],
+                reason: "MangoZ 熄屏后保持唤醒（后台心跳 / 夜间整理）"
+            )
+        case .keepDisplayOn:
+            powerActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleDisplaySleepDisabled],
+                reason: "MangoZ 保持屏幕常亮（后台心跳 / 夜间整理）"
+            )
+        }
+    }
+
     /// 退出前取消并等当前 tick 收尾，避免关库后还有写入。
     func stop() async {
         task?.cancel()
@@ -77,5 +106,10 @@ final class WakeLoop {
             ProcessInfo.processInfo.endActivity(activity)
             self.activity = nil
         }
+        if let powerActivity {
+            ProcessInfo.processInfo.endActivity(powerActivity)
+            self.powerActivity = nil
+        }
+        appliedMode = nil
     }
 }

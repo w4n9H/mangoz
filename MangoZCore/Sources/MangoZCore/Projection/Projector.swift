@@ -941,7 +941,7 @@ public final class Projector: @unchecked Sendable {
         case .forget:
             try applyForget(event)
         case .system:
-            // P2b/P3：配置事件折到 meta（models / image / workspace；非法值忽略）
+            // P2b/P3：配置事件折到 meta（models / image / power / workspace；非法值忽略）
             let payload = SystemPayload(json: event.payload)
             if payload.op == "config", let key = payload.key, let value = payload.value {
                 switch key {
@@ -952,6 +952,11 @@ public final class Projector: @unchecked Sendable {
                 case "image":
                     if let config = ImageQualityConfig(json: value) {
                         try setMetaLocked("image", config.canonicalText)
+                    }
+                case "power":
+                    // 设置层「允许锁屏运行」三档（非法值忽略、保留旧 meta）
+                    if let config = LockScreenRunConfig(json: value) {
+                        try setMetaLocked("power", config.canonicalText)
                     }
                 case "workspace":
                     if let config = WorkspaceConfig(json: value) {
