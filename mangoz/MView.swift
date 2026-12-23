@@ -49,6 +49,43 @@ struct MView: View {
         !draft.isEmpty || pendingImage != nil
     }
 
+    /// 访问模式选择（普通模式 / 完全访问）：M 输入条底部下拉，写入 `meta.access` 持久化（后续会话沿用）。
+    private var accessModePicker: some View {
+        let full = model.accessMode == .fullAccess
+        return Menu {
+            ForEach(AccessMode.allCases, id: \.rawValue) { mode in
+                Button {
+                    Task { await model.setAccessMode(mode) }
+                } label: {
+                    if mode == model.accessMode {
+                        Label(mode.menuTitle, systemImage: "checkmark")
+                    } else {
+                        Text(mode.menuTitle)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(full ? ZTheme.amber : ZTheme.green)
+                    .frame(width: 5, height: 5)
+                Text(model.accessMode.title)
+                    .font(ZTheme.sans(10, .medium))
+                    .foregroundStyle(full ? ZTheme.amber : ZTheme.muted)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .semibold))
+                    .foregroundStyle(ZTheme.muted)
+            }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(model.accessMode.detail)
+        .accessibilityLabel("访问模式：\(model.accessMode.title)")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if model.showOnboarding {
@@ -1025,13 +1062,7 @@ struct MView: View {
             )
 
             HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Circle().fill(ZTheme.green).frame(width: 5, height: 5)
-                    Text("替你办 · 先问我")
-                        .font(ZTheme.sans(10, .medium))
-                        .foregroundStyle(ZTheme.muted)
-                }
-                .help("写 / 删 / 生图都会先出卡问你（批准后才做）")
+                accessModePicker
                 Spacer(minLength: 0)
                 Text("ESC 缩回")
                     .font(ZTheme.mono(9))

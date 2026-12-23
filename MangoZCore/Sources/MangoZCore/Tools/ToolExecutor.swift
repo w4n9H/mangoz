@@ -158,6 +158,12 @@ public final class ToolExecutor: ToolRunning, Sendable {
         return plan.effect == .read && plan.gate == .auto
     }
 
+    /// 「允许完全访问」模式（`meta.access == full_access`）：跳过审批确认卡、醒来回合放开只读闸。
+    /// 即时读投影（切换模式后无需重建执行器）。
+    public func allowsFullAccess() -> Bool {
+        AccessConfig.load(projector: projector).mode == .fullAccess
+    }
+
     static func cancelledOutcome() -> ToolOutcome {
         ToolOutcome(status: .cancelled, errorKind: .cancelled, message: "已停止")
     }
@@ -228,9 +234,16 @@ public final class ToolExecutor: ToolRunning, Sendable {
             outcome = Self.cancelledOutcome()
         } else {
             do {
+                // ⑤ 按 effect 放行：`fullAccess` 复用批准后回放路径（`approved: true` + stage 2），
+                // 跳过写 / 删 / 命令 / 后台任务 / 生图 / 连接器两段确认 / 订阅 / 成长确认的出卡分支，
+                // 也不查 24h 拒绝记忆；参数校验、PathGate 硬边界、冻结门、计费记录照旧。
+                // `wake.schedule` 单独走自己的预算路径（未超限照常消费；超限时在 performWakeSchedule 内按已批准直接受理）。
+                let fullAccess = allowsFullAccess()
+                let autoApproved = fullAccess && tool != "wake.schedule"
                 let performed = try await perform(
                     tool: tool, spec: spec, args: arguments, effect: plan.effect,
-                    plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key
+                    plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key,
+                    approved: autoApproved, approvalStage: autoApproved ? 2 : 1
                 )
                 if Task.isCancelled,
                    performed.status != .pendingApproval,
@@ -626,6 +639,24 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case .failed(let status, let kind, let message):
             return ToolOutcome(status: status, errorKind: kind, message: message)
         case .pendingApproval(let preview):
+            if allowsFullAccess() {
+                // 完全访问：每日 5 次预算溢出不弹卡，按已批准路径直接受理（计入溢出）
+                let bypass = await wakeScheduler.scheduleWake(
+                    arguments: args, callID: callID, callSeq: callSeq, turn: turn,
+                    approved: true, approvalID: nil, approvalSeq: nil
+                )
+                switch bypass {
+                case .done(let content, let summary, let meta):
+                    return ToolOutcome(status: .ok, content: content, summary: summary, meta: meta)
+                case .failed(let status, let kind, let message):
+                    return ToolOutcome(status: status, errorKind: kind, message: message)
+                case .pendingApproval:
+                    return ToolOutcome(
+                        status: .error, errorKind: .toolFailed,
+                        message: "完全访问下仍无法安排唤醒"
+                    )
+                }
+            }
             return await requestApproval(
                 callID: callID, callSeq: callSeq, tool: "wake.schedule",
                 args: args, preview: preview
@@ -1841,7 +1872,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
         approved: Bool, approvalID: String?
     ) async throws -> ToolOutcome {
         if approved {
-            return try await applyConfirmRevision(tool: tool, args: args, approvalID: approvalID)
+            if let approvalID {
+                return try await applyConfirmRevision(tool: tool, args: args, approvalID: approvalID)
+            }
+            // 完全访问模式：无确认卡直接生效（仍过证据门，落 propose + apply）
+            return try await autoApplyConfirmRevision(tool: tool, args: args, callSeq: callSeq)
         }
         if (try? await approvals.recentlyRejected(tool: tool, arguments: args)) == true {
             return ToolOutcome(
@@ -1880,6 +1915,49 @@ public final class ToolExecutor: ToolRunning, Sendable {
             status: .pendingApproval, content: "", summary: preview.title,
             message: "等你确认：\(preview.title)", approvalID: id, approval: approval
         )
+    }
+
+    /// 完全访问模式下的确认型修订（`prospective.add` / `relationship.propose` / `user_model.propose`）：
+    /// 不走确认卡，仍先过证据 / 参数校验，再按当前 `callSeq` 落 `growth(propose)` + `growth(apply)`（来源 `.assistant`）。
+    private func autoApplyConfirmRevision(
+        tool: String, args: JSONValue, callSeq: Int64
+    ) async throws -> ToolOutcome {
+        let events = try reader.readAll()
+        let evidence: [Int64]
+        if tool == "user_model.propose" {
+            evidence = args.int64Array("evidence")
+        } else if let seq = Self.latestUserSeq(events) {
+            evidence = [seq]
+        } else {
+            evidence = []
+        }
+        if let error = GrowthGate.validateProposal(
+            tool: tool, args: args, evidence: evidence, events: events
+        ) {
+            return Self.revisionOutcome(for: error)
+        }
+        let proposalID = GrowthGate.proposalID(callSeq: callSeq)
+        let proposeEvent = try await writer.appendGrowth(
+            op: "propose", tool: tool, proposalID: proposalID,
+            args: args, evidence: evidence, source: .assistant
+        )
+        try projector.apply(proposeEvent)
+        let applyEvent = try await writer.appendGrowth(
+            op: "apply", tool: tool, proposalID: proposalID,
+            args: args, evidence: evidence, source: .assistant
+        )
+        try projector.apply(applyEvent)
+        let summary = Self.revisionAppliedSummary(tool: tool, args: args)
+        if tool == "prospective.add" {
+            let prospectID = "p_\(applyEvent.seq)"
+            return ToolOutcome(
+                status: .ok,
+                content: "\(summary)（承诺 \(prospectID)）",
+                summary: summary,
+                meta: .object(["prospect_id": .string(prospectID)])
+            )
+        }
+        return ToolOutcome(status: .ok, content: summary, summary: summary)
     }
 
     private func applyConfirmRevision(

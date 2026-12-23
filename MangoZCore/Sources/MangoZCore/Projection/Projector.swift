@@ -958,6 +958,11 @@ public final class Projector: @unchecked Sendable {
                     if let config = LockScreenRunConfig(json: value) {
                         try setMetaLocked("power", config.canonicalText)
                     }
+                case "access":
+                    // M 输入条「访问模式」（普通 / 允许完全访问；非法值忽略、保留旧 meta）
+                    if let config = AccessConfig(json: value) {
+                        try setMetaLocked("access", config.canonicalText)
+                    }
                 case "workspace":
                     if let config = WorkspaceConfig(json: value) {
                         try setMetaLocked("workspace", config.canonicalText)

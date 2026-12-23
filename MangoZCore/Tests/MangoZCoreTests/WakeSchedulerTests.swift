@@ -558,6 +558,92 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(scheduler.ticks.read().first?.decision, .acted)
     }
 
+    /// 允许完全访问模式（`meta.access == full_access`）：醒来回合放开写类工具，且不出审批卡。
+    func testWakeTurnAllowsWriteToolInFullAccessMode() async throws {
+        await wire()
+        clock.set(date(2026, 12, 21, 13, 0))
+        let user = try await appendUser("盯着 CI")
+        clock.set(fixedNow)
+        try await appendProspect(
+            id: "p_fa", dueAt: "2026-12-21T14:30:00.000+08:00", originSeq: user.seq
+        )
+        _ = try await scheduleWake("p_fa", callSeq: 1)
+        try Data("green\n".utf8).write(to: work.appending(path: "ci.txt"))
+        let configEvent = try await writer.appendSystemConfig(
+            key: "access", value: AccessConfig(mode: .fullAccess).json
+        )
+        try projector.apply(configEvent)
+        model.setHandler { _, index in
+            switch index {
+            case 0:
+                return ModelResponse(
+                    text: "", finishReason: "tool_calls",
+                    toolCalls: [Self.toolCall("c_w", "write", .object([
+                        "path": .string("auto.txt"), "content": .string("ok"),
+                    ]))]
+                )
+            case 1:
+                return ModelResponse(
+                    text: "", finishReason: "tool_calls", toolCalls: [self.readCall("c_r")]
+                )
+            default:
+                return ModelResponse(text: "写好了，CI 也绿了。")
+            }
+        }
+
+        clock.set(date(2026, 12, 21, 14, 30))
+        await scheduler.tick()
+
+        XCTAssertEqual(
+            try String(contentsOf: work.appending(path: "auto.txt"), encoding: .utf8), "ok",
+            "完全访问模式下醒来回合写工具照常执行"
+        )
+        let results = try events().filter { $0.type == .toolResult }.map {
+            ToolResultPayload(json: $0.payload)
+        }
+        XCTAssertEqual(results.map(\.tool), ["write", "read"])
+        XCTAssertEqual(results[0].status, .ok, results[0].message ?? "")
+        XCTAssertEqual(results[1].status, .ok)
+        XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty, "完全访问不出审批卡")
+        let assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 1)
+        XCTAssertEqual(AssistantMessagePayload(json: assistants[0].payload).kind, "proactive")
+    }
+
+    /// 允许完全访问模式：wake.schedule 每日 5 次预算溢出也不出审批卡，直接按已批准受理并计入溢出。
+    func testFullAccessWakeScheduleOverflowSkipsCard() async throws {
+        clock.set(date(2026, 12, 21, 13, 0))
+        let user = try await appendUser("盯着 CI")
+        try await appendProspect(
+            id: "p_wa", dueAt: "2026-12-21T14:30:00.000+08:00", originSeq: user.seq
+        )
+        clock.set(fixedNow)
+        for _ in 0..<5 { _ = await meter.tryConsume("self_wake") }
+        let usedBefore = await meter.used("self_wake")
+        XCTAssertEqual(usedBefore, 5)
+        let configEvent = try await writer.appendSystemConfig(
+            key: "access", value: AccessConfig(mode: .fullAccess).json
+        )
+        try projector.apply(configEvent)
+
+        let result = try await executor.execute(
+            callID: "c_ws", tool: "wake.schedule",
+            arguments: .object([
+                "prospective_id": .string("p_wa"),
+                "because": .string("再等等 CI"),
+                "check": .string("看 CI 跑完没有"),
+                "after": .string("10m"),
+            ]),
+            turn: "t_user"
+        )
+        XCTAssertEqual(result.status, .ok, result.message ?? "")
+        XCTAssertNil(result.approvalID)
+        let usedAfter = await meter.used("self_wake")
+        XCTAssertEqual(usedAfter, 6, "溢出计入预算")
+        XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty, "完全访问不出审批卡")
+        XCTAssertEqual(try wakes().filter { $0.status == "armed" }.count, 1)
+    }
+
     // MARK: - 醒来回合再次 wake.schedule（同一前瞻）：旧 wake done、前瞻保持 open
 
     func testWakeTurnRescheduleKeepsProspectOpenAndSupersedesOldWake() async throws {

@@ -565,7 +565,10 @@ public actor AgentRuntime: WakeRunning {
                             thinkingSteps: step, firstTokenMs: latencyProbe.value
                         )
                     }
-                    let allowed = tools.isReadOnly(tool: call.name, arguments: args)
+                    // 醒来回合只读闸：默认只放行 read 档 + wake.schedule；
+                    // 允许完全访问模式（meta.access == full_access）下放开，写 / 外部 / 不可逆照常执行（免卡）。
+                    let allowed = tools.allowsFullAccess()
+                        || tools.isReadOnly(tool: call.name, arguments: args)
                         || call.name == "wake.schedule"
                     let execution: ToolExecution
                     if allowed {
