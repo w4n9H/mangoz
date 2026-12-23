@@ -23,6 +23,10 @@ else
 fi
 export DEVELOPER_DIR="$DEV"
 
+# 单测有按 +08:00 写死的金标准时间戳（开发机时区）；GitHub runner 默认 UTC 会输出 Z 导致 3 例误红。
+# 门禁统一测试时区为 Asia/Shanghai（可用 MANGOZ_GATE_TZ 覆盖），只影响门禁进程环境，不改 App 运行时行为。
+export TZ="${MANGOZ_GATE_TZ:-Asia/Shanghai}"
+
 LOG="${MANGOZ_GATE_LOG:-/tmp/mangoz-gate.log}"
 # 产物留在项目内的隐藏目录 `.build-app/`（Spotlight 不索引隐藏目录；`.metadata_never_index`
 # 对普通目录在近版 macOS 已无效）。门禁验的二进制和手动打开必须是同一个，
