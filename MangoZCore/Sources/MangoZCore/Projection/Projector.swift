@@ -963,6 +963,11 @@ public final class Projector: @unchecked Sendable {
                     if let config = AccessConfig(json: value) {
                         try setMetaLocked("access", config.canonicalText)
                     }
+                case "self":
+                    // 设置层「自我设定」（性别 / 性格标签；非法值忽略、保留旧 meta）
+                    if let config = SelfProfileConfig(json: value) {
+                        try setMetaLocked("self", config.canonicalText)
+                    }
                 case "workspace":
                     if let config = WorkspaceConfig(json: value) {
                         try setMetaLocked("workspace", config.canonicalText)

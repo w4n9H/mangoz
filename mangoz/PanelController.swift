@@ -291,6 +291,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if let edgePanel { return edgePanel }
         let root = AnyView(
             EdgeHandleView(onOpen: { [weak self] in self?.openM() })
+                .environmentObject(model)
                 .padding(.leading, Self.edgeShadowLeft)
                 .padding(.vertical, Self.edgeVerticalInset)
         )

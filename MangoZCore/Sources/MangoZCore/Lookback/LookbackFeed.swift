@@ -89,7 +89,8 @@ public enum LookbackFeed {
         events: [LedgerEvent],
         ticks: [TickRecord],
         now: Date,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        pronoun: String = "她"
     ) -> [FeedDay] {
         let sortedEvents = events.sorted { $0.seq < $1.seq }
 
@@ -111,7 +112,7 @@ public enum LookbackFeed {
             let (day, date) = dayAndDate(of: first, timeZone: timeZone)
             buckets[day, default: []].append(TimedGroup(
                 date: date, rank: 1, minSeq: first.seq, order: 0,
-                group: buildTurnGroup(events: list, timeZone: timeZone)
+                group: buildTurnGroup(events: list, timeZone: timeZone, pronoun: pronoun)
             ))
         }
 
@@ -169,7 +170,7 @@ public enum LookbackFeed {
             if isHiddenStandalone(event) { continue }
             // P7.5：`system(eval shadow)` 归到「影子候选」折叠行，不抢事流
             if isShadowEvent(event) { continue }
-            let headline = eventHeadline(event, priorOnboarding: priorOnboarding)
+            let headline = eventHeadline(event, priorOnboarding: priorOnboarding, pronoun: pronoun)
             let group = FeedGroup(
                 id: "ev-\(event.seq)",
                 kind: .event,
@@ -439,7 +440,11 @@ public enum LookbackFeed {
         )
     }
 
-    private static func buildTurnGroup(events: [LedgerEvent], timeZone: TimeZone) -> FeedGroup {
+    private static func buildTurnGroup(
+        events: [LedgerEvent],
+        timeZone: TimeZone,
+        pronoun: String
+    ) -> FeedGroup {
         let first = events[0]
         let last = events[events.count - 1]
         let rows = events.map { event in
@@ -447,7 +452,7 @@ public enum LookbackFeed {
                 seq: event.seq,
                 timeLabel: eventClock(event.ts, timeZone: timeZone),
                 kind: event.type.rawValue,
-                text: rowText(event),
+                text: rowText(event, pronoun: pronoun),
                 source: event.source.rawValue
             )
         }
@@ -465,11 +470,11 @@ public enum LookbackFeed {
         let toolCount = events.filter { $0.type == .toolResult }.count
         let assistantPart: String
         if let assistantText {
-            assistantPart = "她回 \"\(assistantText)\""
+            assistantPart = "\(pronoun)回 \"\(assistantText)\""
         } else if toolCount > 0 {
-            assistantPart = "她查了 \(toolCount) 步"
+            assistantPart = "\(pronoun)查了 \(toolCount) 步"
         } else {
-            assistantPart = "她还没回"
+            assistantPart = "\(pronoun)还没回"
         }
         return FeedGroup(
             id: "turn-\(first.seq)",
@@ -492,14 +497,14 @@ public enum LookbackFeed {
         return "（空）"
     }
 
-    private static func rowText(_ event: LedgerEvent) -> String {
+    private static func rowText(_ event: LedgerEvent, pronoun: String) -> String {
         switch event.type {
         case .userMessage:
             return "你：\(displayText(UserMessagePayload(json: event.payload)))"
         case .assistantMessage:
             let payload = AssistantMessagePayload(json: event.payload)
             let text = summarized(payload.text)
-            return "她：\(text.isEmpty ? "（空）" : text)"
+            return "\(pronoun)：\(text.isEmpty ? "（空）" : text)"
         case .toolCall:
             return "工具调用 · \(ToolCallPayload(json: event.payload).tool)"
         case .toolResult:
@@ -514,11 +519,15 @@ public enum LookbackFeed {
             let payload = DecisionPayload(json: event.payload)
             return "判定 · \(payload.gate) · \(payload.passed ? "过" : "拦")"
         default:
-            return eventHeadline(event)
+            return eventHeadline(event, pronoun: pronoun)
         }
     }
 
-    private static func eventHeadline(_ event: LedgerEvent, priorOnboarding: Bool = false) -> String {
+    private static func eventHeadline(
+        _ event: LedgerEvent,
+        priorOnboarding: Bool = false,
+        pronoun: String = "她"
+    ) -> String {
         switch event.type {
         case .userMessage:
             return "你 · \(displayText(UserMessagePayload(json: event.payload)))"
@@ -527,11 +536,11 @@ public enum LookbackFeed {
             let text = summarized(payload.text)
             switch payload.kind {
             case "proactive":
-                return "她主动开口 · \(text)"
+                return "\(pronoun)主动开口 · \(text)"
             case "brief":
                 return "清晨简报 · \(text)"
             default:
-                return "她 · \(text)"
+                return "\(pronoun) · \(text)"
             }
         case .prospect:
             let payload = ProspectPayload(json: event.payload)

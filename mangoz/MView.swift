@@ -52,35 +52,33 @@ struct MView: View {
     /// 访问模式选择（普通模式 / 完全访问）：M 输入条底部下拉，写入 `meta.access` 持久化（后续会话沿用）。
     private var accessModePicker: some View {
         let full = model.accessMode == .fullAccess
-        return Menu {
-            ForEach(AccessMode.allCases, id: \.rawValue) { mode in
-                Button {
-                    Task { await model.setAccessMode(mode) }
-                } label: {
-                    if mode == model.accessMode {
-                        Label(mode.menuTitle, systemImage: "checkmark")
-                    } else {
-                        Text(mode.menuTitle)
+        return HStack(spacing: 6) {
+            // 圆点放在 Menu 外：Menu 的 label 会统一套菜单前景色（形状 / SF Symbol 着色都会被吞），
+            // 放在外面才能像头部「● 在的」一样按普通 / 完全访问着色。
+            PulseDot(color: full ? ZTheme.amber : ZTheme.green)
+                .allowsHitTesting(false)
+            Menu {
+                ForEach(AccessMode.allCases, id: \.rawValue) { mode in
+                    Button {
+                        Task { await model.setAccessMode(mode) }
+                    } label: {
+                        if mode == model.accessMode {
+                            Label(mode.menuTitle, systemImage: "checkmark")
+                        } else {
+                            Text(mode.menuTitle)
+                        }
                     }
                 }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(full ? ZTheme.amber : ZTheme.green)
-                    .frame(width: 5, height: 5)
+            } label: {
                 Text(model.accessMode.title)
-                    .font(ZTheme.sans(10, .medium))
-                    .foregroundStyle(full ? ZTheme.amber : ZTheme.muted)
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink)
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .semibold))
-                    .foregroundStyle(ZTheme.muted)
             }
-            .contentShape(Rectangle())
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help(model.accessMode.detail)
         .accessibilityLabel("访问模式：\(model.accessMode.title)")
@@ -229,7 +227,7 @@ struct MView: View {
                     icon: .layers,
                     active: model.narrativeOpen,
                     enabled: true,
-                    help: "她记得的你（叙事层）",
+                    help: "\(model.selfProfile.pronoun)记得的你（叙事层）",
                     action: {
                         let wasOpen = model.narrativeOpen
                         model.toggleNarrative()
@@ -794,7 +792,7 @@ struct MView: View {
                         cardButton("批准", style: .primary) {
                             model.approve(card.id)
                         }
-                        .help("批准后她立刻去做，并回来告诉你")
+                        .help("批准后\(model.selfProfile.pronoun)立刻去做，并回来告诉你")
                         cardButton("拒绝", style: .normal) {
                             model.reject(card.id)
                         }
@@ -841,7 +839,7 @@ struct MView: View {
         return cardShell(border: ZTheme.amber.opacity(0.42), fill: AnyShapeStyle(ZTheme.surface)) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    cardTag(card.requestedAt.isEmpty ? "她想问你" : "她想问你 · \(card.requestedAt)")
+                    cardTag(card.requestedAt.isEmpty ? "\(model.selfProfile.pronoun)想问你" : "\(model.selfProfile.pronoun)想问你 · \(card.requestedAt)")
                     Spacer(minLength: 0)
                 }
                 Text(preview.title)
@@ -1001,7 +999,7 @@ struct MView: View {
 
                 ZStack(alignment: .leading) {
                     if draft.isEmpty {
-                        Text("跟她说点什么…")
+                        Text("跟\(model.selfProfile.pronoun)说点什么…")
                             .font(ZTheme.sans(13))
                             .foregroundStyle(ZTheme.placeholder)
                             .allowsHitTesting(false)
@@ -1023,7 +1021,7 @@ struct MView: View {
                 }
                 .frame(height: 28)
                 .padding(.horizontal, 2)
-                .accessibilityLabel("跟她说点什么")
+                .accessibilityLabel("跟\(model.selfProfile.pronoun)说点什么")
 
                 if model.isWriting {
                     stopButton
@@ -1383,7 +1381,7 @@ struct MView: View {
                $0.id == askID && $0.status == ApprovalStatus.requested.rawValue
            }) {
             HStack(spacing: 6) {
-                Text("回答她的问题 · \(card.preview.title)")
+                Text("回答\(model.selfProfile.pronoun)的问题 · \(card.preview.title)")
                     .font(ZTheme.sans(10.5))
                     .foregroundStyle(ZTheme.amber)
                     .lineLimit(1)

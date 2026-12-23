@@ -57,7 +57,7 @@ struct SView: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("她在这")
+            Text("\(model.selfProfile.pronoun)在这")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
             Spacer(minLength: 8)
@@ -166,7 +166,7 @@ struct SView: View {
             TextField(
                 "",
                 text: $draft,
-                prompt: Text("跟她说一句…").foregroundColor(ZTheme.placeholder)
+                prompt: Text("跟\(model.selfProfile.pronoun)说一句…").foregroundColor(ZTheme.placeholder)
             )
             .textFieldStyle(.plain)
             .font(ZTheme.sans(12))
@@ -175,7 +175,7 @@ struct SView: View {
             .disabled(model.isWriting)
             .onSubmit(submit)
             .padding(.vertical, 4)
-            .accessibilityLabel("跟她说一句")
+            .accessibilityLabel("跟\(model.selfProfile.pronoun)说一句")
 
             Button(action: submit) {
                 Text("↑")

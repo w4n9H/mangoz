@@ -145,7 +145,7 @@ final class NarrativeLayersTests: XCTestCase {
     func testUserModelOpenStateAndCopy() throws {
         let empty = try UserModelBoard.build(projector: try makeProjector([]), timeZone: tz)
         XCTAssertTrue(empty.isEmpty)
-        XCTAssertEqual(UserModelBoard.heading, "她眼中的你")
+        XCTAssertEqual(UserModelBoard.heading(), "她眼中的你")
         XCTAssertEqual(UserModelBoard.subtitle, "核心层 · 带来源 / 置信度")
         XCTAssertEqual(UserModelBoard.emptyNotice, "还没形成关于你的画像")
         XCTAssertEqual(UserModelBoard.footer,

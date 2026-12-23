@@ -83,9 +83,12 @@ public actor ScorecardRunner {
             let feedback = try projector.evalFeedback()
             var built = ScorecardBuilder.compute(
                 events: events, ticks: ticks.read(), feedback: feedback,
-                now: instant, timeZone: timeZone
+                now: instant, timeZone: timeZone,
+                pronoun: SelfProfileConfig.load(projector: projector).pronoun
             )
-            let hits = RedlineGuard.evaluate(built)
+            let hits = RedlineGuard.evaluate(
+                built, pronoun: SelfProfileConfig.load(projector: projector).pronoun
+            )
             built.redlines = hits.map(\.message)
             if !hits.isEmpty {
                 try await applyRedlines(hits, week: weekKey, now: instant)

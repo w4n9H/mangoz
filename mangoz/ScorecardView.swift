@@ -105,7 +105,7 @@ struct ScorecardView: View {
     // MARK: - 五维卡
 
     private func dimensionCard(_ card: Scorecard) -> some View {
-        let hits = RedlineGuard.evaluate(card)
+        let hits = RedlineGuard.evaluate(card, pronoun: model.selfProfile.pronoun)
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(ScorecardDimension.allCases, id: \.self) { dimension in
                 if dimension != ScorecardDimension.allCases.first {
@@ -332,7 +332,7 @@ struct ScorecardView: View {
 
             if auditExpanded {
                 if rows.isEmpty {
-                    Text("这周还没有她的回复可抽检。")
+                    Text("这周还没有\(model.selfProfile.pronoun)的回复可抽检。")
                         .font(ZTheme.mono(9.5))
                         .foregroundStyle(ZTheme.muted)
                 } else {

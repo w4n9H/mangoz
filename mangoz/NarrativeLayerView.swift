@@ -74,7 +74,7 @@ struct NarrativeLayerView: View {
             .accessibilityLabel("返回对话层")
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("她记得的你")
+                Text("\(model.selfProfile.pronoun)记得的你")
                     .font(ZTheme.serif(15, .semibold))
                     .foregroundStyle(ZTheme.ink)
                 Text("Self-Narrative · 第二层 · 可续写 可修订")
@@ -1125,7 +1125,7 @@ struct NarrativeLayerView: View {
                             .foregroundStyle(driftColor(result.status))
                             .frame(width: 12, alignment: .leading)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("\(result.probe) \(result.name)")
+                            Text("\(result.probe) \(DriftProbes.displayName(result.name, pronoun: model.selfProfile.pronoun))")
                                 .font(ZTheme.sans(10.5, .medium))
                                 .foregroundStyle(ZTheme.ink)
                             Text(result.detail)
@@ -1248,12 +1248,12 @@ struct NarrativeLayerView: View {
     private var userModelSection: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 9) {
-                sectionHeader(UserModelBoard.heading, subtitle: UserModelBoard.subtitle)
+                sectionHeader(UserModelBoard.heading(pronoun: model.selfProfile.pronoun), subtitle: UserModelBoard.subtitle)
                 if model.onboardingAnswers != nil {
                     onboardingSummaryCard
                 }
                 if !model.revisionBoard.pending.isEmpty {
-                    sectionHeader("待审修订", subtitle: "她提的改动，你点头才生效")
+                    sectionHeader("待审修订", subtitle: "\(model.selfProfile.pronoun)提的改动，你点头才生效")
                     ForEach(model.revisionBoard.pending, id: \.id) { row in
                         revisionPendingCard(row)
                     }
@@ -1268,7 +1268,7 @@ struct NarrativeLayerView: View {
                 }
                 sectionFooter(UserModelBoard.footer)
                 if !model.questionLedger.isEmpty {
-                    sectionHeader("她问过你的", subtitle: "问过的不重复问；答过就留着")
+                    sectionHeader("\(model.selfProfile.pronoun)问过你的", subtitle: "问过的不重复问；答过就留着")
                     ForEach(Array(model.questionLedger.suffix(5)), id: \.id) { row in
                         questionLedgerRow(row)
                     }

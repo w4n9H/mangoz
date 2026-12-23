@@ -5,7 +5,7 @@ public struct CommitmentCard: Equatable, Sendable {
     public var id: String
     /// 原 kind：`promise | todo | 其它`
     public var kind: String
-    /// 展示标签：`promise` →「她许给你」、`todo` →「你许给自己」、其它原样
+    /// 展示标签：`promise` →「她/他许给你」、`todo` →「你许给自己」、其它原样
     public var kindLabel: String
     public var title: String
     /// 投影状态：`open | done | dropped | expired`
@@ -96,7 +96,11 @@ public struct CommitmentBoard: Equatable, Sendable {
         let events = try projector.events()
         var eventBySeq: [Int64: ProjectedEvent] = [:]
         for event in events { eventBySeq[event.seq] = event }
-        return build(prospects: prospects, wakes: wakes, events: eventBySeq, now: now, timeZone: timeZone)
+        let pronoun = SelfProfileConfig.load(projector: projector).pronoun
+        return build(
+            prospects: prospects, wakes: wakes, events: eventBySeq,
+            now: now, timeZone: timeZone, pronoun: pronoun
+        )
     }
 
     /// 纯函数部分（测试 / 复用）：投影读模型 + 事件行 → 三组卡片。
@@ -105,7 +109,8 @@ public struct CommitmentBoard: Equatable, Sendable {
         wakes: [ProjectedWake],
         events: [Int64: ProjectedEvent],
         now: Date,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        pronoun: String = "她"
     ) -> CommitmentBoard {
         var armedByProspect: [String: [ProjectedWake]] = [:]
         for wake in wakes where wake.status == "armed" {
@@ -129,7 +134,8 @@ public struct CommitmentBoard: Equatable, Sendable {
                 nextWake: nextWake,
                 events: events,
                 now: now,
-                timeZone: timeZone
+                timeZone: timeZone,
+                pronoun: pronoun
             )
             switch prospect.status {
             case "open":
@@ -157,7 +163,8 @@ public struct CommitmentBoard: Equatable, Sendable {
         nextWake: ProjectedWake?,
         events: [Int64: ProjectedEvent],
         now: Date,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        pronoun: String
     ) -> CommitmentCard {
         let dueDate = prospect.dueAt.flatMap(Timestamp.parse)
         let dueLabel = prospect.dueAt.map { raw in
@@ -203,7 +210,7 @@ public struct CommitmentBoard: Equatable, Sendable {
         return CommitmentCard(
             id: prospect.id,
             kind: prospect.kind,
-            kindLabel: kindLabel(prospect.kind),
+            kindLabel: kindLabel(prospect.kind, pronoun: pronoun),
             title: prospect.title,
             status: prospect.status,
             dueAt: prospect.dueAt,
@@ -224,10 +231,10 @@ public struct CommitmentBoard: Equatable, Sendable {
         )
     }
 
-    /// kind 标签：`promise` →「她许给你」、`todo` →「你许给自己」、其它原样。
-    public static func kindLabel(_ kind: String) -> String {
+    /// kind 标签：`promise` →「她/他许给你」、`todo` →「你许给自己」、其它原样。
+    public static func kindLabel(_ kind: String, pronoun: String = "她") -> String {
         switch kind {
-        case "promise": return "她许给你"
+        case "promise": return "\(pronoun)许给你"
         case "todo": return "你许给自己"
         default: return kind
         }

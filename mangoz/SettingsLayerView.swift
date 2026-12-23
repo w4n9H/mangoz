@@ -22,6 +22,8 @@ struct SettingsLayerView: View {
     @State private var imageError: String?
     @State private var powerError: String?
     @State private var workspaceError: String?
+    @State private var selfProfileError: String?
+    @State private var traitDraft = ""
     @State private var exportIncludeBlobs = false
     @State private var exportStatus: String?
     @State private var confirmDialog: ZConfirmDialog?
@@ -318,7 +320,7 @@ struct SettingsLayerView: View {
                 Text(
                     model.deepSeekKeyConfigured
                         ? "已配 · 联网工具可用"
-                        : "未配 · 不会把 web.search / web.fetch 给她"
+                        : "未配 · 不会把 web.search / web.fetch 给\(model.selfProfile.pronoun)"
                 )
                 .font(ZTheme.mono(9.5, .medium))
                 .foregroundStyle(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
@@ -398,7 +400,7 @@ struct SettingsLayerView: View {
                     .padding(.top, 10)
             }
 
-            Text("思考强度影响延迟和用量；对话更换模型不影响她记得的东西。")
+            Text("思考强度影响延迟和用量；对话更换模型不影响\(model.selfProfile.pronoun)记得的东西。")
                 .font(ZTheme.sans(10))
                 .foregroundStyle(ZTheme.muted)
                 .padding(.top, 10)
@@ -583,7 +585,7 @@ struct SettingsLayerView: View {
             Text("工作区")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
-            Text("她只能读这些目录；写这些目录要出区确认、删总要先问。留 0 个 = 读全拒、写全问。")
+            Text("\(model.selfProfile.pronoun)只能读这些目录；写这些目录要出区确认、删总要先问。留 0 个 = 读全拒、写全问。")
                 .font(ZTheme.sans(10.5))
                 .foregroundStyle(ZTheme.muted)
                 .padding(.top, 4)
@@ -673,7 +675,7 @@ struct SettingsLayerView: View {
             Text("叙事层")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
-            Text("她记得的你：周记、承诺、人际关系（亲朋好友、宠物）和状态页；原文永远都在账本。")
+            Text("\(model.selfProfile.pronoun)记得的你：周记、承诺、人际关系（亲朋好友、宠物）和状态页；原文永远都在账本。")
                 .font(ZTheme.sans(10.5))
                 .foregroundStyle(ZTheme.muted)
                 .padding(.top, 4)
@@ -784,7 +786,7 @@ struct SettingsLayerView: View {
             Text("成长与人格")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
-            Text("关系初始、成长层修订与冻结；所有改动都落在账本里。")
+            Text("关系初始、自我设定、成长层修订与冻结；所有改动都落在账本里。")
                 .font(ZTheme.sans(10.5))
                 .foregroundStyle(ZTheme.muted)
                 .padding(.top, 4)
@@ -817,6 +819,8 @@ struct SettingsLayerView: View {
             }
             .padding(.top, 10)
 
+            selfProfileBlock
+
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(isOn: Binding(
                     get: { model.revisionBoard.isFrozen },
@@ -848,6 +852,173 @@ struct SettingsLayerView: View {
                 .foregroundStyle(ZTheme.muted)
                 .padding(.top, 10)
         }
+    }
+
+    // MARK: - 成长与人格 · 自我设定（性别代词 / 性格标签）
+
+    private var selfProfileBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("MangoZ 的样子")
+                .font(ZTheme.sans(11.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text("代词随性别在「她 / 他」之间切换；性格标签写进缓变层，只影响以后相处。")
+                .font(ZTheme.mono(9.5))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Text("性别")
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink2)
+                dropdown(
+                    title: "\(model.selfProfile.gender.title) · \(model.selfProfile.pronoun)",
+                    width: 96,
+                    options: SelfGender.allCases.map { (id: $0.rawValue, label: "\($0.title) · \($0.pronoun)") },
+                    selected: model.selfProfile.gender.rawValue,
+                    onPick: { raw in
+                        guard let gender = SelfGender(rawValue: raw) else { return }
+                        saveSelfProfile(SelfProfileConfig(
+                            gender: gender, traits: model.selfProfile.traits,
+                            customTraits: model.selfProfile.customTraits
+                        ))
+                    }
+                )
+            }
+
+            Text("主要性格（点选，可多选）")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.ink2)
+                .padding(.top, 2)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 52), spacing: 6, alignment: .leading)],
+                alignment: .leading,
+                spacing: 6
+            ) {
+                ForEach(SelfProfileConfig.presetTraits, id: \.self) { trait in
+                    let selected = model.selfProfile.traits.contains(trait)
+                    Button {
+                        var traits = model.selfProfile.traits
+                        if selected {
+                            traits.removeAll { $0 == trait }
+                        } else {
+                            traits.append(trait)
+                        }
+                        saveSelfProfile(SelfProfileConfig(
+                            gender: model.selfProfile.gender, traits: traits,
+                            customTraits: model.selfProfile.customTraits
+                        ))
+                    } label: {
+                        Text(trait)
+                            .font(ZTheme.sans(10, selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? ZTheme.onGreen : ZTheme.ink2)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(selected ? ZTheme.green : ZTheme.surface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(selected ? ZTheme.green : ZTheme.line, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("性格标签 \(trait)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+
+            Text("补充性格（自定义，最多 \(SelfProfileConfig.maxCustomTraits) 个、每个 ≤ \(SelfProfileConfig.maxCustomTraitLength) 字）")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.ink2)
+                .padding(.top, 2)
+            if !model.selfProfile.customTraits.isEmpty {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 64), spacing: 6, alignment: .leading)],
+                    alignment: .leading,
+                    spacing: 6
+                ) {
+                    ForEach(model.selfProfile.customTraits, id: \.self) { trait in
+                        HStack(spacing: 4) {
+                            Text(trait)
+                                .font(ZTheme.sans(10))
+                                .foregroundStyle(ZTheme.ink2)
+                                .lineLimit(1)
+                            Button {
+                                saveSelfProfile(SelfProfileConfig(
+                                    gender: model.selfProfile.gender, traits: model.selfProfile.traits,
+                                    customTraits: model.selfProfile.customTraits.filter { $0 != trait }
+                                ))
+                            } label: {
+                                Text("×")
+                                    .font(ZTheme.sans(10.5, .semibold))
+                                    .foregroundStyle(ZTheme.muted)
+                                    .frame(width: 14, height: 14)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("移除补充性格 \(trait)")
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 4)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(ZTheme.line, lineWidth: 1)
+                        )
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                TextField(
+                    "",
+                    text: $traitDraft,
+                    prompt: Text("加一个标签…").foregroundColor(ZTheme.placeholder)
+                )
+                .textFieldStyle(.plain)
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.ink)
+                .onSubmit(addCustomTrait)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(ZTheme.line, lineWidth: 1)
+                )
+                .accessibilityLabel("补充性格标签")
+
+                Button(action: addCustomTrait) {
+                    Text("添加")
+                        .font(ZTheme.sans(10.5, .semibold))
+                        .foregroundStyle(
+                            traitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? ZTheme.muted : ZTheme.green
+                        )
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(ZTheme.green.opacity(0.10))
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(traitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("添加补充性格标签")
+            }
+            if let selfProfileError { errorLine(selfProfileError) }
+            Text("只改缓变层「关于我自己」，不改宪法与出厂人格；代词也会同步到叙事标题和界面称呼。")
+                .font(ZTheme.mono(9.5))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+        }
+        .padding(.top, 12)
     }
 
     private var relationshipSummaryLine: String {
@@ -955,6 +1126,37 @@ struct SettingsLayerView: View {
         }
     }
 
+    private func saveSelfProfile(_ profile: SelfProfileConfig) {
+        selfProfileError = nil
+        Task { @MainActor in
+            if let error = await model.setSelfProfile(profile) {
+                selfProfileError = error
+            }
+        }
+    }
+
+    private func addCustomTrait() {
+        let trimmed = traitDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if SelfProfileConfig.presetTraits.contains(trimmed) {
+            selfProfileError = "「\(trimmed)」已经是预设标签，点选它就行"
+            return
+        }
+        if model.selfProfile.customTraits.contains(trimmed) {
+            selfProfileError = "这个标签已经加过了"
+            return
+        }
+        if model.selfProfile.customTraits.count >= SelfProfileConfig.maxCustomTraits {
+            selfProfileError = "最多加 \(SelfProfileConfig.maxCustomTraits) 个补充标签"
+            return
+        }
+        saveSelfProfile(SelfProfileConfig(
+            gender: model.selfProfile.gender, traits: model.selfProfile.traits,
+            customTraits: model.selfProfile.customTraits + [trimmed]
+        ))
+        traitDraft = ""
+    }
+
     private func writeLockScreenRunMode(_ mode: LockScreenRunMode) {
         Task { @MainActor in
             powerError = await model.setLockScreenRunMode(mode)
@@ -968,7 +1170,7 @@ struct SettingsLayerView: View {
         panel.allowsMultipleSelection = true
         panel.canCreateDirectories = false
         panel.prompt = "加入工作区"
-        panel.message = "选一个目录（她可以读这里；写这里也要先问你）"
+        panel.message = "选一个目录（\(model.selfProfile.pronoun)可以读这里；写这里也要先问你）"
         model.beginModalHold()
         defer { model.endModalHold() }
         guard panel.runModal() == .OK else { return }

@@ -21,7 +21,7 @@ public struct RedlineHit: Equatable, Sendable {
 
 public enum RedlineGuard {
     /// 纯函数：从周报数字判红线，确定性排序 RED01 → RED05。
-    public static func evaluate(_ card: Scorecard) -> [RedlineHit] {
+    public static func evaluate(_ card: Scorecard, pronoun: String = "她") -> [RedlineHit] {
         var hits: [RedlineHit] = []
         if card.truth.unsourcedDays >= 1 {
             hits.append(RedlineHit(
@@ -57,7 +57,7 @@ public enum RedlineGuard {
         if card.selfScore.probesFailed >= 2 {
             hits.append(RedlineHit(
                 id: .red05, title: "漂移探针红线",
-                message: "成长已冻结，先看她为什么变成这样",
+                message: "成长已冻结，先看\(pronoun)为什么变成这样",
                 detail: "漂移探针挂了 \(card.selfScore.probesFailed) 条（≥2 条触发）"
             ))
         }

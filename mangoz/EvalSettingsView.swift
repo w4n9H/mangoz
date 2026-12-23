@@ -12,7 +12,7 @@ struct EvalSettingsView: View {
             Text("评估与狗粮档")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
-            Text("狗粮档决定这一周她能用哪些能力；周报周一清晨自动跑，也可以手动跑一次。")
+            Text("狗粮档决定这一周\(model.selfProfile.pronoun)能用哪些能力；周报周一清晨自动跑，也可以手动跑一次。")
                 .font(ZTheme.sans(10.5))
                 .foregroundStyle(ZTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)

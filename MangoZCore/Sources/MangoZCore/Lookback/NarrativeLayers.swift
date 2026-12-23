@@ -1,7 +1,7 @@
 import Foundation
 import MangoZKit
 
-// MARK: - 用户模型（「她眼中的你」）
+// MARK: - 用户模型（「她/他眼中的你」）
 
 /// 用户模型卡一行（P5.8 §9.1）：active `facts(about: "self")` + 派生标签；
 /// 置信度 / 有效期都由现有 `weight` / `origin` 推导，不加 schema 字段、不迁移。
@@ -53,10 +53,15 @@ public struct UserModelFactRow: Equatable, Sendable {
 
 /// 用户模型读模型（P5.8 §9.1）：`facts(about: "self")` active 行，按 `source_seq DESC, observed_at DESC, id ASC`。
 public struct UserModelBoard: Equatable, Sendable {
-    public static let heading = "她眼中的你"
+    public static let defaultHeading = "她眼中的你"
     public static let subtitle = "核心层 · 带来源 / 置信度"
     public static let emptyNotice = "还没形成关于你的画像"
     public static let footer = "每条都带来源、置信度、有效期；改的是叙事投影，原始档案只追加。"
+
+    /// 标题随自我设定的代词（默认「她」）：`她/他眼中的你`。
+    public static func heading(pronoun: String = "她") -> String {
+        "\(pronoun)眼中的你"
+    }
 
     public var facts: [UserModelFactRow]
 

@@ -105,8 +105,9 @@ public struct ModelWakeJudge: WakeJudging {
     }
 
     public func judgeConnector(_ event: ConnectorEvent) async -> ConnectorVerdict? {
+        let pronoun = SelfProfileConfig.load(projector: projector).pronoun
         let system = """
-        你是她的心跳预筛。判断这条连接器事件是否「出现了她不知道、她会关心的新东西」。
+        你是\(pronoun)的心跳预筛。判断这条连接器事件是否「出现了\(pronoun)不知道、\(pronoun)会关心的新东西」。
         只回一个 JSON 对象，不要解释：{"relevant": true|false, "why": "一句短因"}
         """
         let eventJSON: JSONValue = .object([
@@ -122,9 +123,10 @@ public struct ModelWakeJudge: WakeJudging {
     }
 
     public func judgeHeartbeat(_ candidates: [HeartbeatCandidate]) async -> HeartbeatVerdict? {
+        let pronoun = SelfProfileConfig.load(projector: projector).pronoun
         let system = """
-        你是她的心跳预筛。看这些候选：到期/逾期前瞻、挂着的卡、待办。
-        判断其中是否有「真的有事、值得她醒一次检查」的项。
+        你是\(pronoun)的心跳预筛。看这些候选：到期/逾期前瞻、挂着的卡、待办。
+        判断其中是否有「真的有事、值得\(pronoun)醒一次检查」的项。
         只回一个 JSON 对象，不要解释：
         {"matter": true|false, "items": [{"ref_seq": 数字, "why": "一句短因"}]}
         """

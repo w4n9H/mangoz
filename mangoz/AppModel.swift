@@ -237,6 +237,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var lockScreenRunMode: LockScreenRunMode = .keepAwake
     /// M 输入条「访问模式」（`meta.access`，缺省普通模式；允许完全访问持久化免确认卡 + 醒来回合放开）
     @Published private(set) var accessMode: AccessMode = .normal
+
+    /// 设置层「自我设定」（性别代词 / 性格标签；存 `meta.self`，只进缓变层与界面文案）
+    @Published private(set) var selfProfile: SelfProfileConfig = SelfProfileConfig()
     /// P3.7：DeepSeek key 是否已配（只看钥匙串有无，不校验）
     @Published private(set) var deepSeekKeyConfigured = false
     /// P3.7：S「去看」→ 打开 M 并滚到这张卡
@@ -1284,6 +1287,30 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 设置层改「自我设定」（性别 / 性格标签）：乐观更新 → 追加 `system(config, key:"self")` → 折库；失败回滚。
+    /// 代词 / 性格下一刻起进画像（`## 关于我自己`）与界面文案；不动宪法和出厂人格。
+    func setSelfProfile(_ profile: SelfProfileConfig) async -> String? {
+        let next = SelfProfileConfig(
+            gender: profile.gender, traits: profile.traits, customTraits: profile.customTraits
+        )
+        guard next != selfProfile else { return nil }
+        guard let session else { return "还没准备好，稍后再试" }
+        let previous = selfProfile
+        selfProfile = next
+        do {
+            let event = try await session.writer.appendSystemConfig(key: "self", value: next.json)
+            try session.projector.apply(event)
+            selfProfile = SelfProfileConfig.load(projector: session.projector)
+            if narrativeOpen { refreshNarrative(events: feedEvents) }
+            return nil
+        } catch {
+            if selfProfile == next { selfProfile = previous }
+            if narrativeOpen { refreshNarrative(events: feedEvents) }
+            NSLog("MangoZ save self profile failed: \(error)")
+            return "没存上：\(Self.shortReason(error))"
+        }
+    }
+
     /// 设置窗改「工作区」根列表：乐观更新 → 追加 `system(config, key:"workspace")` → 折库；失败回滚。
     /// 允许 0 个根（读全 denied、写全确认）。
     func setWorkspaceRoots(_ roots: [URL]) async -> String? {
@@ -1373,6 +1400,7 @@ final class AppModel: ObservableObject {
         workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
         lockScreenRunMode = LockScreenRunConfig.load(projector: session.projector).mode
         accessMode = AccessConfig.load(projector: session.projector).mode
+        selfProfile = SelfProfileConfig.load(projector: session.projector)
         wakeLoop?.applyLockScreenRunMode(lockScreenRunMode)
         let rows = (try? session.projector.messages()) ?? []
         messages = rows
@@ -1482,8 +1510,11 @@ final class AppModel: ObservableObject {
         let now = clock?.now() ?? Date()
         let events = events ?? feedEvents
         let ticks = TickLedger(root: session.root).read()
+        let selfProfile = SelfProfileConfig.load(projector: session.projector)
+        if self.selfProfile != selfProfile { self.selfProfile = selfProfile }
         let days = LookbackFeed.build(
-            events: events, ticks: ticks, now: now, timeZone: .current
+            events: events, ticks: ticks, now: now, timeZone: .current,
+            pronoun: selfProfile.pronoun
         )
         // 只有内容真变了才发布：tick / 投影刷新频繁，等值重赋会让叙事层整页重算
         if narrativeDays != days { narrativeDays = days }
@@ -2118,9 +2149,11 @@ final class AppModel: ObservableObject {
     /// 不调真实计算，写一份假 Scorecard + 对应红线动作，只走渲染与动作。
     private func runDebugFakeScorecard(_ kind: String, session: AppSession, now: Date) async {
         let stage = effectiveStage()
-        let card = Self.makeDebugScorecard(kind: kind, stage: stage, now: now)
+        let card = Self.makeDebugScorecard(
+            kind: kind, stage: stage, now: now, pronoun: selfProfile.pronoun
+        )
         do {
-            let hits = RedlineGuard.evaluate(card)
+            let hits = RedlineGuard.evaluate(card, pronoun: selfProfile.pronoun)
             if !hits.isEmpty {
                 try await applyDebugRedlines(hits, week: card.week, now: now, session: session)
             }
@@ -2188,7 +2221,7 @@ final class AppModel: ObservableObject {
     }
 
     private static func makeDebugScorecard(
-        kind: String, stage: DogfoodProfile, now: Date
+        kind: String, stage: DogfoodProfile, now: Date, pronoun: String
     ) -> Scorecard {
         let window = ISOWeek.previousWeekWindow(containing: now, timeZone: .current)
         let weekKey = ISOWeek.key(for: window.start, timeZone: .current)
@@ -2258,10 +2291,10 @@ final class AppModel: ObservableObject {
                 generatedAt: Timestamp.string(from: now)
             )
         }
-        let hits = RedlineGuard.evaluate(card)
+        let hits = RedlineGuard.evaluate(card, pronoun: pronoun)
         card.redlines = hits.map(\.message)
-        card.anomalies = ScorecardRender.anomalies(card, hits: hits)
-        card.oneChange = ScorecardRender.oneChange(for: hits, card: card)
+        card.anomalies = ScorecardRender.anomalies(card, hits: hits, pronoun: pronoun)
+        card.oneChange = ScorecardRender.oneChange(for: hits, card: card, pronoun: pronoun)
         return card
     }
     #endif

@@ -84,7 +84,9 @@ public enum ScorecardRender {
 
     // MARK: 异常 / 学到的事 / 唯一改动
 
-    public static func anomalies(_ card: Scorecard, hits: [RedlineHit]) -> [String] {
+    public static func anomalies(
+        _ card: Scorecard, hits: [RedlineHit], pronoun: String = "她"
+    ) -> [String] {
         var items: [String] = []
         for hit in hits {
             items.append("\(hit.title)：\(hit.message)")
@@ -92,19 +94,21 @@ public enum ScorecardRender {
         for dimension in [ScorecardDimension.truth, .voice, .hands, .selfScore, .cost] {
             let c = color(dimension, card: card)
             if c == .red || c == .yellow {
-                let reason = issue(dimension, card: card)
+                let reason = issue(dimension, card: card, pronoun: pronoun)
                 if !reason.isEmpty { items.append(reason) }
             }
         }
         return Array(items.prefix(max(0, card.thresholds.maxAnomalies)))
     }
 
-    private static func issue(_ dimension: ScorecardDimension, card: Scorecard) -> String {
+    private static func issue(
+        _ dimension: ScorecardDimension, card: Scorecard, pronoun: String
+    ) -> String {
         let c = color(dimension, card: card)
         switch dimension {
         case .truth:
             if card.truth.unsourcedClaims > 0 {
-                return "她 \(card.truth.unsourcedClaims) 次把「你说过」和「她查到」混着说（跨 \(card.truth.unsourcedDays) 天）"
+                return "\(pronoun) \(card.truth.unsourcedClaims) 次把「你说过」和「\(pronoun)查到」混着说（跨 \(card.truth.unsourcedDays) 天）"
             }
         case .voice:
             if card.voice.muteCount >= 3 { return "这周被静音 \(card.voice.muteCount) 次" }
@@ -161,7 +165,9 @@ public enum ScorecardRender {
         return text.count > 60 ? String(text.prefix(60)) + "…" : text
     }
 
-    public static func oneChange(for hits: [RedlineHit], card: Scorecard) -> String {
+    public static func oneChange(
+        for hits: [RedlineHit], card: Scorecard, pronoun: String = "她"
+    ) -> String {
         if let hit = hits.first {
             switch hit.id {
             case .red01: return "下周先不主动开口，把无源陈述清零"
@@ -173,7 +179,7 @@ public enum ScorecardRender {
         }
         for dimension in [ScorecardDimension.truth, .voice, .hands, .selfScore, .cost] {
             if color(dimension, card: card) == .yellow || color(dimension, card: card) == .red {
-                let issue = issue(dimension, card: card)
+                let issue = issue(dimension, card: card, pronoun: pronoun)
                 if !issue.isEmpty { return "先把「\(dimension.title)」修好：\(issue)" }
             }
         }

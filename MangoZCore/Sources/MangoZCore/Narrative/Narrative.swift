@@ -43,6 +43,9 @@ public struct Narrative: Sendable {
         let procedureLines = procedures.map(Self.renderProcedure)
 
         var sections: [(title: String, lines: [String])] = []
+        if let selfProfile = SelfProfileConfig.configured(projector: projector) {
+            sections.append(("关于我自己", Self.renderSelf(selfProfile)))
+        }
         if let onboarding {
             sections.append(("关系初始", Self.renderRelationInitial(onboarding)))
         }
@@ -157,6 +160,25 @@ public struct Narrative: Sendable {
     }
 
     // MARK: - 渲染
+
+    /// 自我设定（设置层「成长与人格 · 自我设定」）：性别 → 代词、主要性格、补充性格。
+    /// 只在用户显式保存过 `meta.self` 时渲染，未配置时画像与旧版逐字一致。
+    static func renderSelf(_ profile: SelfProfileConfig) -> [String] {
+        var lines: [String] = []
+        let pronoun = profile.pronoun
+        var genderLine = "- 性别：\(profile.gender.title) · 代词：\(pronoun)"
+        if pronoun != "她" {
+            genderLine += "（前文里的「她」一律读作「\(pronoun)」）"
+        }
+        lines.append(genderLine)
+        if !profile.traits.isEmpty {
+            lines.append("- 主要性格：\(profile.traits.joined(separator: "、"))")
+        }
+        if !profile.customTraits.isEmpty {
+            lines.append("- 补充性格：\(profile.customTraits.joined(separator: "、"))")
+        }
+        return lines
+    }
 
     /// 关系初始（P6 §4.4 / 7 题版）：文本跳过 / 空不渲染；选项、静默时段与主动程度总是渲染实际生效值。
     /// 旧字段 `avoid` / `ritual` 仅兼容解码，不再渲染。

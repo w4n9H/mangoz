@@ -278,7 +278,8 @@ public actor AgentRuntime: WakeRunning {
             input: "", channel: request.channel, history: prior, profile: profile,
             recalled: [], image: nil, now: now, tools: toolsContext,
             recent: history.recent, cards: history.cards,
-            wake: request.injection
+            wake: request.injection,
+            pronoun: SelfProfileConfig.load(projector: projector).pronoun
         )
         let snapshotEvent = try await writer.appendContextSnapshot(
             hash: context.hash, systemVersion: context.systemVersion,
@@ -410,7 +411,8 @@ public actor AgentRuntime: WakeRunning {
             input: text, channel: channel, history: prior,
             profile: profile, recalled: recalled, image: blobRef, now: now,
             tools: toolsContext, recent: history.recent, cards: history.cards,
-            answeredAsk: answeredAsk
+            answeredAsk: answeredAsk,
+            pronoun: SelfProfileConfig.load(projector: projector).pronoun
         )
 
         // 4. 发请求前写 context_snapshot，全文进 snapshots/<hash16>.json.gz（快照仍是回合起点那份）
@@ -739,7 +741,8 @@ public actor AgentRuntime: WakeRunning {
             input: "（已批准：\(approval.preview.title)）",
             channel: "s", history: prior, profile: profile,
             recalled: [], image: nil, now: now,
-            tools: toolsContext, recent: history.recent, cards: history.cards
+            tools: toolsContext, recent: history.recent, cards: history.cards,
+            pronoun: SelfProfileConfig.load(projector: projector).pronoun
         )
         let snapshotEvent = try await writer.appendContextSnapshot(
             hash: context.hash,

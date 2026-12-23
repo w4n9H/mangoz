@@ -4,6 +4,7 @@ import Foundation
 /// 右缘窄标签（展开 M 的第二个入口，对齐原型 `.edge-handle`）：42 pt 宽，垂直居中贴屏幕右缘。
 /// P1 无「等你确认」角标（恒空）；悬停 450 ms 滑出放 P7。
 struct EdgeHandleView: View {
+    @EnvironmentObject private var model: AppModel
     let onOpen: () -> Void
     @State private var hovered = false
 
@@ -25,7 +26,7 @@ struct EdgeHandleView: View {
                         .offset(x: 1.5, y: 1.5)
                 }
                 VStack(spacing: 1.6) {
-                    ForEach(["她", "在", "这"], id: \.self) { character in
+                    ForEach([model.selfProfile.pronoun, "在", "这"], id: \.self) { character in
                         Text(character)
                             .font(ZTheme.sans(10))
                             .foregroundStyle(ZTheme.muted)

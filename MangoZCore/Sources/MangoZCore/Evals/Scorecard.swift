@@ -403,7 +403,8 @@ public enum ScorecardBuilder {
         ticks: [TickRecord],
         feedback: [EvalFeedback],
         now: Date,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        pronoun: String = "她"
     ) -> Scorecard {
         let window = ISOWeek.previousWeekWindow(containing: now, timeZone: timeZone)
         let weekKey = week ?? ISOWeek.key(for: window.start, timeZone: timeZone)
@@ -552,11 +553,11 @@ public enum ScorecardBuilder {
             userTurns: weekEvents.filter { $0.type == .userMessage }.count,
             nightDisturbances: nightDisturbances
         )
-        let hits = RedlineGuard.evaluate(card)
+        let hits = RedlineGuard.evaluate(card, pronoun: pronoun)
         card.redlines = hits.map(\.message)
-        card.anomalies = ScorecardRender.anomalies(card, hits: hits)
+        card.anomalies = ScorecardRender.anomalies(card, hits: hits, pronoun: pronoun)
         card.learned = ScorecardRender.learned(weekEvents: weekEvents)
-        card.oneChange = ScorecardRender.oneChange(for: hits, card: card)
+        card.oneChange = ScorecardRender.oneChange(for: hits, card: card, pronoun: pronoun)
         return card
     }
 

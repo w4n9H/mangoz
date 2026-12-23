@@ -124,7 +124,8 @@ public struct ContextAssembler: Sendable {
         recent: [RecentToolResult] = [],
         cards: [OpenCardSummary] = [],
         answeredAsk: AnsweredAsk? = nil,
-        wake: WakeInjection? = nil
+        wake: WakeInjection? = nil,
+        pronoun: String = "她"
     ) -> TurnContext {
         let recentTurns = Self.recentHistory(history, maxTurns: maxTurns)
         let historyMessages = recentTurns.map { message in
@@ -135,7 +136,7 @@ public struct ContextAssembler: Sendable {
             )
         }
         let moment = Timestamp.minuteString(from: now, timeZone: timeZone)
-        let recallBlock = Self.recallBlock(recalled)
+        let recallBlock = Self.recallBlock(recalled, pronoun: pronoun)
         let toolsBlock = tools?.conventions ?? ""
         let recentBlock = Self.recentBlock(recent)
         let cardsBlock = Self.cardsBlock(cards)
@@ -210,18 +211,18 @@ public struct ContextAssembler: Sendable {
     public static let recallHeader = "【想起的事】"
 
     /// 0 命中返回空串（整段【想起的事】不出现，不是留空标题）。
-    public static func recallBlock(_ hits: [RecallHit]) -> String {
+    public static func recallBlock(_ hits: [RecallHit], pronoun: String = "她") -> String {
         guard !hits.isEmpty else { return "" }
-        return ([recallHeader] + hits.map(recallLine)).joined(separator: "\n")
+        return ([recallHeader] + hits.map { recallLine($0, pronoun: pronoun) }).joined(separator: "\n")
     }
 
-    public static func recallLine(_ hit: RecallHit) -> String {
+    public static func recallLine(_ hit: RecallHit, pronoun: String = "她") -> String {
         let label: String
         switch hit.origin {
         case .userSaid: label = "你说过"
         case .toolOutput: label = "查到"
         case .inference: label = "推断"
-        case .assistantSaid: label = "她之前说过 ⚠︎非证据"
+        case .assistantSaid: label = "\(pronoun)之前说过 ⚠︎非证据"
         case .episode: label = "摘要"
         case .procedure: label = "做法"
         }

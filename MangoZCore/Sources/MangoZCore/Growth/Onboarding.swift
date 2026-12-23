@@ -343,7 +343,7 @@ public enum OnboardingFlow {
             kind: .singleLine(maxLength: OnboardingAnswers.maxNameLength), skipFields: ["name"]
         ),
         OnboardingQuestion(
-            id: "focus", title: "你现在主要在忙什么？", hint: "帮她把 code / data / life 的召回域分开",
+            id: "focus", title: "你现在主要在忙什么？", hint: "帮我把 code / data / life 的召回域分开",
             kind: .singleLine(maxLength: OnboardingAnswers.maxFocusLength), skipFields: ["focus"]
         ),
         OnboardingQuestion(

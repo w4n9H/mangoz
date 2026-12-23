@@ -289,7 +289,7 @@ struct ConnectorSettingsView: View {
         let extra = manifest.id == "mail" ? "\n会同时删掉钥匙串里的邮箱授权码。" : ""
         dialog = ZConfirmDialog(
             title: "断开\(manifest.name)？",
-            message: "断开后她不能再读你的\(object)，账本只多一条 revoke 记录。\(extra)",
+            message: "断开后\(model.selfProfile.pronoun)不能再读你的\(object)，账本只多一条 revoke 记录。\(extra)",
             confirmTitle: "断开",
             destructive: true,
             action: {

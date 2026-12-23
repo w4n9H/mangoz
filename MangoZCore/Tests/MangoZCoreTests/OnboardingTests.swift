@@ -67,7 +67,7 @@ final class OnboardingTests: XCTestCase {
         ])
         XCTAssertEqual(questions.map(\.hint), [
             "叫你名字，还是随便一点",
-            "帮她把 code / data / life 的召回域分开",
+            "帮我把 code / data / life 的召回域分开",
             "直接影响我先给答案、先问清楚，还是先听你说",
             "能一句说清就一句，还是想听我展开",
             "利落的搭档、有点温度的朋友，还是看场合切换",
