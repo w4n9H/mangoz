@@ -2,10 +2,6 @@ name: Release
 
 # 推 tag → 门禁（Core 单测 + Debug 构建）→ xcodebuild 编出**未签名** Release .app
 # → 断言架构 / bundle id / 版本 / 图标 → 打 zip → 发 GitHub Release。
-#
-# 宿主用 macos-15-intel（GA 的 Intel 池），交叉编出 arm64 产物：arm64 的 macos-15
-# hosted runner 属 public preview（3 核 / 7GB），实测连续多次排队 15 分钟仍
-# "not acquired by Runner" —— 宿主架构不参与交付，产物架构由 ARCHS=arm64 与 lipo 断言保证。
 # 手动 workflow_dispatch 只跑门禁与构建，不发版（填了 version 才校验版本一致性）。
 #
 # 产物故意未签名：GitHub macOS runner 拿不到 Apple 开发者证书。构建显式关签名后
@@ -37,7 +33,7 @@ env:
 jobs:
   build:
     name: build (arm64)
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -56,14 +52,13 @@ jobs:
           major="$("$dev/usr/bin/xcodebuild" -version | awk 'NR==1{split($2,a,"."); print a[1]}')"
           [[ "$major" =~ ^[0-9]+$ && "$major" -ge 16 ]] || { echo "::error::需要 Xcode 16+ (objectVersion 77), 实际 major='$major'"; exit 1; }
 
-      # 宿主是 Intel x86_64（GA 池）；产物必须是 arm64，由后文 ARCHS=arm64 与 lipo 断言保证。
-      # 这里只打印宿主架构，并确认标签语义没有漂成非 macOS 架构。
-      - name: 记录 runner 架构
+      # runner 架构标签语义会漂；一旦漂了产物名会标错架构，只有下载者会发现。
+      - name: 核对 runner 架构
         run: |
           set -euo pipefail
           actual="$(uname -m)"
-          echo "uname -m=$actual 期望=x86_64（arm64 宿主亦可，产物统一交叉编为 arm64）"
-          [[ "$actual" == "x86_64" || "$actual" == "arm64" ]] || { echo "::error::runner 架构异常 ($actual)"; exit 1; }
+          echo "uname -m=$actual 期望=arm64"
+          [[ "$actual" == "arm64" ]] || { echo "::error::runner 架构不是 arm64 ($actual)"; exit 1; }
 
       # 版本号: tag push 取 tag 里的号; 手动触发取输入 (可空)。
       - name: 确定版本号
@@ -118,7 +113,6 @@ jobs:
             -project "$PROJECT" \
             -scheme mangoz \
             -configuration Release \
-            -destination 'generic/platform=macOS' \
             -derivedDataPath "$dd" \
             -IDEPackageSupportDisableManifestSandbox=YES \
             ARCHS="arm64" \

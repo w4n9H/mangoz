@@ -21,7 +21,7 @@ open .build-app/Build/Products/Debug/mangoz.app
 
 - **正式版**：显示名 `MangoZ`、bundle id `moofs.mangoz`、版本号 `MARKETING_VERSION = 0.1.0`（Debug 用 `MangoZ Dev` / `moofs.mangoz.dev` 隔离）。
 - **图标**：源图 `icon_work/AppIcon.png` 由 `icon_work/draw_icon.py` 程序化生成（MiniMax 品牌渐变 `#FF3763 → #FF7038` + 奶油白芒果，候选在 `icon_work/candidates/`，需 anaconda 的 numpy + Pillow）；选定后 `bash scripts/gen-icon.sh` 生成全 10 档 `mangoz/Resources/AppIcon.icns`，`mangoz/Info.plist` 用 `CFBundleIconFile` 引用（不用 asset catalog：actool 档位不全）。
-- **GitHub CI**：`.github/workflows/release.yml` —— 推 `v*` tag（或手动触发填版本号）→ 选 Xcode 16+（宿主 `macos-15-intel` 池交叉编译 arm64，避开 arm64 预览池长时间排队）→ 跑 `scripts/gate.sh` → 编未签名 Release arm64 `.app` → 断言架构 / bundle id / 版本 / 图标 → 模拟下载者跑安装脚本 → 打 zip + `checksums.txt` → 按 `CHANGELOG.md` 对应版本段生成正文并创建 GitHub Release。手动触发不填版本号只跑门禁与构建、不发 Release。
+- **GitHub CI**：`.github/workflows/release.yml` —— 推 `v*` tag（或手动触发填版本号）→ 选 Xcode 16+ → 跑 `scripts/gate.sh` → 编未签名 Release arm64 `.app` → 断言架构 / bundle id / 版本 / 图标 → 模拟下载者跑安装脚本 → 打 zip + `checksums.txt` → 按 `CHANGELOG.md` 对应版本段生成正文并创建 GitHub Release。手动触发不填版本号只跑门禁与构建、不发 Release。
 - **安装**：Release 附带 `MangoZ-<ver>-install.sh`（由 `scripts/install-from-release.sh` 打包）：解包 → 清 quarantine → ad-hoc 重签 → `codesign --verify --strict` → 检查同名副本 → 启动验证，默认装到 `~/Applications`。
   ```bash
   shasum -a 256 -c checksums.txt
