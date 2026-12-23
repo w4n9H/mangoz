@@ -588,6 +588,50 @@ final class NightlyTests: XCTestCase {
         XCTAssertNil(NightlySchedule.dueDay(now: date(18, 23, 50), events: [systemOnly, biz, failed], timeZone: tz))
     }
 
+    func testDueDaysListsMissedDaysOldestFirstWithinWindow() throws {
+        func date(_ d: Int, _ hour: Int, _ minute: Int) -> Date {
+            var c = DateComponents()
+            c.calendar = Calendar(identifier: .gregorian)
+            c.timeZone = tz
+            c.year = 2026; c.month = 12; c.day = d; c.hour = hour; c.minute = minute
+            return c.date!
+        }
+        func biz(_ seq: Int64, _ ts: String) -> LedgerEvent {
+            LedgerEvent(
+                seq: seq, ts: ts, type: .userMessage, source: .user,
+                payload: UserMessagePayload(text: "早", channel: "s").json
+            )
+        }
+        let ok17 = LedgerEvent(
+            seq: 9, ts: "2026-12-17T23:40:00.000+08:00", type: .nightly, source: .nightly,
+            payload: NightlyPayload(day: "2026-12-17", status: "ok").json
+        )
+        let events = [
+            biz(2, "2026-12-16T10:00:00.000+08:00"),
+            biz(3, "2026-12-17T10:00:00.000+08:00"),
+            biz(4, "2026-12-18T10:00:00.000+08:00"),
+            ok17,
+        ]
+        // 12-20 10:00：最后一个候选日是 12-19；倒看 7 天 → 12-16 / 12-18（12-17 已 ok）
+        XCTAssertEqual(
+            NightlySchedule.dueDays(now: date(20, 10, 0), events: events, timeZone: tz),
+            ["2026-12-16", "2026-12-18"],
+            "多日漏掉的按旧 → 新列出，已有 ok 的跳过"
+        )
+        // 窗口只看最近 2 个候选日 → 只剩 12-18
+        XCTAssertEqual(
+            NightlySchedule.dueDays(now: date(20, 10, 0), events: events, timeZone: tz, maxDays: 2),
+            ["2026-12-18"]
+        )
+        // 单日旧口径只认候选日（昨天 12-19 无业务 → nil）
+        XCTAssertNil(NightlySchedule.dueDay(now: date(20, 10, 0), events: events, timeZone: tz))
+        // 23:30 后 candidate 含今天
+        XCTAssertEqual(
+            NightlySchedule.dueDays(now: date(18, 23, 30), events: events, timeZone: tz),
+            ["2026-12-16", "2026-12-18"]
+        )
+    }
+
     // MARK: - P2b.3 夜间路由
 
     /// 三次调用（情景 / 提案 / 抽检）都按配置的 nightly 路由与思考档；改 chat 不影响 nightly。
@@ -625,6 +669,27 @@ final class NightlyTests: XCTestCase {
             XCTAssertEqual(request.thinking, .low)
             XCTAssertEqual(request.sampling, MiniMaxClient.defaultSampling)
         }
+    }
+
+    // MARK: - 夜间补跑：漏了不止昨天
+
+    func testMissedOlderDayIsBackfilledOnNextOpen() async throws {
+        let h = try harness(handler: standardHandler())
+        try await seedConversation(h)
+
+        var c = DateComponents()
+        c.calendar = Calendar(identifier: .gregorian)
+        c.timeZone = tz
+        c.year = 2026; c.month = 12; c.day = 20; c.hour = 10; c.minute = 0
+        let later = c.date!
+
+        let outcome = await h.organizer.runIfDue(now: later)
+        XCTAssertEqual(outcome.day, "2026-12-18", "隔了一天以上打开也能补更早漏掉的业务日")
+        XCTAssertEqual(outcome.status, .ok)
+        let ledger = try h.reader.readAll()
+        let nightly = try XCTUnwrap(ledger.last { $0.type == .nightly })
+        XCTAssertEqual(NightlyPayload(json: nightly.payload).day, "2026-12-18")
+        XCTAssertEqual(NightlyPayload(json: nightly.payload).status, "ok")
     }
 }
 

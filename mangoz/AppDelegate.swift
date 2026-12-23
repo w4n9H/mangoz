@@ -17,7 +17,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(workspaceDidWake(_:)),
+            name: NSWorkspace.didWakeNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidBecomeActive(_:)),
+            name: NSApplication.didBecomeActiveNotification, object: nil
+        )
         Task { await start() }
+    }
+
+    /// 系统睡眠 / 合盖醒来：不等下一轮定时，立刻补账（漏掉的夜间整理、到期承诺）。
+    @objc private func workspaceDidWake(_ notification: Notification) {
+        Task { @MainActor in await model.reconcileAfterWake() }
+    }
+
+    /// 应用回到前台（关屏后回来点开等）：同样立刻补一次。
+    @objc private func appDidBecomeActive(_ notification: Notification) {
+        Task { @MainActor in await model.reconcileAfterWake() }
     }
 
     private func start() async {
@@ -193,6 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
             self.hotKeyRef = nil

@@ -638,6 +638,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 系统唤醒 / 回到前台：立刻补一次账（关屏 / 合盖 / 退后台期间漏掉的夜间整理与到期承诺在这里补）。
+    func reconcileAfterWake() async {
+        guard let scheduler, let clock else { return }
+        await scheduler.reconcile(now: clock.now())
+        pumpAfterWake()
+    }
+
     /// 仅 DEBUG 手测 `MANGOZ_RUN_NIGHTLY=1` 强制跑一次（正常夜间由调度器 `.dayRhythmNight` + boot 补账承担）。
     private func scheduleNightlyAfterBoot() {
         #if DEBUG

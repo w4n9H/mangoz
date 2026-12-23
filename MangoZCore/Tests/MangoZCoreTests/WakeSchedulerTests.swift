@@ -1304,6 +1304,26 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(model.requests.count, 1)
     }
 
+    // MARK: - 夜间补跑：关了几天应用后回来
+
+    func testMissedOlderNightIsBackfilledOnNextTick() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        let nightly = FakeNightly(status: .ok)
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(nightly)
+
+        clock.set(date(2026, 12, 19, 10, 0))
+        _ = try await appendUser("旧账")
+        clock.set(date(2026, 12, 21, 14, 0))
+        await scheduler.tick()
+        XCTAssertEqual(nightly.callCount, 1, "关了几天：更早漏掉的业务日也要补跑夜间整理")
+        XCTAssertEqual(scheduler.ticks.read().last { $0.kind == .dayRhythmNight }?.decision, .nightly)
+
+        await scheduler.tick()
+        XCTAssertEqual(nightly.callCount, 1, "同一夜间格不重复补")
+    }
+
     // MARK: - P4.6 连接器注入：同 id 去重、不相关静默、判定失败静默、相关开口
 
     func testConnectorEventDedupeIrrelevantJudgeFailedAndRelevantSpeaks() async throws {

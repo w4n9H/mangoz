@@ -69,15 +69,26 @@ public actor NightlyOrganizer {
     /// 自动路径：按 `NightlySchedule.dueDay` 判定；pending 秒内已失败 / 已完成 / 无业务事件 → 不动。
     public func runIfDue(now: Date? = nil) async -> RunOutcome {
         let instant = now ?? clock.now()
+        let outcomes = await runAllDue(now: instant)
+        return outcomes.last ?? RunOutcome(day: nil, status: .notDue)
+    }
+
+    /// 把窗口内所有漏掉的夜间日按旧 → 新各补跑一次（幂等；已有 ok / failed 的日跳过）。
+    /// 供 App 关屏 / 退出几天后回来一次补齐；返回逐日结果。
+    public func runAllDue(now: Date? = nil) async -> [RunOutcome] {
+        let instant = now ?? clock.now()
+        let events: [LedgerEvent]
         do {
-            let events = try reader.readAll()
-            guard let day = NightlySchedule.dueDay(now: instant, events: events, timeZone: timeZone) else {
-                return RunOutcome(day: nil, status: .notDue)
-            }
-            return await run(day: day, force: false)
+            events = try reader.readAll()
         } catch {
-            return RunOutcome(day: nil, status: .notDue)
+            return []
         }
+        let days = NightlySchedule.dueDays(now: instant, events: events, timeZone: timeZone)
+        var outcomes: [RunOutcome] = []
+        for day in days {
+            outcomes.append(await run(day: day, force: false))
+        }
+        return outcomes
     }
 
     /// 跑某一天：`force` 跳过 `nightly(failed)` 检查（手动重跑），仍尊重 `nightly(ok)`（幂等）。

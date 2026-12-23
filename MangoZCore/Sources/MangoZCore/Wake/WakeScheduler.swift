@@ -372,9 +372,9 @@ public actor WakeScheduler: WakeScheduling {
         if lastNightSlot != nightSlot {
             let todayNight = Self.nightDate(dayOf: at, timeZone: timeZone)
             let afterNight = at >= todayNight
-            let catchUpDue = afterNight || NightlySchedule.dueDay(
+            let catchUpDue = afterNight || !NightlySchedule.dueDays(
                 now: at, events: (try? reader.readAll()) ?? [], timeZone: timeZone
-            ) != nil
+            ).isEmpty
             if catchUpDue {
                 pending.append(.night(now: at))
             }

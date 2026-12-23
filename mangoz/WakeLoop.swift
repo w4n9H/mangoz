@@ -25,6 +25,8 @@ struct AppClock: Clock {
 @MainActor
 final class WakeLoop {
     private var task: Task<Void, Never>?
+    /// 关屏 / 应用退到后台时防 App Nap 把定时器冻住（允许系统空闲睡眠，不强行亮屏 / 阻止合盖）。
+    private var activity: NSObjectProtocol?
 
     /// 启动：先 `reconcile` 一次合盖补账（P4 §6），再进入定时循环。
     func start(
@@ -34,6 +36,12 @@ final class WakeLoop {
     ) {
         task?.cancel()
         task = nil
+        if activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "MangoZ 心跳 / 夜间整理定时"
+            )
+        }
         #if DEBUG
         let fast = ProcessInfo.processInfo.environment["MANGOZ_WAKE_TICK"] == "1"
         #else
@@ -65,5 +73,9 @@ final class WakeLoop {
         task?.cancel()
         await task?.value
         task = nil
+        if let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
     }
 }
