@@ -290,8 +290,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func ensureEdgePanel() -> FloatingPanel {
         if let edgePanel { return edgePanel }
         let root = AnyView(
-            EdgeHandleView(onOpen: { [weak self] in self?.openM() })
-                .environmentObject(model)
+            EdgeHandleView(onOpen: { [weak self] in
+                guard let self else { return }
+                if let id = self.model.pendingSummary?.earliestID {
+                    self.openM(focusCardID: id)
+                } else {
+                    self.openM()
+                }
+            })
+            .environmentObject(model)
                 .padding(.leading, Self.edgeShadowLeft)
                 .padding(.vertical, Self.edgeVerticalInset)
         )
