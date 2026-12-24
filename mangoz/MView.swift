@@ -998,7 +998,9 @@ struct MView: View {
                 micButton
 
                 ZStack(alignment: .leading) {
-                    if draft.isEmpty {
+                    // 占位提示在获得焦点时必须退场：它和系统插入点占同一像素，同一时刻只留一个
+                    // （对齐 MangoX：按焦点裁决，不按「有没有字」；失焦时提示回来，此时本来也没有插入点）
+                    if draft.isEmpty && !inputFocused {
                         Text("跟\(model.selfProfile.pronoun)说点什么…")
                             .font(ZTheme.sans(13))
                             .foregroundStyle(ZTheme.placeholder)
