@@ -1,12 +1,24 @@
 import XCTest
 @testable import MangoZCore
 
-/// P7.2 §4.1 连接器 manifest：唯一事实表（日历 / 邮件）与错误码。
+/// P7.2 §4.1 连接器 manifest：唯一事实表（日历 / 邮件 / 备忘录 / 音乐 / 快捷指令 / Safari / 地图 / 天气）与错误码。
 final class ConnectorManifestTests: XCTestCase {
     func testManifestCatalog() {
-        XCTAssertEqual(ConnectorManifests.all.map(\.id), ["calendar", "mail"])
+        XCTAssertEqual(
+            ConnectorManifests.all.map(\.id),
+            ["calendar", "mail", "notes", "music", "shortcuts", "safari", "maps", "weather"]
+        )
         XCTAssertEqual(ConnectorManifests.manifest(id: "calendar")?.name, "日历")
         XCTAssertEqual(ConnectorManifests.manifest(id: "mail")?.name, "邮件")
+        XCTAssertEqual(ConnectorManifests.manifest(id: "notes")?.name, "备忘录")
+        XCTAssertEqual(ConnectorManifests.manifest(id: "music")?.name, "音乐")
+        XCTAssertEqual(ConnectorManifests.manifest(id: "shortcuts")?.name, "快捷指令")
+        XCTAssertEqual(ConnectorManifests.manifest(id: "safari")?.name, "Safari")
+        XCTAssertEqual(ConnectorManifests.manifest(id: "maps")?.name, "地图")
+        XCTAssertEqual(ConnectorManifests.manifest(id: "weather")?.name, "天气")
+        for removed in ["reminders", "contacts", "photos", "messages"] {
+            XCTAssertNil(ConnectorManifests.manifest(id: removed), removed)
+        }
         XCTAssertNil(ConnectorManifests.manifest(id: "wechat"))
         XCTAssertNil(ConnectorManifests.manifest(id: ""))
     }
@@ -78,5 +90,64 @@ final class ConnectorManifestTests: XCTestCase {
             XCTAssertFalse(code.message.isEmpty, code.rawValue)
         }
         XCTAssertEqual(ConnectorErrorCode.connectorExpired.message, "连接器授权过期了，重新连一下；在此之前不会假装还能查。")
+    }
+
+
+    func testSystemConnectorManifestsAreSelfConsistent() {
+        for manifest in ConnectorManifests.all {
+            XCTAssertFalse(manifest.id.isEmpty)
+            XCTAssertFalse(manifest.name.isEmpty)
+            // manifest 声明的工具 / 事件 / 快照都必须引用自己声明的 scope
+            let scopeIDs = Set(manifest.scopes.map(\.id))
+            XCTAssertFalse(manifest.tools.isEmpty, manifest.id)
+            for tool in manifest.tools {
+                XCTAssertTrue(tool.name.hasPrefix(manifest.id + "."), "\(manifest.id): \(tool.name)")
+                XCTAssertTrue(scopeIDs.contains(tool.scope), "\(manifest.id): \(tool.scope)")
+                if tool.effect != .read, manifest.id != "calendar", manifest.id != "mail" {
+                    XCTAssertNotNil(tool.preview, "\(tool.name) 写动作应有声明式审批卡")
+                }
+            }
+            for event in manifest.events {
+                if let poll = event.poll {
+                    let tool = manifest.tool(poll.tool)
+                    XCTAssertEqual(tool?.effect, .read, "\(manifest.id): 轮询必须用只读工具")
+                    XCTAssertFalse(poll.idKeys.isEmpty, manifest.id)
+                    XCTAssertFalse(poll.batchTemplate.isEmpty, manifest.id)
+                }
+            }
+            if let snapshot = manifest.snapshot {
+                XCTAssertTrue(scopeIDs.contains(snapshot.scope), manifest.id)
+                XCTAssertEqual(manifest.tool(snapshot.tool)?.effect, .read, manifest.id)
+            }
+        }
+    }
+
+    func testSystemConnectorAuthKinds() {
+        XCTAssertEqual(ConnectorManifests.notes.auth, .automation)
+        XCTAssertEqual(ConnectorManifests.music.auth, .automation)
+        XCTAssertEqual(ConnectorManifests.shortcuts.auth, .automation)
+        XCTAssertEqual(ConnectorManifests.safari.auth, .automation)
+        XCTAssertEqual(ConnectorManifests.maps.auth, .local)
+        XCTAssertEqual(ConnectorManifests.weather.auth, .local)
+        XCTAssertEqual(ConnectorManifests.notes.tool("notes.create")?.idempotent, true)
+        XCTAssertEqual(ConnectorManifests.music.tools.map(\.name), ["music.now_playing", "music.search", "music.play", "music.playpause", "music.next", "music.previous"])
+        XCTAssertEqual(ConnectorManifests.shortcuts.tools.map(\.name), ["shortcuts.list", "shortcuts.run"])
+        XCTAssertEqual(ConnectorManifests.safari.tools.map(\.name), ["safari.list_tabs", "safari.current_page", "safari.open_url"])
+        XCTAssertEqual(ConnectorManifests.safari.tool("safari.open_url")?.effect, .external)
+        XCTAssertEqual(ConnectorManifests.safari.tool("safari.open_url")?.scope, "safari.write")
+        XCTAssertTrue(ConnectorManifests.safari.events.isEmpty)
+        XCTAssertEqual(ConnectorManifests.maps.tools.map(\.name), ["maps.search", "maps.directions"])
+        XCTAssertEqual(ConnectorManifests.maps.tool("maps.search")?.effect, .external)
+        XCTAssertEqual(ConnectorManifests.maps.tool("maps.directions")?.scope, "maps.open")
+        XCTAssertEqual(ConnectorManifests.maps.scope("maps.open")?.isWrite, true)
+        XCTAssertTrue(ConnectorManifests.maps.events.isEmpty)
+        XCTAssertEqual(ConnectorManifests.weather.tools.map(\.name), ["weather.current", "weather.forecast"])
+        for name in ["weather.current", "weather.forecast"] {
+            XCTAssertEqual(ConnectorManifests.weather.tool(name)?.effect, .read, name)
+            XCTAssertEqual(ConnectorManifests.weather.tool(name)?.scope, "weather.read", name)
+        }
+        XCTAssertEqual(ConnectorManifests.weather.scopes.map(\.id), ["weather.read"])
+        XCTAssertTrue(ConnectorManifests.weather.events.isEmpty)
+        XCTAssertNil(ConnectorManifests.weather.snapshot)
     }
 }

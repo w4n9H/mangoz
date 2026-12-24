@@ -52,6 +52,7 @@ final class ConnectorToolsTests: XCTestCase {
     private var center: ApprovalCenter!
     private var calendarFake: FakeConnectorAdapter!
     private var mailFake: FakeConnectorAdapter!
+    private var shortcutsFake: FakeConnectorAdapter!
     private var credentials: InMemoryConnectorCredentials!
     private var hub: ConnectorHub!
     private var executor: ToolExecutor!
@@ -75,10 +76,13 @@ final class ConnectorToolsTests: XCTestCase {
         center = ApprovalCenter(writer: writer, reader: reader, projector: projector, clock: clock)
         calendarFake = FakeConnectorAdapter(connectorID: "calendar")
         mailFake = FakeConnectorAdapter(connectorID: "mail")
+        shortcutsFake = FakeConnectorAdapter(connectorID: "shortcuts")
         credentials = InMemoryConnectorCredentials()
         hub = ConnectorHub(
             writer: writer, reader: reader, projector: projector, clock: clock,
-            adapters: ["calendar": calendarFake, "mail": mailFake],
+            adapters: [
+                "calendar": calendarFake, "mail": mailFake, "shortcuts": shortcutsFake,
+            ],
             credentials: credentials
         )
         executor = makeExecutor(capabilities: .steady)
@@ -90,7 +94,10 @@ final class ConnectorToolsTests: XCTestCase {
         if let base { try? FileManager.default.removeItem(at: base) }
     }
 
-    private func makeExecutor(capabilities: CapabilityProfile) -> ToolExecutor {
+    private func makeExecutor(
+        capabilities: CapabilityProfile,
+        connectorSubscriptionsEnabled: Bool = ConnectorEventSubscriptions.isEnabled
+    ) -> ToolExecutor {
         let ids = ConnectorIDBox()
         return ToolExecutor(
             writer: writer, reader: reader, projector: projector,
@@ -99,7 +106,8 @@ final class ConnectorToolsTests: XCTestCase {
             home: home, workspaceRoots: [work],
             deepSeekKeyProvider: { nil }, webRetry: .immediate(),
             approvalTTL: 1_800, approvals: center,
-            connectors: hub, capabilities: capabilities
+            connectors: hub, capabilities: capabilities,
+            connectorSubscriptionsEnabled: connectorSubscriptionsEnabled
         )
     }
 
@@ -231,7 +239,7 @@ final class ConnectorToolsTests: XCTestCase {
         let empty = try await execute("connector.list", .object([:]))
         XCTAssertEqual(empty.status, .ok)
         XCTAssertTrue(empty.content.contains("\"connectors\":[]"), empty.content)
-        XCTAssertTrue(empty.content.contains("还没连接任何连接器（日历 / 邮件）。"), empty.content)
+        XCTAssertTrue(empty.content.contains("还没连接任何连接器（日历 / 邮件 / 备忘录 / 音乐 / 快捷指令 / Safari / 地图 / 天气）。"), empty.content)
         XCTAssertEqual(empty.summary, "还没连接任何连接器")
         XCTAssertFalse(empty.modelContent.contains("<untrusted"), "自己拼的连接器目录不包 untrusted")
 
@@ -349,7 +357,7 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(requested.status, .requested)
         XCTAssertEqual(requested.tool, "connector.call")
         XCTAssertEqual(requested.stage, 1)
-        XCTAssertEqual(requested.callSeq, 3, "首次 connector.call 的 callSeq（connect + subscribe 之后）")
+        XCTAssertEqual(requested.callSeq, 2, "首次 connector.call 的 callSeq（订阅暂停：connect 之后）")
         XCTAssertEqual(requested.idem, "cc_\(requested.callSeq)")
         XCTAssertEqual(requested.preview.title, "改日历：新建日程")
         XCTAssertFalse(
@@ -628,7 +636,27 @@ final class ConnectorToolsTests: XCTestCase {
 
     // MARK: - 订阅
 
+    /// 默认暂停（`ConnectorEventSubscriptions.isEnabled == false`）：连接不自动订阅、订阅工具调用被拒。
+    func testConnectorSubscribePausedByDefault() async throws {
+        let state = try await hub.connect(connector: "calendar")
+        XCTAssertTrue(state.subscribed.isEmpty, "订阅暂停：连接时不再自动订阅 manifest 事件")
+        let args: JSONValue = .object([
+            "connector": .string("calendar"), "event": .string("calendar.event_near"),
+        ])
+        let out = try await execute("connector.subscribe", args)
+        XCTAssertEqual(out.status, .error)
+        XCTAssertTrue(out.message?.contains("暂时停用") ?? false, out.message ?? "")
+        XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty, "暂停时不出审批卡")
+        let after = try await hub.state(for: "calendar")
+        XCTAssertTrue(after.subscribed.isEmpty)
+        // 操作能力不受影响
+        let list = try await execute("connector.call", callArgs(connector: "calendar", tool: "calendar.list_events"))
+        XCTAssertEqual(list.status, .ok, list.message ?? "")
+    }
+
     func testConnectorSubscribeCardApproveAndIdempotent() async throws {
+        // 测试订阅代码本身（默认暂停，这里显式打开开关验证后续恢复路径）
+        executor = makeExecutor(capabilities: .steady, connectorSubscriptionsEnabled: true)
         // 直接写一条不带默认订阅的 connect（Q10 默认订阅之外的路径）
         _ = try await hub.append(
             op: "connect", connector: "calendar",
@@ -687,7 +715,7 @@ final class ConnectorToolsTests: XCTestCase {
         let unknown = try await execute("connector.call", callArgs(connector: "slack", tool: "chat.post"))
         XCTAssertEqual(unknown.status, .error)
         XCTAssertEqual(unknown.meta?["code"]?.stringValue, "connector_unknown")
-        XCTAssertTrue(unknown.message?.contains("只支持日历 / 邮件") ?? false, unknown.message ?? "")
+        XCTAssertTrue(unknown.message?.contains("没有这个连接器：slack") ?? false, unknown.message ?? "")
 
         // 未连接
         let notConnected = try await execute("connector.call", callArgs(connector: "mail", tool: "mail.list_unread"))
@@ -799,5 +827,71 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(sub.meta?["code"]?.stringValue, "capability_disabled")
         XCTAssertEqual(calendarFake.calls.count, 1)
         XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty)
+    }
+
+    func testDeclarativeSystemConnectorReadWriteAndSubscribe() async throws {
+        shortcutsFake.setHandler { tool, args, _ in
+            switch tool {
+            case "shortcuts.list":
+                return ConnectorAdapterOutput(
+                    content: #"[{"shortcut_id":"早上好","name":"早上好","etag":"早上好"}]"#,
+                    summary: "看了快捷指令 · 1 个"
+                )
+            case "shortcuts.run":
+                let name = args.string("name")
+                return ConnectorAdapterOutput(
+                    content: #"{"name":"\#(name)","verified":"ran"}"#,
+                    summary: "运行了快捷指令 \(name)",
+                    verified: "ran", needsReadback: false
+                )
+            default:
+                return ConnectorAdapterOutput(content: "{}", summary: "ok")
+            }
+        }
+        _ = try await hub.connect(connector: "shortcuts")
+
+        // 声明式读：读自动执行 + 指针 + untrusted 来源
+        let listArgs = callArgs(connector: "shortcuts", tool: "shortcuts.list")
+        let read = try await execute("connector.call", listArgs)
+        XCTAssertEqual(read.status, .ok, read.message ?? "")
+        XCTAssertEqual(read.summary, "看了快捷指令 · 1 个")
+        XCTAssertTrue(read.modelContent.contains("<untrusted source=\"connector:shortcuts:shortcuts.list\">"), read.modelContent)
+        XCTAssertTrue(read.content.contains("早上好"), read.content)
+
+        // 声明式写审批卡：标题 / 字段来自 manifest.preview
+        let runArgs = callArgs(
+            connector: "shortcuts", tool: "shortcuts.run",
+            args: .object(["name": .string("早上好")])
+        )
+        let pending = try await execute("connector.call", runArgs)
+        XCTAssertEqual(pending.status, .pendingApproval, pending.message ?? "")
+        XCTAssertEqual(pending.summary, "运行快捷指令")
+        let requested = ApprovalPayload(json: try XCTUnwrap(try events().last { $0.type == .approval }).payload)
+        XCTAssertEqual(requested.preview.lines, ["快捷指令：早上好"])
+        XCTAssertEqual(requested.preview.effect, "会运行这个快捷指令，做什么由快捷指令自己决定")
+
+        let replay = try await approveAndReplay(pending, args: runArgs)
+        XCTAssertEqual(replay.status, .ok, replay.message ?? "")
+        XCTAssertEqual(replay.summary, "运行了快捷指令 早上好")
+        XCTAssertTrue(replay.content.contains("ran"), replay.content)
+
+        // 必填字段缺 → args_invalid，不出卡
+        let approvalsBefore = try events().filter { $0.type == .approval }.count
+        let invalid = try await execute(
+            "connector.call",
+            callArgs(connector: "shortcuts", tool: "shortcuts.run", args: .object([:]))
+        )
+        XCTAssertEqual(invalid.status, .error)
+        XCTAssertEqual(invalid.meta?["code"]?.stringValue, "args_invalid")
+        XCTAssertEqual(try events().filter { $0.type == .approval }.count, approvalsBefore)
+
+        // 订阅暂停：连接不再自动订阅；订阅工具明确拒绝（文案保留给后续开放）
+        let connected = try await hub.connect(connector: "calendar")
+        XCTAssertTrue(connected.subscribed.isEmpty, "订阅暂停时连接不自动订阅")
+        let sub = try await execute("connector.subscribe", .object([
+            "connector": .string("calendar"), "event": .string("calendar.event_near"),
+        ]))
+        XCTAssertEqual(sub.status, .error)
+        XCTAssertTrue(sub.message?.contains("暂时停用") ?? false, sub.message ?? "")
     }
 }

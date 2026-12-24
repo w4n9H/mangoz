@@ -297,7 +297,13 @@ public enum ToolFeed {
             default: return summary.isEmpty ? "用了连接器" : summary
             }
         case "connector.subscribe":
-            return args.string("connector") == "mail" ? "订阅了新邮件" : "订阅了日历事件"
+            let connector = args.string("connector")
+            let eventID = args.string("event")
+            if let manifest = ConnectorManifests.manifest(id: connector),
+               let event = manifest.events.first(where: { $0.id == eventID }) {
+                return event.subscribeSummary ?? "订阅了\(event.title)"
+            }
+            return "订阅了事件"
         default:
             if !summary.isEmpty { return summary }
             return message.isEmpty ? tool : message

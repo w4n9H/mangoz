@@ -66,4 +66,30 @@ final class ConnectorKeychainTests: XCTestCase {
         XCTAssertNil(restarted.readMail())
         XCTAssertEqual(driver.readCount(service: "app.mangoz.connectors"), 0)
     }
+
+    func testGenericConnectorCredentialsShareVault() throws {
+        let driver = CountingKeychainDriver()
+        let store = ConnectorKeychain(driver: driver)
+        let value: JSONValue = .object(["token": .string("t1"), "kind": .string("oauth")])
+        try store.saveValue(value, for: "sample")
+        XCTAssertEqual(store.readValue(for: "sample"), value)
+        XCTAssertNil(store.readValue(for: "missing"))
+        XCTAssertEqual(driver.allKeys(), ["app.mangoz.vault|v1"], "通用凭证与 API key 共用同一条目")
+
+        let restarted = ConnectorKeychain(driver: driver)
+        XCTAssertEqual(restarted.readValue(for: "sample"), value)
+        let raw = try XCTUnwrap(driver.value(service: KeychainVault.service, account: KeychainVault.account))
+        XCTAssertTrue(raw.contains("sample"))
+        XCTAssertTrue(raw.contains("oauth"))
+
+        try store.deleteValue(for: "sample")
+        XCTAssertNil(store.readValue(for: "sample"))
+        XCTAssertThrowsError(try store.saveValue(.string("not-object"), for: "bad"))
+
+        let memory = InMemoryConnectorCredentials()
+        try memory.saveValue(value, for: "sample")
+        XCTAssertEqual(memory.readValue(for: "sample"), value)
+        try memory.deleteValue(for: "sample")
+        XCTAssertNil(memory.readValue(for: "sample"))
+    }
 }

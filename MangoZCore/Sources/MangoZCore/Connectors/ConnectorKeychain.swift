@@ -70,10 +70,15 @@ public struct MailCredentials: Equatable, Codable, Sendable {
 }
 
 /// 连接器凭证存储协议（真实走钥匙串；测试注入内存 store）。
+/// 邮件沿用 `MailCredentials` 便捷方法；其余连接器按 `connector id → JSON` 通用存取
+/// （键都在同一个 vault 的 `connectors` 对象下，不单独开钥匙串条目）。
 public protocol ConnectorCredentialStore: Sendable {
     func readMail() -> MailCredentials?
     func saveMail(_ credentials: MailCredentials) throws
     func deleteMail() throws
+    func readValue(for id: String) -> JSONValue?
+    func saveValue(_ value: JSONValue, for id: String) throws
+    func deleteValue(for id: String) throws
 }
 
 /// 连接器凭证唯一来源：与 API key 共用 `app.mangoz.vault / v1` 里的 `connectors` 逻辑键，
@@ -117,9 +122,30 @@ public final class ConnectorKeychain: ConnectorCredentialStore, @unchecked Senda
     }
 
     public func deleteMail() throws {
+        try deleteValue(for: Self.mailKey)
+    }
+
+    public func readValue(for id: String) -> JSONValue? {
+        guard !id.isEmpty,
+              let container = vault.readValue(Self.vaultKey)?.objectValue
+        else { return nil }
+        return container[id]
+    }
+
+    public func saveValue(_ value: JSONValue, for id: String) throws {
+        guard !id.isEmpty, value.objectValue != nil else { throw KeychainStoreError.emptyKey }
+        try vault.updateValue(Self.vaultKey) { existing in
+            var root = existing?.objectValue ?? [:]
+            root[id] = value
+            return .object(root)
+        }
+    }
+
+    public func deleteValue(for id: String) throws {
+        guard !id.isEmpty else { return }
         try vault.updateValue(Self.vaultKey) { existing in
             guard var root = existing?.objectValue else { return nil }
-            root.removeValue(forKey: Self.mailKey)
+            root.removeValue(forKey: id)
             return root.isEmpty ? nil : .object(root)
         }
     }
@@ -128,28 +154,45 @@ public final class ConnectorKeychain: ConnectorCredentialStore, @unchecked Senda
 /// 内存凭证存储（测试用；不碰真实钥匙串）。
 public final class InMemoryConnectorCredentials: ConnectorCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
-    private var mail: MailCredentials?
+    private var values: [String: JSONValue]
 
     public init(mail: MailCredentials? = nil) {
-        self.mail = mail
+        self.values = mail.map { [ConnectorKeychain.mailKey: $0.json] } ?? [:]
     }
 
     public func readMail() -> MailCredentials? {
         lock.lock()
         defer { lock.unlock() }
-        return mail
+        return values[ConnectorKeychain.mailKey].flatMap(MailCredentials.init(json:))
     }
 
     public func saveMail(_ credentials: MailCredentials) throws {
+        guard credentials.isValid else { throw KeychainStoreError.emptyKey }
         lock.lock()
         defer { lock.unlock() }
-        guard credentials.isValid else { throw KeychainStoreError.emptyKey }
-        mail = credentials
+        values[ConnectorKeychain.mailKey] = credentials.json
     }
 
     public func deleteMail() throws {
+        try deleteValue(for: ConnectorKeychain.mailKey)
+    }
+
+    public func readValue(for id: String) -> JSONValue? {
         lock.lock()
         defer { lock.unlock() }
-        mail = nil
+        return values[id]
+    }
+
+    public func saveValue(_ value: JSONValue, for id: String) throws {
+        guard !id.isEmpty, value.objectValue != nil else { throw KeychainStoreError.emptyKey }
+        lock.lock()
+        defer { lock.unlock() }
+        values[id] = value
+    }
+
+    public func deleteValue(for id: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        values.removeValue(forKey: id)
     }
 }

@@ -519,13 +519,24 @@ final class AppModel: ObservableObject {
                 debugFakeMailAdapter = mailFake
                 adapters["calendar"] = calendarFake
                 adapters["mail"] = mailFake
+                for id in ConnectorManifests.all.map(\.id) where adapters[id] == nil {
+                    adapters[id] = Self.makeFakeSystemAdapter(id: id)
+                }
             } else {
                 credentialStore = ConnectorKeychain()
                 adapters["calendar"] = CalendarAdapter()
+                adapters["notes"] = NotesAdapter()
+                adapters["music"] = MusicAdapter()
+                adapters["shortcuts"] = ShortcutsAdapter()
+                adapters["safari"] = SafariAdapter()
+                adapters["maps"] = MapsAdapter()
+                adapters["weather"] = WeatherAdapter()
                 // 只有账本里邮件处于已连接才碰连接器钥匙串（避免清空数据根后无端弹授权框）
                 let mailConnected = ((try? session.projector.connectorStates()) ?? [:])["mail"]?.isConnected == true
                 if mailConnected, let mail = credentialStore.readMail() {
                     adapters["mail"] = MailAdapter(credentials: mail)
+                } else if mailConnected {
+                    connectorNotice = "邮箱在账本里是已连接，但钥匙串里读不到凭证了；请到设置 → 连接器 重新填写邮箱账号和授权码。"
                 }
             }
             connectorCredentialStore = credentialStore
@@ -876,7 +887,104 @@ final class AppModel: ObservableObject {
             }
         }
         adapter.setVerifyHandler { _, _, output in
-            output.verified != nil || !output.needsReadback
+            output.verified != nil || !output.needsReadback || output.externalID != nil
+        }
+        return adapter
+    }
+
+    /// DEBUG 假系统应用适配器（备忘录 / 音乐 / 快捷指令 / Safari / 地图 / 天气）：
+    /// 不碰系统框架、不弹 TCC 权限，手测连接 / 读 / 写卡 / 回执。
+    private static func makeFakeSystemAdapter(id: String) -> FakeConnectorAdapter {
+        let adapter = FakeConnectorAdapter(connectorID: id)
+        adapter.setHandler { tool, args, _ in
+            switch tool {
+            case "notes.search":
+                return ConnectorAdapterOutput(
+                    content: #"[{"note_id":"note_1","title":"会议纪要","modified":"2027-01-15 10:00","preview":"周五评审，地点不变。","etag":"note_1"}]"#,
+                    summary: "搜了备忘录 · 1 条"
+                )
+            case "notes.read":
+                return ConnectorAdapterOutput(
+                    content: #"{"note_id":"\#(args.string("id"))","title":"会议纪要","modified":"2027-01-15 10:00","body":"周五评审，地点不变。","etag":"note_1"}"#,
+                    summary: "读了备忘录：会议纪要"
+                )
+            case "notes.create":
+                return ConnectorAdapterOutput(
+                    content: #"{"external_id":"note_new","etag":"n2","verified":"readback"}"#,
+                    summary: "新建了备忘录：\(args.string("title"))",
+                    externalID: "note_new", etag: "n2", verified: nil, needsReadback: true
+                )
+            case "music.now_playing":
+                return ConnectorAdapterOutput(
+                    content: #"{"state":"playing","title":"晴天","artist":"周杰伦","album":"叶惠美"}"#,
+                    summary: "音乐正在播放：周杰伦 - 晴天"
+                )
+            case "music.playpause", "music.next", "music.previous":
+                return ConnectorAdapterOutput(
+                    content: #"{"verified":"applied"}"#,
+                    summary: "音乐控制",
+                    verified: "applied", needsReadback: false
+                )
+            case "shortcuts.list":
+                return ConnectorAdapterOutput(
+                    content: #"[{"shortcut_id":"早上好","name":"早上好","etag":"早上好"}]"#,
+                    summary: "看了快捷指令 · 1 个"
+                )
+            case "shortcuts.run":
+                return ConnectorAdapterOutput(
+                    content: #"{"verified":"ran"}"#,
+                    summary: "运行了快捷指令 \(args.string("name"))",
+                    verified: "ran", needsReadback: false
+                )
+            case "safari.list_tabs":
+                return ConnectorAdapterOutput(
+                    content: #"[{"window":1,"tab":1,"active":true,"title":"MangoZ","url":"https://example.com/"}]"#,
+                    summary: "看了 Safari 标签页 · 1 个"
+                )
+            case "safari.current_page":
+                return ConnectorAdapterOutput(
+                    content: #"{"open":true,"title":"MangoZ","url":"https://example.com/","text":"欢迎页示例文字。","truncated":false}"#,
+                    summary: "读了 Safari 当前网页：MangoZ"
+                )
+            case "safari.open_url":
+                let url = args.string("url")
+                return ConnectorAdapterOutput(
+                    content: #"{"external_id":"\#(url)","etag":"s1","verified":"readback"}"#,
+                    summary: "在 Safari 打开网页：\(url)",
+                    externalID: url, etag: "s1", verified: nil, needsReadback: true
+                )
+            case "maps.search":
+                let query = args.string("query")
+                return ConnectorAdapterOutput(
+                    content: #"{"action":"search","query":"\#(query)","verified":"opened"}"#,
+                    summary: "在地图里搜：\(query)",
+                    verified: "opened", needsReadback: false
+                )
+            case "maps.directions":
+                let from = args.string("from")
+                let to = args.string("to")
+                let origin = from.isEmpty ? "当前位置" : from
+                return ConnectorAdapterOutput(
+                    content: #"{"action":"directions","from":"\#(from)","to":"\#(to)","mode":"driving","verified":"opened"}"#,
+                    summary: "在地图规划路线：\(origin) → \(to)",
+                    verified: "opened", needsReadback: false
+                )
+            case "weather.current":
+                return ConnectorAdapterOutput(
+                    content: #"{"city":"北京","weather":"多云","weather_code":2,"temperature":-3,"feels_like":-8,"humidity":45,"wind":6,"observed_at":"2026-12-24T09:00"}"#,
+                    summary: "北京现在多云 -3°C（体感 -8°C，湿度 45%）"
+                )
+            case "weather.forecast":
+                return ConnectorAdapterOutput(
+                    content: #"[{"date":"2026-12-24","weather":"阴","weather_code":3,"high":0,"low":-4,"rain_probability":0}]"#,
+                    summary: "查了北京未来 1 天天气"
+                )
+            default:
+                return ConnectorAdapterOutput(content: "{}", summary: "ok")
+            }
+        }
+        adapter.setVerifyHandler { _, _, output in
+            output.verified != nil || !output.needsReadback || output.externalID != nil
         }
         return adapter
     }
@@ -1898,26 +2006,38 @@ final class AppModel: ObservableObject {
 
     // MARK: 连接器动作
 
-    /// 连接日历：先探系统日历权限（EventKit），拒绝 → 写 connect_result(denied) 并提示；成功 → connect + 默认订阅。
-    func connectCalendar() async {
+    /// 连接任意连接器（系统权限 / 自动化 / 命令行）：先探权限或探测命令，拒绝 → 写 connect_result(denied) 并提示；
+    /// 成功 → connect（事件订阅暂停时不再自动订阅 manifest 事件）。邮件走 `connectMail`（需要凭证表单）。
+    func connectConnector(_ id: String) async {
         guard let hub = connectorHub else {
             connectorNotice = "还没准备好，稍后再试"
             return
         }
         connectorNotice = nil
         do {
-            if let adapter = await hub.adapter(for: "calendar") {
+            if let adapter = await hub.adapter(for: id) {
                 try await adapter.connectProbe()
             }
-            _ = try await hub.connect(connector: "calendar", source: .user)
+            _ = try await hub.connect(connector: id, source: .user)
             refreshFromProjection()
         } catch let error as ConnectorAdapterError {
-            _ = try? await hub.connectDenied(connector: "calendar", reason: error.message)
+            _ = try? await hub.connectDenied(connector: id, reason: error.message)
             connectorNotice = error.message
             refreshFromProjection()
         } catch {
             connectorNotice = "没连上：\(error)"
         }
+    }
+
+    /// 连接日历（兼容旧入口）：等同 `connectConnector("calendar")`。
+    func connectCalendar() async {
+        await connectConnector("calendar")
+    }
+
+    /// 钥匙串里已保存的邮箱凭证（仅用于设置页表单预填；凭证不落账本）。
+    func savedMailCredentials() async -> MailCredentials? {
+        guard let hub = connectorHub else { return nil }
+        return await hub.mailCredentials()
     }
 
     /// 连接邮件：先探 SMTP 认证（不投递），成功才存钥匙串并 connect；凭证不进账本 / 日志。
@@ -1963,31 +2083,28 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 重新连接（过期 / 换账号）：日历重探权限；邮件用钥匙串里已有凭证重探，没有则展开表单。
+    /// 重新连接（过期 / 换账号）：系统应用重探权限 / 自动化；邮件用钥匙串里已有凭证重探，没有则展开表单。
     func reconnectConnector(_ id: String) async {
-        switch id {
-        case "calendar":
-            await connectCalendar()
-        case "mail":
-            guard let hub = connectorHub else {
-                connectorNotice = "还没准备好，稍后再试"
-                return
-            }
-            if debugConnectorFake {
-                let known = await hub.mailCredentials()
-                    ?? MailCredentials(user: "fake@qq.com", password: "fake-auth-code")
-                await connectMail(known)
-                return
-            }
-            guard let saved = await hub.mailCredentials() else {
-                connectorNotice = "钥匙串里没有邮箱凭证了，请重新填写账号和授权码"
-                mailFormOpen = true
-                return
-            }
-            await connectMail(saved)
-        default:
-            break
+        guard id == "mail" else {
+            await connectConnector(id)
+            return
         }
+        guard let hub = connectorHub else {
+            connectorNotice = "还没准备好，稍后再试"
+            return
+        }
+        if debugConnectorFake {
+            let known = await hub.mailCredentials()
+                ?? MailCredentials(user: "fake@qq.com", password: "fake-auth-code")
+            await connectMail(known)
+            return
+        }
+        guard let saved = await hub.mailCredentials() else {
+            connectorNotice = "钥匙串里没有邮箱凭证了，请重新填写账号和授权码"
+            mailFormOpen = true
+            return
+        }
+        await connectMail(saved)
     }
 
     /// 断开连接：写 revoke；邮件同时删钥匙串凭证。
@@ -2005,6 +2122,8 @@ final class AppModel: ObservableObject {
                     await hub.setAdapter(fake)
                 }
                 mailFormOpen = false
+            } else {
+                try? await hub.deleteCredentials(for: id)
             }
             refreshFromProjection()
         } catch {

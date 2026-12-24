@@ -229,4 +229,121 @@ final class ConnectorPlanTests: XCTestCase {
         XCTAssertTrue(raw.pointers.isEmpty)
         XCTAssertTrue(raw.storedPointers.isEmpty)
     }
+
+    // MARK: - 声明式审批卡（新连接器）
+
+    func testDeclarativePreviews() {
+        let maps = ConnectorManifests.maps
+        let search = ConnectorPlan.makePreview(
+            manifest: maps, tool: "maps.search",
+            args: .object(["query": .string("  咖啡店 ")]), now: now, timeZone: tz
+        )
+        XCTAssertEqual(search?.title, "在地图搜地点")
+        XCTAssertEqual(search?.lines, ["搜什么：咖啡店"])
+        XCTAssertEqual(search?.effect, "会打开地图 App 搜索这个地点")
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: maps, tool: "maps.search",
+            args: .object([:]), now: now, timeZone: tz
+        ))
+        let directions = ConnectorPlan.makePreview(
+            manifest: maps, tool: "maps.directions",
+            args: .object(["to": .string("天安门"), "mode": .string("walking")]),
+            now: now, timeZone: tz
+        )
+        XCTAssertEqual(directions?.title, "在地图规划路线")
+        XCTAssertEqual(directions?.lines, ["终点：天安门", "方式：walking"])
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: maps, tool: "maps.directions",
+            args: .object(["from": .string("家")]), now: now, timeZone: tz
+        ))
+
+        let notes = ConnectorManifests.notes
+        let longBody = String(repeating: "字", count: 200)
+        let note = ConnectorPlan.makePreview(
+            manifest: notes, tool: "notes.create",
+            args: .object(["title": .string("会议纪要"), "body": .string(longBody)]),
+            now: now, timeZone: tz
+        )
+        XCTAssertEqual(note?.title, "改备忘录：新建备忘录")
+        XCTAssertEqual(note?.lines.count, 2)
+        XCTAssertTrue(note?.lines[1].hasSuffix("…") ?? false)
+        XCTAssertTrue(note?.lines[1].hasPrefix("正文：") ?? false)
+
+        let shortcuts = ConnectorManifests.shortcuts
+        let run = ConnectorPlan.makePreview(
+            manifest: shortcuts, tool: "shortcuts.run",
+            args: .object(["name": .string("早上好")]), now: now, timeZone: tz
+        )
+        XCTAssertEqual(run?.title, "运行快捷指令")
+        XCTAssertEqual(run?.lines, ["快捷指令：早上好"])
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: shortcuts, tool: "shortcuts.run",
+            args: .object([:]), now: now, timeZone: tz
+        ))
+
+        let safari = ConnectorManifests.safari
+        let open = ConnectorPlan.makePreview(
+            manifest: safari, tool: "safari.open_url",
+            args: .object(["url": .string("https://example.com/page")]),
+            now: now, timeZone: tz
+        )
+        XCTAssertEqual(open?.title, "在 Safari 打开网页")
+        XCTAssertEqual(open?.lines, ["网址：https://example.com/page"])
+        XCTAssertEqual(open?.effect, "会在 Safari 里打开这个网页")
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: safari, tool: "safari.open_url",
+            args: .object([:]), now: now, timeZone: tz
+        ))
+
+        // 无字段的写动作（音乐播放控制）也能出卡
+        let music = ConnectorManifests.music
+        let play = ConnectorPlan.makePreview(
+            manifest: music, tool: "music.playpause", args: .object([:]), now: now, timeZone: tz
+        )
+        XCTAssertEqual(play?.title, "控制音乐：播放 / 暂停")
+        XCTAssertEqual(play?.lines, [])
+        XCTAssertEqual(play?.effect, "会切换音乐播放状态")
+        let song = ConnectorPlan.makePreview(
+            manifest: music, tool: "music.play",
+            args: .object(["query": .string("晴天"), "artist": .string("周杰伦")]),
+            now: now, timeZone: tz
+        )
+        XCTAssertEqual(song?.title, "控制音乐：点歌播放")
+        XCTAssertEqual(song?.lines, ["歌名 / 关键词：晴天", "歌手：周杰伦"])
+        XCTAssertEqual(song?.effect, "会切到这首歌并开始播放")
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: music, tool: "music.play", args: .object([:]), now: now, timeZone: tz
+        ))
+    }
+
+    func testConnectorTemplateRender() {
+        let item: JSONValue = .object([
+            "title": .string("交水费"),
+            "due": .string("2026-12-18T10:30:00+08:00"),
+            "start": .string("2026-12-18T11:00:00+08:00"),
+            "from": .string("张三"),
+            "subject": .string("周会"),
+        ])
+        XCTAssertEqual(
+            ConnectorTemplate.render("{time} {title}", item: item, timeZone: tz),
+            "11:00 交水费"
+        )
+        XCTAssertEqual(
+            ConnectorTemplate.render("日历：{title}", item: item, timeZone: tz),
+            "日历：交水费"
+        )
+        XCTAssertEqual(
+            ConnectorTemplate.render("{due} {title}", item: item, timeZone: tz),
+            "10:30 交水费"
+        )
+        XCTAssertEqual(
+            ConnectorTemplate.render("{from}：{subject}", item: item, timeZone: tz),
+            "张三：周会"
+        )
+        XCTAssertEqual(
+            ConnectorTemplate.render("{due} {title}", item: .object(["title": .string("无到期")]), timeZone: tz),
+            "无到期"
+        )
+        XCTAssertEqual(ConnectorTemplate.clockLabel(nil, timeZone: tz), "—")
+    }
 }

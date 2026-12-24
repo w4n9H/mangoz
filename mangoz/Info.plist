@@ -13,5 +13,7 @@
 	<string>MangoZ 用系统日历读你未来 60 天的日程；只有你在确认卡上批准后才会新建或删除日程。</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>MangoZ 用系统日历读你未来 60 天的日程；只有你在确认卡上批准后才会新建或删除日程。</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>MangoZ 需要控制备忘录、音乐、Safari 等你授权的应用，来执行你确认过的读 / 写操作。</string>
 </dict>
 </plist>

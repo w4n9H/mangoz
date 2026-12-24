@@ -27,6 +27,24 @@ public enum ConnectorPlan {
         now: Date, timeZone: TimeZone = .current
     ) -> ApprovalPreview? {
         guard let spec = manifest.tool(tool) else { return nil }
+        // 新连接器：manifest 里声明的通用审批卡（按字段取 args，必填缺了 → nil）
+        if let template = spec.preview {
+            var lines: [String] = []
+            for field in template.fields {
+                guard let value = trimmed(args, field.arg) else {
+                    if field.required { return nil }
+                    continue
+                }
+                let display = value.count > 160 ? String(value.prefix(160)) + "…" : value
+                lines.append("\(field.label)：\(display)")
+            }
+            return ApprovalPreview(
+                title: template.title,
+                lines: lines,
+                effect: template.effect,
+                note: template.note
+            )
+        }
         switch spec.name {
         case "calendar.create_event":
             guard let title = trimmed(args, "title"), let start = trimmed(args, "start"),
@@ -132,7 +150,9 @@ public enum ConnectorPlan {
         var out: [ConnectorPointer] = []
         var seen = Set<String>()
         for item in items {
-            let external = trimmed(item, "event_id") ?? trimmed(item, "message_id") ?? trimmed(item, "id")
+            let external = trimmed(item, "event_id") ?? trimmed(item, "message_id")
+                ?? trimmed(item, "note_id")
+                ?? trimmed(item, "id")
             let etag = trimmed(item, "etag") ?? trimmed(item, "message_id")
             guard let external, let etag else { continue }
             let id = pointerID(connector: connector, externalID: external)
@@ -190,6 +210,50 @@ public enum ConnectorPlan {
         return ConnectorPointer(
             id: id, connector: parsed.connector, etag: hash, epoch: parsed.epoch
         )
+    }
+}
+
+/// 声明式模板渲染（轮询事件标题 / 摘要、清晨快照条目）：`{key}` 取条目字段，
+/// `{time}` 取 start / due / date 格式化成 HH:mm，`{due}` 同理但缺省为空。
+public enum ConnectorTemplate {
+    public static func render(
+        _ template: String, item: JSONValue, timeZone: TimeZone = .current
+    ) -> String {
+        guard template.contains("{") else { return template }
+        let pattern = "\\{([a-zA-Z0-9_]+)\\}"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return template }
+        let ns = template as NSString
+        let matches = regex.matches(in: template, range: NSRange(location: 0, length: ns.length))
+        var out = template
+        for match in matches.reversed() {
+            guard match.numberOfRanges == 2 else { continue }
+            let key = ns.substring(with: match.range(at: 1))
+            let value: String
+            switch key {
+            case "time":
+                value = clockLabel(
+                    item.optionalString("start") ?? item.optionalString("due")
+                        ?? item.optionalString("date"),
+                    timeZone: timeZone
+                )
+            case "due":
+                value = item.optionalString("due").map { clockLabel($0, timeZone: timeZone) } ?? ""
+            default:
+                value = item.optionalString(key) ?? ""
+            }
+            out = (out as NSString).replacingCharacters(in: match.range, with: value)
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func clockLabel(_ raw: String?, timeZone: TimeZone) -> String {
+        guard let raw, let date = Timestamp.parse(raw) else { return raw ?? "—" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
     }
 }
 

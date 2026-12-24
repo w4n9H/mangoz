@@ -136,13 +136,59 @@ final class ConnectorHubTests: XCTestCase {
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
-    private func makeHub() -> ConnectorHub {
+    private func makeHub(subscriptionsEnabled: Bool = true) -> ConnectorHub {
         ConnectorHub(
+            writer: writer, reader: reader, projector: projector,
+            clock: clock, timeZone: tz,
+            adapters: ["calendar": calendarFake, "mail": mailFake],
+            credentials: InMemoryConnectorCredentials(),
+            subscriptionsEnabled: subscriptionsEnabled
+        )
+    }
+
+    /// 生产默认（`subscriptionsEnabled` 缺省 = `ConnectorEventSubscriptions.isEnabled`）：连接不自动订阅、不轮询。
+    func testSubscriptionsPausedByDefault() async throws {
+        let t0 = date(2026, 12, 21, 10, 0)
+        clock.set(t0)
+        let paused = ConnectorHub(
             writer: writer, reader: reader, projector: projector,
             clock: clock, timeZone: tz,
             adapters: ["calendar": calendarFake, "mail": mailFake],
             credentials: InMemoryConnectorCredentials()
         )
+        let state = try await paused.connect(connector: "calendar")
+        XCTAssertTrue(state.subscribed.isEmpty, "订阅暂停：连接时不自动订阅")
+        let box = HubEventBox()
+        await paused.pollIfDue(now: t0) { event in box.add(event) }
+        XCTAssertTrue(box.events.isEmpty, "订阅暂停：不轮询、不产生事件")
+        XCTAssertTrue(calendarFake.calls.isEmpty)
+    }
+
+    /// 关闭应用再打开：连接状态在账本 / 投影里，新建 hub 后仍为已连接且不用重新连接即可读。
+    func testConnectedStateSurvivesRestartWithoutReconnect() async throws {
+        let t0 = date(2026, 12, 21, 10, 0)
+        clock.set(t0)
+        _ = try await hub.connect(connector: "calendar")
+        let reopenedProjector = try Projector(databaseURL: root.appending(path: "db/mangoz.sqlite"))
+        let reopened = ConnectorHub(
+            writer: writer, reader: reader, projector: reopenedProjector,
+            clock: clock, timeZone: tz,
+            adapters: ["calendar": calendarFake, "mail": mailFake],
+            credentials: InMemoryConnectorCredentials(),
+            subscriptionsEnabled: true
+        )
+        let state = try await reopened.state(for: "calendar")
+        XCTAssertEqual(state.status, .connected)
+        XCTAssertTrue(state.hasScope("calendar.read"))
+        let result = await reopened.perform(
+            connector: "calendar", tool: "calendar.list_events",
+            args: .object(["days": .int(1)]), idempotencyKey: nil
+        )
+        guard case .success(let output) = result else {
+            return XCTFail("重启后应直接可读，无需重新连接")
+        }
+        XCTAssertFalse(output.summary.isEmpty)
+        XCTAssertGreaterThanOrEqual(calendarFake.calls.count, 1)
     }
 
     private func poll(_ now: Date, box: HubEventBox, hub: ConnectorHub? = nil) async {
@@ -295,4 +341,5 @@ final class ConnectorHubTests: XCTestCase {
         let disabled = await hub.morningSnapshot(now: now)
         XCTAssertNil(disabled)
     }
+
 }

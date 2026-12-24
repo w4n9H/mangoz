@@ -100,6 +100,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private let connectors: ConnectorHub?
     /// P7.4：能力档（工具箱 / 连接器读写 / 订阅的能力开关；缺省 `.steady`）
     private let capabilities: CapabilityProfile
+    /// 事件订阅开关（默认跟随 `ConnectorEventSubscriptions.isEnabled`，当前暂停）。
+    private let connectorSubscriptionsEnabled: Bool
 
     public init(
         writer: LedgerWriter,
@@ -121,7 +123,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         blobs: BlobStore? = nil,
         wakeScheduler: (any WakeScheduling)? = nil,
         connectors: ConnectorHub? = nil,
-        capabilities: CapabilityProfile = .steady
+        capabilities: CapabilityProfile = .steady,
+        connectorSubscriptionsEnabled: Bool = ConnectorEventSubscriptions.isEnabled
     ) {
         self.writer = writer
         self.reader = reader
@@ -147,6 +150,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         self.wakeScheduler = wakeScheduler
         self.connectors = connectors
         self.capabilities = capabilities
+        self.connectorSubscriptionsEnabled = connectorSubscriptionsEnabled
     }
 
     // MARK: - 只读批判定（P3.4 loop）
@@ -734,9 +738,10 @@ public final class ToolExecutor: ToolRunning, Sendable {
         let text = (try? LedgerCodec.encodePayloadText(.object(["connectors": .array(rows)])))
             ?? "{\"connectors\":[]}"
         if rows.isEmpty {
+            let names = ConnectorManifests.all.map(\.name).joined(separator: " / ")
             return ToolOutcome(
                 status: .ok,
-                content: text + "\n还没连接任何连接器（日历 / 邮件）。",
+                content: text + "\n还没连接任何连接器（\(names)）。",
                 summary: "还没连接任何连接器"
             )
         }
@@ -780,7 +785,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         guard let manifest = ConnectorManifests.manifest(id: connector) else {
             return connectorErrorOutcome(
                 .connectorUnknown,
-                message: "没有这个连接器：\(connector)（只支持日历 / 邮件）。",
+                message: "没有这个连接器：\(connector)。",
                 connector: connector, tool: toolName
             )
         }
@@ -975,7 +980,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         guard let manifest = ConnectorManifests.manifest(id: connector) else {
             return connectorErrorOutcome(
                 .connectorUnknown,
-                message: "没有这个连接器：\(connector)（只支持日历 / 邮件）。",
+                message: "没有这个连接器：\(connector)。",
                 connector: connector
             )
         }
@@ -987,6 +992,12 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
         guard capabilities.connectorRead, capabilities.connectorSubscribe else {
             return capabilityDisabledOutcome()
+        }
+        guard connectorSubscriptionsEnabled else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "连接器事件订阅暂时停用（连接器目前只保留操作能力，后续开放）。"
+            )
         }
         guard let hub = connectors else {
             return connectorErrorOutcome(
@@ -1006,7 +1017,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 .connectorNotConnected, connector: connector, tool: eventID
             )
         }
-        let doneSummary = connector == "mail" ? "订阅了新邮件" : "订阅了日历事件"
+        let doneSummary = event.subscribeSummary ?? "订阅了\(event.title)"
         let doneContent = "已订阅：\(event.title)（\(manifest.name)）"
         if approved {
             if !state.subscribed.contains(eventID) {
@@ -1018,7 +1029,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return ToolOutcome(status: .ok, content: doneContent, summary: doneSummary)
         }
         let preview = ApprovalPreview(
-            title: connector == "mail" ? "订阅新邮件" : "订阅日历事件",
+            title: event.subscribeTitle ?? "订阅\(event.title)",
             lines: [
                 "订阅\(event.title)：有新动静时叫醒我，只看不碰、不会擅自联系别人",
                 "每 \(event.pollMinutes) 分钟看一次；可随时在设置 → 连接器页签里关",
