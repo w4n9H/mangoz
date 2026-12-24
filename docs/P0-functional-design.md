@@ -110,7 +110,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 
 ### D9 · 工程纪律（沿用 MangoY P0 D8；raw 未写，本文补）
 
-- **结论**：版本从 `0.1.0` 起；一段做完、门禁全绿 → **停下等拍板再 commit**，不自动 commit；一阶段一份 `Pn-functional-design.md`、一波提交、不并行；门禁三件 = `swift test`（MangoZCore，含 GoldenTests）+ `xcodebuild build`（App）+ 手测清单；每个新断言先造一次红。
+- **结论**：版本从 `0.1.0` 起；一段做完、门禁全绿 → **停下等拍板再 commit**，不自动 commit；一阶段一份 `Pn-functional-design.md`、一波提交、不并行；门禁三件 = `swift test`（MangoZCore，含 GoldenTests）+ `xcodebuild build`（App）+ 手测清单；每个新断言先造一次红；提交信息规范见 README「提交规范（commit）」（`type(scope): 中文摘要`，2026-12-24 定）。
 - **理由**：单人、无 review —— 门禁是唯一第二双眼睛（而它只管一半，剩下一半归逐行读 diff）。
 
 ### D10 · 语音输入与图片理解 v1 就做：你说话 / 贴图，走 MiniMax、搬 MangoX 实现

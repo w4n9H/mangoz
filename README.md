@@ -17,6 +17,33 @@ open .build-app/Build/Products/Debug/mangoz.app
 - 产物：`.build-app/Build/Products/Debug/mangoz.app`（Debug 显示名 `MangoZ Dev`、bundle id `moofs.mangoz.dev`；`LSUIElement`，无 Dock 图标，只驻菜单栏（芒果图标））。
 - 单测不联网（真实 MiniMax live smoke 默认跳过，需 `MANGOZ_LIVE_SMOKE=1` 且 Keychain 有 key）。
 
+## 提交规范（commit）
+
+统一用中文、结构化前缀；`commit` 前必须 `./scripts/gate.sh` 全绿，且等用户拍板，不自动 commit / push / tag。
+
+- **标题**：`<type>(<scope>): <中文摘要>`。一行写完，中文不超过 40 字，句末不加句号；只动一个明确模块时写 `scope`，跨模块可省略。
+- **type**（只用下列小写英文）：
+  `feat` 新功能 / 新能力 · `fix` 修 bug、纠正行为 · `style` 纯视觉 / 布局 / 样式（不改逻辑）· `refactor` 重构（行为不变）· `perf` 性能 · `test` 只动测试 · `docs` 只动文档 · `ci` 构建脚本 / CI / 门禁 · `release` 版本号 / CHANGELOG / 发版 · `chore` 其它杂务（少用，能归上面就别用）。`git revert` 生成的 `revert` / `Revert` 保留。
+- **scope**：取本次改动的主模块，小写英文，沿用既有叫法：`connectors` / `composer` / `settings` / `wake` / `access` / `persona` / `menubar` / `tools` / `runtime` / `evals` / `narrative` / `build` / `ci` / `release` 等。
+- **摘要用简体中文**：动宾结构，说清「改了什么、现在行为是什么」；不写英文动词短语（不要 `feat: add ...`、`Fixed bug`）。
+- **专有名词保留原样**：产品 / 系统 / API / 工具名和代码标识符照写，如 `Safari`、`Apple Maps`、`DeepSeek`、`MusicKit`、`music.play`、`wake.schedule`、`GATE GREEN`（即：中文叙述 + 英文专名，不整句英文）。
+- **正文（body）**：标题说不清「为什么 / 连带影响」时才写，空一行后分点中文写，只写结果不写过程。涉及取舍、行为变化、兼容 / 迁移、被停用或留待恢复的能力，必须写。
+- **粒度与内容**：一个逻辑变更一条提交；不把无关改动混在一起；不写「by AI」/ 生成工具署名 /「本轮 / 本回合」之类过程话。
+- **历史**：已推送到远端的英文提交不重写；新提交一律按本规范。
+
+示例：
+
+```text
+fix(composer): 输入框聚焦时隐藏自定义占位，避免与插入点重叠
+```
+
+```text
+feat(connectors): 精简连接器并接入地图、天气，暂停事件订阅
+
+- 移除提醒事项、通讯录、照片、信息，新增地图（调起苹果地图）与天气（公开天气接口）
+- 暂停事件订阅与后台轮询，只保留操作能力；代码保留，开关可恢复
+```
+
 ## 正式版、图标与发版
 
 - **正式版**：显示名 `MangoZ`、bundle id `moofs.mangoz`、版本号 `MARKETING_VERSION = 0.1.1`（Debug 用 `MangoZ Dev` / `moofs.mangoz.dev` 隔离）。
