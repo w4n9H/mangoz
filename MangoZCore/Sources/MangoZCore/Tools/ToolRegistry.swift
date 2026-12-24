@@ -50,11 +50,13 @@ public struct ToolRegistryError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// 工具目录（P3 设计 §4）：33 项 = 常驻 20 + 按需 12 + 第 33 个生图 `generate_image`（常驻第 21）。
+/// 工具目录（P7.6 工具瘦身，2026-12-24）：24 项 = 常驻 16（可调 15：文件读 3 + 文件写 3 + 执行 2 + Web 2
+/// + 问询 1（`ask`）+ 读自己 2 + 唤醒 1 + 生图 1；`approve` 是卡机制不算可调）+ 按需 8（修订 6 + 连接器 2）。
 ///
-/// P7.4 点亮连接器 3 项（按需）：`enabled` = 常驻 20 + 生图 1 + 修订 7 + 连接器 3 = 31 项；
-/// `approve` 是机制不是工具；只剩 CU 2 项按阶段保留（`planned("不上线")`）。
-/// 四个禁名（`constitution.update` / `seed.update` / `ledger.edit` / `external → persona`）压根不在目录里。
+/// 2026-12-24 瘦身前是 33 项：砍掉 `screen.capture` / `screen.act`（不上线占位）、`connector.subscribe`（订阅暂停）、
+/// `ledger.read`（调试用）、`growth.freeze`（设置里已有开关）、`skill.load`（无安装 UI）；`job.start` / `job.status` /
+/// `job.cancel` 合为 `job`；`narrative.recall` + `narrative.project` 合为 `narrative.read`。
+/// 三个禁名（`constitution.update` / `seed.update` / `ledger.edit` / `external → persona`）压根不在目录里。
 public enum ToolRegistry {
     // MARK: - 禁名
 
@@ -64,12 +66,13 @@ public enum ToolRegistry {
         "constitution.update", "seed.update", "ledger.edit",
     ]
 
-    /// 修订成长只允许这 7 个工具（不含任何第 8 个入口；`lint` 锁死）。
+    /// 修订成长只允许这 6 个工具（不含任何第 7 个入口；`lint` 锁死）。`growth.freeze` 已砍，冻结在设置「成长」页开关。
     public static let revisionToolNames: [String] = GrowthGate.revisionToolNames
 
-    /// P7.4：连接器 3 个按需工具（`group == "连接器"`；`lint` 锁死数量 3 且必须 enabled + 按需）。
+    /// P7.4：连接器 2 个按需工具（`group == "连接器"`；`lint` 锁死数量 2 且必须 enabled + 按需）。
+    /// `connector.subscribe` 已砍（事件订阅总开关暂停，从未对模型开放）。
     public static let connectorToolNames: [String] = [
-        "connector.list", "connector.call", "connector.subscribe",
+        "connector.list", "connector.call",
     ]
 
     // MARK: - 目录
@@ -165,7 +168,7 @@ public enum ToolRegistry {
             properties: ["path": pathField],
             required: ["path"]
         ),
-        // ── 常驻 · 执行（4）
+        // ── 常驻 · 执行（2：shell.run + 后台 job）
         item(
             "shell.run", group: "执行", effect: .read, gate: .auto, timeout: 30, dynamicEffect: true,
             summary: "跑一条 shell 命令（只读白名单自动；改文件 / 装包 / 联网 / 不可逆模式先出确认卡）。",
@@ -176,25 +179,15 @@ public enum ToolRegistry {
             required: ["command"]
         ),
         item(
-            "job.start", group: "执行", effect: .write, gate: .confirm, timeout: 10,
-            summary: "在后台起一个长命令（不堵 loop），返回 job_id；之后用 job.status 查。",
+            "job", group: "执行", effect: .read, gate: .auto, timeout: 10, dynamicEffect: true,
+            summary: "后台长命令：action=start 起一个（command + 可选 cwd；永远先出确认卡，返回 job_id）；action=status 查状态与输出（job_id）；action=cancel 终止自己起的任务（job_id）。",
             properties: [
+                "action": JSONSchema.string(`enum`: ["start", "status", "cancel"]),
                 "command": JSONSchema.string(minLength: 1, maxLength: 4000),
                 "cwd": pathField,
+                "job_id": JSONSchema.string(minLength: 1, maxLength: 80),
             ],
-            required: ["command"]
-        ),
-        item(
-            "job.status", group: "执行", effect: .read, gate: .auto, timeout: 10,
-            summary: "查后台任务的状态与输出摘要。",
-            properties: ["job_id": JSONSchema.string(minLength: 1, maxLength: 80)],
-            required: ["job_id"]
-        ),
-        item(
-            "job.cancel", group: "执行", effect: .write, gate: .auto, timeout: 10,
-            summary: "终止自己起的后台任务。",
-            properties: ["job_id": JSONSchema.string(minLength: 1, maxLength: 80)],
-            required: ["job_id"]
+            required: ["action"]
         ),
         // ── 常驻 · Web（2；2026-12-19 拍板：走 DeepSeek 独立 Search & Fetch API，按 DeepSeek key 条件启用）
         item(
@@ -231,35 +224,17 @@ public enum ToolRegistry {
             summary: "闸门出卡的机制名（不是可调工具）：external / 出区写 / trash 由执行器出卡，预览从真实参数生成。",
             properties: ["preview": JSONSchema.string(maxLength: 2000)]
         ),
-        // ── 常驻 · 读自己（4）
+        // ── 常驻 · 读自己（2：读记忆 + 指针）
         item(
-            "ledger.read", group: "读自己", effect: .read, gate: .auto, timeout: 30,
-            summary: "按 seq 读原始账本事件（只读、改不了旧行）：给区间或条数。",
-            properties: [
-                "from_seq": JSONSchema.integer(minimum: 1),
-                "to_seq": JSONSchema.integer(minimum: 1),
-                "limit": JSONSchema.integer(minimum: 1, maximum: 200),
-            ]
-        ),
-        item(
-            "narrative.recall", group: "读自己", effect: .read, gate: .auto, timeout: 30,
-            summary: "在自己的叙事投影里搜带 seq 的片段（召回：top 8，每条带出处与是否证据）。",
+            "narrative.read", group: "读自己", effect: .read, gate: .auto, timeout: 30,
+            summary: "读自己的记忆：给 query 就在记忆里检索相关片段（top 8，每条带 seq 与是否证据）；给 table（facts / people / prospects / episodes / procedures）就列那张表（可再给 query 过滤），只读。",
             properties: [
                 "query": queryField,
-                "limit": JSONSchema.integer(minimum: 1, maximum: 20),
-            ],
-            required: ["query"]
-        ),
-        item(
-            "narrative.project", group: "读自己", effect: .read, gate: .auto, timeout: 30,
-            summary: "读叙事投影的某张表（facts / people / prospects / episodes / procedures），只读。",
-            properties: [
                 "table": JSONSchema.string(
                     `enum`: ["facts", "people", "prospects", "episodes", "procedures"]
                 ),
-                "query": JSONSchema.string(maxLength: 200),
-            ],
-            required: ["table"]
+                "limit": JSONSchema.integer(minimum: 1, maximum: 20),
+            ]
         ),
         item(
             "pointer", group: "读自己", effect: .read, gate: .auto, timeout: 30,
@@ -295,15 +270,7 @@ public enum ToolRegistry {
             ],
             required: ["because", "check"]
         ),
-        // ── 常驻 · 技能（1，P6）
-        item(
-            "skill.load", group: "技能",
-            effect: .read, gate: .auto, timeout: 30,
-            summary: "按需读一份 SKILL.md（按名字；外部 skill 也过同一套 effect 门槛）。",
-            properties: ["name": JSONSchema.string(minLength: 1, maxLength: 120)],
-            required: ["name"]
-        ),
-        // ── 按需 · 连接器（3，P7.4）
+        // ── 按需 · 连接器（2，P7.4）
         item(
             "connector.list", group: "连接器", resident: false,
             effect: .read, gate: .auto, timeout: 20,
@@ -321,36 +288,7 @@ public enum ToolRegistry {
             ],
             required: ["connector", "tool"]
         ),
-        item(
-            "connector.subscribe", group: "连接器", resident: false,
-            effect: .write, gate: .confirm, timeout: 20,
-            summary: "订阅连接器事件（webhook / 轮询 → connector_event，同 event id 去重）。",
-            properties: [
-                "connector": JSONSchema.string(minLength: 1, maxLength: 60),
-                "event": JSONSchema.string(minLength: 1, maxLength: 120),
-            ],
-            required: ["connector", "event"]
-        ),
-        // ── 按需 · Computer use（2，v1 不上线）
-        item(
-            "screen.capture", group: "Computer use", resident: false, availability: .planned("不上线"),
-            effect: .read, gate: .auto, timeout: 30,
-            summary: "截屏看一眼（v1 不上线；上时只在「屏幕前 · 逐步确认」模式，视觉结果标低置信度）。",
-            properties: ["display": JSONSchema.integer(minimum: 0, maximum: 8)]
-        ),
-        item(
-            "screen.act", group: "Computer use", resident: false, availability: .planned("不上线"),
-            effect: .external, gate: .confirm, timeout: 30,
-            summary: "在屏幕上点一下 / 输一行（v1 不上线；只在你当场确认的一步执行，密码 / 验证码交还给你）。",
-            properties: [
-                "action": JSONSchema.string(`enum`: ["click", "type", "key"]),
-                "x": JSONSchema.integer(minimum: 0),
-                "y": JSONSchema.integer(minimum: 0),
-                "text": JSONSchema.string(maxLength: 2000),
-            ],
-            required: ["action"]
-        ),
-        // ── 按需 · 自我修订（7，P6）
+        // ── 按需 · 自我修订（6，P6；growth.freeze 已砍，设置「成长」页开关替代）
         item(
             "style.note", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
@@ -419,14 +357,7 @@ public enum ToolRegistry {
             ],
             required: ["topic", "statement", "evidence"]
         ),
-        item(
-            "growth.freeze", group: "自我修订", resident: false,
-            effect: .write, gate: .auto, timeout: 5,
-            summary: "冻结成长（停在当前版本，立即生效、无冷却、可随时解冻）。",
-            properties: ["frozen": JSONSchema.boolean()],
-            required: ["frozen"]
-        ),
-        // ── 生图（第 33 个 · 常驻第 21；P3 设计 §8）
+        // ── 生图（常驻第 15、可调第 15；P3 设计 §8）
         item(
             "generate_image", group: "生图", effect: .external, gate: .confirm, timeout: 620,
             summary: "用 MiniMax 画一张 1:1 的图（先出确认卡带档位与单价；批准后画，图存到工作区第一个授权根的 Images/ 下并以回执里的真实路径为准，别自己编路径）。",
@@ -443,7 +374,7 @@ public enum ToolRegistry {
     public static let webToolNames: Set<String> = ["web.search", "web.fetch"]
 
     /// 本轮进请求 `tools` 字段的常驻工具（只放已启用的常驻；按需能力不占名额）。
-    /// `webEnabled == false`（没配 DeepSeek key）时不含 `web.search` / `web.fetch` → 18 项；配了 20 项。
+    /// `webEnabled == false`（没配 DeepSeek key）时不含 `web.search` / `web.fetch` → 13 项；配了 15 项。
     public static func requestSpecs(webEnabled: Bool) -> [ToolSpec] {
         catalog.compactMap { item in
             guard item.availability == .enabled, item.resident else { return nil }
@@ -457,25 +388,20 @@ public enum ToolRegistry {
     }
 
     /// 按能力档过滤后的按需能力是否对模型开放。
-    /// 连接器事件订阅暂停时（`ConnectorEventSubscriptions.isEnabled == false`）不开放 `connector.subscribe`，
-    /// 只保留操作能力 `connector.list` / `connector.call`。
     private static func isExposedOnDemand(
         _ item: ToolCatalogItem, capabilities: CapabilityProfile
     ) -> Bool {
         guard !item.resident, item.availability == .enabled else { return false }
         if item.group == "连接器" {
             guard capabilities.connectorRead else { return false }
-            if item.spec.name == "connector.subscribe" && !ConnectorEventSubscriptions.isEnabled {
-                return false
-            }
         }
         if item.group == "自我修订" && !capabilities.revisionTools { return false }
         return true
     }
 
-    /// 用户回合的请求 `tools`：常驻 + 已启用按需（修订 7 + 连接器；订阅暂停时连接器 2 = 9）→ steady / W4 = 29 / 27。
-    /// 能力档（P7.4）：W1 关连接器 → 常驻 20 / 18；W2 / W3 只开连接器读（订阅暂停时 2 → 22 / 20）；W4 / steady 29 / 27。
-    /// 醒来回合仍只用 `requestSpecs`（20 / 18）；按需在醒来回合由 `rejectWakeTool` 拒。
+    /// 用户回合的请求 `tools`：常驻 + 已启用按需（修订 6 + 连接器 2 = 8）→ steady / W4 = 23 / 21。
+    /// 能力档（P7.4）：W1 关连接器 → 常驻 15 / 13；W2 / W3 只开连接器读（2）→ 17 / 15；W4 / steady 23 / 21。
+    /// 醒来回合仍只用 `requestSpecs`（15 / 13）；按需在醒来回合由 `rejectWakeTool` 拒。
     public static func userTurnSpecs(
         webEnabled: Bool, capabilities: CapabilityProfile = .steady
     ) -> [ToolSpec] {
@@ -487,17 +413,17 @@ public enum ToolRegistry {
         return resident + onDemand
     }
 
-    /// 12 个按需能力的名字（目录顺序）。
+    /// 8 个按需能力的名字（目录顺序）。
     public static var onDemandNames: [String] {
         catalog.filter { !$0.resident }.map(\.spec.name)
     }
 
-    /// 已启用按需能力（目录顺序；steady = 连接器 2 + 修订 7 = 9，订阅暂停时）。
+    /// 已启用按需能力（目录顺序；steady = 连接器 2 + 修订 6 = 8）。
     public static var enabledOnDemandNames: [String] {
         enabledOnDemandNames(capabilities: .steady)
     }
 
-    /// 按能力档过滤后的已启用按需能力（W1 = []；W2 / W3 = 连接器 2；W4 / steady = 9）。
+    /// 按能力档过滤后的已启用按需能力（W1 = []；W2 / W3 = 连接器 2；W4 / steady = 8）。
     public static func enabledOnDemandNames(capabilities: CapabilityProfile) -> [String] {
         catalog.compactMap { item -> String? in
             guard isExposedOnDemand(item, capabilities: capabilities) else { return nil }
@@ -512,7 +438,7 @@ public enum ToolRegistry {
 
     // MARK: - 稳定层「工具约定」+ digest
 
-    /// 稳定层「工具约定」块（P3.4 拼进 system 最前的稳定前缀；P6.3 点亮修订 7；P7.4 按能力档同源生成）。
+    /// 稳定层「工具约定」块（P3.4 拼进 system 最前的稳定前缀；P6.3 点亮修订；P7.4 按能力档同源生成）。
     /// 只描述**已启用**的能力；未接入的按需能力不列名，不诱导模型调不存在的工具。
     /// `webEnabled == false` 时不列 `web.search` / `web.fetch`（与请求 `tools` 同源）。
     public static func conventions(
@@ -540,7 +466,7 @@ public enum ToolRegistry {
             let tail = capabilities.revisionTools ? "；修订只在你说话的回合可调，醒来回合只读。" : "。"
             lines.append("- 按需能力（要用时再取）：\(onDemand.joined(separator: "、"))\(tail)")
             if capabilities.revisionTools {
-                lines.append("- 修订成长只能走这 7 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止。")
+                lines.append("- 修订成长只能走这 6 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止（冻结 / 解冻在设置「成长」页）。")
                 lines.append("- 记你认识的人或宠物（朋友 / 同事 / 家人 / 宠物等，说出了名字或关系）用 relationship.propose（name=名字，rel=关系，可附一句说明）；只说自己的情况 / 偏好才用 user_model.propose；回复里别复述 rcpt_… / seq 这类内部编号。")
                 lines.append("- 用户给的是多步骤流程（先…再…最后…，或「以后就按这个步骤来」）用 procedural.learn（name / when_to_use / steps 列表）；说话语气、回复长短、用词等个人偏好 / 默契才用 style.note；别把流程记成 style.note。")
             }
@@ -585,8 +511,8 @@ public enum ToolRegistry {
     public static func lint(_ items: [ToolCatalogItem] = ToolRegistry.catalog) -> [String] {
         var issues: [String] = []
         var seen = Set<String>()
-        if revisionToolNames.count != 7 {
-            issues.append("修订工具名单必须恰好 7 个（当前 \(revisionToolNames.count) 个）")
+        if revisionToolNames.count != 6 {
+            issues.append("修订工具名单必须恰好 6 个（当前 \(revisionToolNames.count) 个）")
         }
         if Set(revisionToolNames).count != revisionToolNames.count {
             issues.append("修订工具名单有重名")
@@ -614,13 +540,13 @@ public enum ToolRegistry {
             }
             seen.insert(name)
             if item.group == "自我修订" && !revisionToolNames.contains(name) {
-                issues.append("目录里出现第 8 个修订入口：\(name)")
+                issues.append("目录里出现第 7 个修订入口：\(name)")
             }
             if revisionToolNames.contains(name) && item.group != "自我修订" {
                 issues.append("修订工具 \(name) 必须在「自我修订」组")
             }
             if item.group == "连接器" && !connectorToolNames.contains(name) {
-                issues.append("连接器组只允许 connector.list / connector.call / connector.subscribe：\(name)")
+                issues.append("连接器组只允许 connector.list / connector.call：\(name)")
             }
             if connectorToolNames.contains(name) {
                 if item.group != "连接器" {
@@ -691,7 +617,7 @@ public enum ToolRegistry {
                 }
             }
         }
-        // 目录必须盖住常驻 20 的四个禁名区：全局唯一禁名不得以任何形式被登记（已逐项查）
+        // 目录必须盖住常驻可调的四个禁名区：全局唯一禁名不得以任何形式被登记（已逐项查）
         return issues
     }
 

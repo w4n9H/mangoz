@@ -10,9 +10,9 @@ public enum Effect: String, Codable, Equatable, Hashable, Sendable, CaseIterable
 
 /// 闸门门槛（`ToolSpec.gate`，`[R §04]`）。
 ///
-/// - `auto`：直接做，不等你（read 档；`job.cancel` 这类停自己起的活）
+/// - `auto`：直接做，不等你（read 档；`job` 的 cancel 这类停自己起的活）
 /// - `inWorkspace`：工作区内自动；出工作区先确认（`write` / `edit`）
-/// - `confirm`：每次一张审批卡（`external`、`trash`、`job.start`、`shell.run` 写类）
+/// - `confirm`：每次一张审批卡（`external`、`trash`、`job` 的 start、`shell.run` 写类）
 /// - `doubleConfirm`：双确认（`irreversible`）
 public enum GatePolicy: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
     case auto, inWorkspace, confirm, doubleConfirm
@@ -45,7 +45,7 @@ public enum ToolResultStatus: String, Codable, Equatable, Hashable, Sendable, Ca
 /// 注册表启动时校验（`ToolRegistry.assert()`）：名字唯一、schema 是对象、effect 非空、
 /// gate 与 effect 相容、禁名不存在。
 public struct ToolSpec: Equatable, Sendable {
-    /// 全局唯一：`read` / `narrative.recall` / `generate_image` ……
+    /// 全局唯一：`read` / `narrative.read` / `generate_image` ……
     public let name: String
     /// 一句话；给模型看（进 `tools[].function.description`），也直接显示在界面上
     public let summary: String
@@ -55,9 +55,9 @@ public struct ToolSpec: Equatable, Sendable {
     public let effect: Effect
     /// 闸门门槛（`dynamicEffect == true` 时留 `.auto`，实际由 `effectOf(args)` 决定）
     public let gate: GatePolicy
-    /// 单工具超时（秒）；`job.*` 10 s、`generate_image` 620 s（H3 最长 600 s + 20 s）等按表
+    /// 单工具超时（秒）；`job` 10 s、`generate_image` 620 s（H3 最长 600 s + 20 s）等按表
     public let timeoutSeconds: Int
-    /// 内容决定 effect 的工具（`shell.run`）：P3.3 `effectOf(args)` 判 read/write/irreversible；
+    /// 内容决定 effect 的工具（`shell.run` / `job`）：P3.3 `effectOf(args)` 判 read/write/irreversible；
     /// 静态 `effect`/`gate` 只是占位（`.read` + `.auto`），lint 对它豁免 gate 相容检查。
     public let dynamicEffect: Bool
 

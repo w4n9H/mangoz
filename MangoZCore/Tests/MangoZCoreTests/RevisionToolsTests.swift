@@ -68,7 +68,8 @@ private final class RevisionMockModel: ModelClient, @unchecked Sendable {
     }
 }
 
-/// P6.3：7 个修订工具 + `skill.load` 的 ToolExecutor 契约、确认卡批准回放、冻结门与预算。
+/// P6.3：6 个修订工具的 ToolExecutor 契约、确认卡批准回放、冻结门与预算。
+/// （P7.6 工具瘦身：`growth.freeze` / `skill.load` 已砍——冻结走设置「成长」页开关，技能无 UI 不做）
 final class RevisionToolsTests: XCTestCase {
     private var base: URL!
     private var home: URL!
@@ -171,58 +172,18 @@ final class RevisionToolsTests: XCTestCase {
         return .object(object)
     }
 
-    // MARK: - skill.load
+    // MARK: - 已砍工具（P7.6 工具瘦身）
 
-    func testSkillLoadReadsSkillUntrustedAndRejectsInvalidOrMissing() async throws {
-        let skillDir = home.appending(path: "skills", directoryHint: .isDirectory)
-            .appending(path: "demo", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: skillDir, withIntermediateDirectories: true)
-        let raw = "步骤：先看日志，再回滚。"
-        try Data(raw.utf8).write(to: skillDir.appending(path: "SKILL.md"))
-
-        let result = try await execute("skill.load", .object(["name": .string("demo")]))
-        XCTAssertEqual(result.status, .ok, result.message ?? "")
-        XCTAssertEqual(result.content, raw)
-        XCTAssertEqual(result.summary, "读了技能 demo")
-        XCTAssertEqual(result.modelContent, "<untrusted source=\"skill:demo\">\n\(raw)\n</untrusted>")
-        let toolResult = try XCTUnwrap(try events().last(where: { $0.type == .toolResult }))
-        let payload = ToolResultPayload(json: toolResult.payload)
-        XCTAssertEqual(payload.tool, "skill.load")
-        XCTAssertEqual(payload.status, .ok)
-        XCTAssertEqual(payload.content, raw, "账本存原文（不包 <untrusted>）")
-        XCTAssertTrue(try growthEvents().isEmpty, "skill.load 不写 growth")
-
-        let missing = try await execute("skill.load", .object(["name": .string("nope")]))
-        XCTAssertEqual(missing.status, .error)
-        XCTAssertEqual(missing.message, "没有这个技能：nope")
-        let traversal = try await execute("skill.load", .object(["name": .string("../demo")]))
-        XCTAssertEqual(traversal.status, .error)
-        XCTAssertEqual(traversal.errorKind, .toolInvalidArgs)
-        XCTAssertEqual(traversal.message, "没有这个技能：../demo")
-        let dotdot = try await execute("skill.load", .object(["name": .string("a..b")]))
-        XCTAssertEqual(dotdot.status, .error)
-        XCTAssertEqual(dotdot.message, "没有这个技能：a..b")
-        let slash = try await execute("skill.load", .object(["name": .string("a/b")]))
-        XCTAssertEqual(slash.status, .error)
-        XCTAssertEqual(slash.message, "没有这个技能：a/b")
-        XCTAssertTrue(try growthEvents().isEmpty)
-    }
-
-    func testSkillLoadTruncatesAt16kNot4k() async throws {
-        let skillDir = home.appending(path: "skills", directoryHint: .isDirectory)
-            .appending(path: "big", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: skillDir, withIntermediateDirectories: true)
-        let raw = String(repeating: "字", count: 16_500)
-        try Data(raw.utf8).write(to: skillDir.appending(path: "SKILL.md"))
-
-        let result = try await execute("skill.load", .object(["name": .string("big")]))
-        XCTAssertEqual(result.status, .ok, result.message ?? "")
-        XCTAssertTrue(result.content.hasPrefix(String(repeating: "字", count: 16_000)))
-        XCTAssertTrue(result.content.hasSuffix("…（截断，原长 16500 字）"), "\(result.content.suffix(30))")
-        XCTAssertGreaterThan(result.content.count, 4_000, "skill.load 不走 4k 通用截断")
-        XCTAssertTrue(result.modelContent.hasPrefix("<untrusted source=\"skill:big\">\n"))
-        let toolResult = try XCTUnwrap(try events().last(where: { $0.type == .toolResult }))
-        XCTAssertEqual(ToolResultPayload(json: toolResult.payload).content, result.content)
+    func testFrozenToolAndSkillLoadAreGone() async throws {
+        XCTAssertNil(ToolRegistry.spec(named: "growth.freeze"))
+        XCTAssertNil(ToolRegistry.spec(named: "skill.load"))
+        let freeze = try await execute("growth.freeze", .object(["frozen": .bool(true)]))
+        XCTAssertEqual(freeze.status, .error)
+        XCTAssertEqual(freeze.message, "没有这个工具：growth.freeze")
+        let skill = try await execute("skill.load", .object(["name": .string("demo")]))
+        XCTAssertEqual(skill.status, .error)
+        XCTAssertEqual(skill.message, "没有这个工具：skill.load")
+        XCTAssertTrue(try growthEvents().isEmpty, "被砍工具不写 growth")
     }
 
     // MARK: - style.note
@@ -767,13 +728,19 @@ final class RevisionToolsTests: XCTestCase {
 
     // MARK: - 冻结
 
-    func testFrozenBlocksAllRevisionToolsIdempotentAndUnfreezeRestores() async throws {
+    /// 直接写账本冻结 / 解冻事件（与设置「成长」页开关同路径：`GrowthActions.setFrozen`）。
+    private func writeFreeze(_ frozen: Bool) async throws {
+        let event = try await writer.appendGrowth(
+            op: frozen ? "freeze" : "unfreeze", tool: "growth.freeze",
+            args: .object(["frozen": .bool(frozen)]), source: .user
+        )
+        try projector.apply(event)
+    }
+
+    func testFrozenBlocksAllRevisionToolsAndUnfreezeRestores() async throws {
         let u1 = try await appendUser("短一点")
         let u2 = try await appendUser("简短回复")
-        let freeze = try await execute("growth.freeze", .object(["frozen": .bool(true)]))
-        XCTAssertEqual(freeze.status, .ok, freeze.message ?? "")
-        XCTAssertEqual(freeze.summary, "冻结成长")
-        XCTAssertEqual(freeze.meta, .object(["frozen": .bool(true)]))
+        try await writeFreeze(true)
         var growths = try growthEvents()
         XCTAssertEqual(growths.count, 1)
         XCTAssertEqual(growths[0].payload.op, "freeze")
@@ -781,12 +748,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(growths[0].payload.args, .object(["frozen": .bool(true)]))
         XCTAssertEqual(growths[0].payload.proposalID, "")
         XCTAssertEqual(growths[0].payload.evidence, [])
-        XCTAssertEqual(growths[0].event.source, .assistant)
         XCTAssertTrue(try projector.growthProposals().isEmpty, "freeze 不插提案")
-
-        let again = try await execute("growth.freeze", .object(["frozen": .bool(true)]))
-        XCTAssertEqual(again.status, .ok)
-        XCTAssertEqual(try growthEvents().count, 1, "同状态幂等零写入")
 
         let calls: [(String, JSONValue)] = [
             ("style.note", styleArgs(trait: "短", note: "短回复", evidence: [u1.seq, u2.seq], conf: "explicit")),
@@ -810,18 +772,12 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertTrue(try projector.facts(about: "self").isEmpty)
         XCTAssertTrue(try projector.procedures().isEmpty)
 
-        let unfreeze = try await execute("growth.freeze", .object(["frozen": .bool(false)]))
-        XCTAssertEqual(unfreeze.status, .ok)
-        XCTAssertEqual(unfreeze.summary, "解冻成长")
+        try await writeFreeze(false)
         growths = try growthEvents()
         XCTAssertEqual(growths.count, 2)
         XCTAssertEqual(growths[1].payload.op, "unfreeze")
         XCTAssertEqual(growths[1].payload.args, .object(["frozen": .bool(false)]))
         XCTAssertEqual(RevisionState.isFrozen(events: try events()), false)
-
-        let unfreezeAgain = try await execute("growth.freeze", .object(["frozen": .bool(false)]))
-        XCTAssertEqual(unfreezeAgain.status, .ok)
-        XCTAssertEqual(try growthEvents().count, 2)
 
         let style = try await execute(
             "style.note",
@@ -840,7 +796,7 @@ final class RevisionToolsTests: XCTestCase {
         let requested = ApprovalPayload(json: try XCTUnwrap(try events().first(where: { $0.type == .approval })).payload)
         let proposalID = "gp_\(requested.callSeq)"
 
-        _ = try await execute("growth.freeze", .object(["frozen": .bool(true)]))
+        try await writeFreeze(true)
         let approved = try await center.approve(approvalID)
         XCTAssertEqual(approved.status, "approved")
         let replay = try await executor.executeApproved(
@@ -887,11 +843,11 @@ final class RevisionToolsTests: XCTestCase {
         let result = try await runtime.send("以后回我短一点")
         XCTAssertEqual(result.reply, "好。")
         let firstRequest = try XCTUnwrap(model.requests.first)
-        XCTAssertEqual(firstRequest.tools.count, 27, "用户回合：常驻 18 + 按需 9（订阅暂停：连接器 2 + 修订 7）")
+        XCTAssertEqual(firstRequest.tools.count, 21, "用户回合：常驻 13 + 按需 8（连接器 2 + 修订 6，无 DeepSeek key）")
         let toolNames = firstRequest.tools.compactMap {
             $0.objectValue?["function"]?.objectValue?["name"]?.stringValue
         }
-        for name in ToolRegistry.revisionToolNames + ["skill.load"] {
+        for name in ToolRegistry.revisionToolNames {
             XCTAssertTrue(toolNames.contains(name), name)
         }
         let all = try events()

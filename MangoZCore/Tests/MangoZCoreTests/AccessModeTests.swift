@@ -234,10 +234,10 @@ final class AccessModeTests: XCTestCase {
         XCTAssertEqual(rm.status, .ok, rm.message ?? "")
         XCTAssertFalse(FileManager.default.fileExists(atPath: work.appending(path: "nested").path))
 
-        // job.start：不再出卡直接起任务
+        // job（start）：不再出卡直接起任务
         let job = try await executor.execute(
-            callID: "c_job", tool: "job.start",
-            arguments: .object(["command": .string("echo done")]),
+            callID: "c_job", tool: "job",
+            arguments: .object(["action": .string("start"), "command": .string("echo done")]),
             turn: "t_0001"
         )
         XCTAssertEqual(job.status, .ok, job.message ?? "")

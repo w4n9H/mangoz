@@ -168,11 +168,12 @@ final class WakeToolTests: XCTestCase {
 
     // MARK: - 目录
 
-    func testRegistryExposesWakeSchedule18And20() {
-        XCTAssertEqual(ToolRegistry.requestNames(webEnabled: true).count, 20)
-        XCTAssertEqual(ToolRegistry.requestNames(webEnabled: false).count, 18)
+    func testRegistryExposesWakeSchedule15And13() {
+        XCTAssertEqual(ToolRegistry.requestNames(webEnabled: true).count, 15)
+        XCTAssertEqual(ToolRegistry.requestNames(webEnabled: false).count, 13)
         XCTAssertTrue(ToolRegistry.requestNames(webEnabled: false).contains("wake.schedule"))
-        XCTAssertTrue(ToolRegistry.requestNames(webEnabled: false).contains("skill.load"))
+        XCTAssertTrue(ToolRegistry.requestNames(webEnabled: false).contains("job"))
+        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("skill.load"))
         let spec = ToolRegistry.spec(named: "wake.schedule")
         XCTAssertEqual(spec?.effect, .write)
         XCTAssertEqual(spec?.gate, .auto)

@@ -110,10 +110,17 @@ feat(connectors): 精简连接器并接入地图、天气，暂停事件订阅
 ## P6 成长与人格（已完成：P6.1–P6.7 ✅，随 v0.0.8 发布）
 
 - **设计稿**：`docs/P6-functional-design.md` v1.1（2026-12-21；Q1–Q15 已拍板按建议值；P6.1–P6.7 ✅（纯函数层 / 存储与投影 / 工具层 / 冻结与夜间 / 唤醒偏好与探针周跑 / App 接线与 UI / 文档与手测收尾）；手测修正：onboarding 7 题、面板内确认层、用户模型提权·确认；Core 全量 725 例 0 失败（1 例既有 skip），`GATE GREEN`；tag `v0.0.8`）。
-- **范围**：onboarding 首启七题（全可跳过、随时可改；沟通风格 `reply_style` / 回答长度 `answer_length` / 存在感 `presence` 三张选项卡，旧 `avoid` / `ritual` 仅兼容解码）+ `## 关系初始` 进画像 + 关系偏好与唤醒表同一份（静默时段 / 主动档位，默认仍 = P4 常量）；7 个修订工具 + `skill.load` 接入工具循环（证据硬门 / 自动修订 ≤3/ISO 周、提问与 `ask` 合计 ≤2/天 / 确认卡 / 7 天过期）；冻结立即生效可解冻；5 条漂移探针每周跑，挂 2 条自动冻结。
+- **范围**：onboarding 首启七题（全可跳过、随时可改；沟通风格 `reply_style` / 回答长度 `answer_length` / 存在感 `presence` 三张选项卡，旧 `avoid` / `ritual` 仅兼容解码）+ `## 关系初始` 进画像 + 关系偏好与唤醒表同一份（静默时段 / 主动档位，默认仍 = P4 常量）；7 个修订工具 + `skill.load` 接入工具循环（证据硬门 / 自动修订 ≤3/ISO 周、提问与 `ask` 合计 ≤2/天 / 确认卡 / 7 天过期；**P7.6 起修订 6 个、`growth.freeze` 与 `skill.load` 已砍，见下「P7.6 工具瘦身」**）；冻结立即生效可解冻；5 条漂移探针每周跑，挂 2 条自动冻结。
 - **不改**：15 类事件、schema v4、`ContextAssembler` 七块、`RecallPlanner`、`WakeScheduler` 七路与三道门语义（只在门内读偏好）；不新增窗口 / 页签。
 - **口径同步**：P0–P5 与 README 中「归 P6」条目已按设计稿收口（尤其：关系初始入缓变层 `Narrative.profile`；`style.note` + `procedural.learn` 合计周预算；`question.ask` 与 `ask` 合计日预算；onboarding 七题不含朋友 / 承诺）。
 - **已拍板（2026-12-21，按建议值；使用中逐步磨合调整）**：Q1 `EventSource.onboarding`、Q2 第一封信作她的第一行（通常 seq 3）、Q3 合并预算口径（自动修订 ≤3/ISO 周、提问 ≤2/天）、Q4 `style.note.conf`、Q5 `user_model.propose.origin`、Q6 探针挂 2 自动冻结、Q7 探针 01 每周一次模型、Q8 探针阈值与词表、Q9 探针 / onboarding 存 `system` + `meta`、Q10 冻结期待审、Q11 `question.ask` 不写提案、Q12 技能目录 `~/.mangoz/skills/<name>/SKILL.md`、Q13 主动档位 1/3/5、Q14 关系初始位置 / 第一封信模板、Q15 接受率不上界面。
+
+## P7.6 工具瘦身（2026-12-24，目录 33 → 24）
+
+- **目录 24 项**：常驻可调 15 = 文件读 3（`glob` / `grep` / `read`）+ 文件写 3（`write` / `edit` / `trash`）+ 执行 2（`shell.run` / `job`）+ Web 2（`web.search` / `web.fetch`）+ `ask` + 读自己 2（`narrative.read` / `pointer`）+ `wake.schedule` + `generate_image`（`approve` 是卡机制不算可调）；按需 8 = 连接器 2（`connector.list` / `connector.call`）+ 修订 6（`style.note` / `procedural.learn` / `question.ask` / `prospective.add` / `relationship.propose` / `user_model.propose`）。
+- **合并**：`job.start` / `job.status` / `job.cancel` → `job(action: start|status|cancel)`（`dynamicEffect`：start 永远确认卡、status 只读、cancel 停自己起的任务）；`narrative.recall` + `narrative.project` → `narrative.read`（给 `table` 列投影表 / 给 `query` 回忆检索）。
+- **砍掉**：`screen.capture` / `screen.act`（v1 不上线占位）、`connector.subscribe`（事件订阅暂停，代码保留、开关可恢复）、`ledger.read`（调试用）、`growth.freeze`（改用设置「成长」页开关；账本事件工具名保留）、`skill.load`（无安装 UI）。旧账本里的旧工具名仍由 `ToolFeed` 兼容显示。
+- **计数**：请求 `tools` 15（配 DeepSeek key）/ 13（未配）；用户回合 steady 23 / 21、W1 15 / 13、W2·W3 17 / 15；醒来回合 15 / 13；`enabledOnDemandNames` = 8。P8 工作台 7 个 `work.*` 按需接入后目录 24 → 31。
 
 ## 已知限制（P2a 明确不做）
 

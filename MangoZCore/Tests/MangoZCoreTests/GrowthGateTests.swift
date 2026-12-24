@@ -154,12 +154,12 @@ final class GrowthGateTests: XCTestCase {
         XCTAssertNil(GrowthGate.validateProposal(tool: "relationship.propose", args: .object(["name": .string("x")]), evidence: [12], events: baseEvents))
         XCTAssertEqual(GrowthGate.proposalToolNames.count, 6)
         XCTAssertFalse(GrowthGate.proposalToolNames.contains("growth.freeze"))
-        XCTAssertEqual(GrowthGate.revisionToolNames.count, 7)
+        XCTAssertEqual(GrowthGate.revisionToolNames.count, 6)
     }
 
     // MARK: - 4. 冻结门
 
-    func testFreezeGateBlocksSixRevisionToolsButAllowsFreezeToggle() {
+    func testFreezeGateBlocksAllSixRevisionTools() {
         let thawed = [event(1, "2026-12-21T09:00:00.000+08:00", .system)]
         XCTAssertNil(GrowthGate.freezeError(events: thawed, tool: "style.note", args: styleArgs(conf: "explicit")))
 
@@ -169,9 +169,6 @@ final class GrowthGateTests: XCTestCase {
         for tool in ["style.note", "procedural.learn", "question.ask", "prospective.add", "relationship.propose", "user_model.propose"] {
             XCTAssertEqual(GrowthGate.freezeError(events: frozen, tool: tool, args: .object([:])), .frozen, tool)
         }
-        // growth.freeze 仍可调（幂等同状态 / 解冻都放行）
-        XCTAssertNil(GrowthGate.freezeError(events: frozen, tool: "growth.freeze", args: .object(["frozen": .bool(false)])))
-        XCTAssertNil(GrowthGate.freezeError(events: frozen, tool: "growth.freeze", args: .object(["frozen": .bool(true)])))
         // 解冻后恢复
         let unfrozen = frozen + [
             growthEvent(3, "2026-12-21T09:20:00.000+08:00", op: "unfreeze", tool: "growth.freeze"),

@@ -2,38 +2,26 @@ import Foundation
 import MangoZKit
 import CryptoKit
 
-/// 读自己 4 项（`ledger.read` / `narrative.recall` / `narrative.project` / `pointer`）的执行体。
-/// 只读账本 / 投影；`pointer pin` 是只追加（记出处 + 内容 hash，不存内容）。
+/// 读自己 2 项（`narrative.read` / `pointer`）的执行体。
+/// 只读叙事投影 / 账本投影；`pointer pin` 是只追加（记出处 + 内容 hash，不存内容）。
 enum SelfTools {
-    // MARK: - ledger.read
+    // MARK: - narrative.read（query → 召回检索；table → 列某张表）
 
-    static func ledgerRead(args: JSONValue, reader: LedgerReader) throws -> ToolOutcome {
-        let all = try reader.readAll()
-        let from = args.optionalInt64("from_seq") ?? 1
-        let to = args.optionalInt64("to_seq") ?? Int64.max
-        let limit = min(max(args.optionalInt("limit") ?? 20, 1), 200)
-        let filtered = all.filter { $0.seq >= from && $0.seq <= to }
-        let shown = Array(filtered.prefix(limit))
-        guard !shown.isEmpty else {
-            return ToolOutcome(status: .ok, content: "这个区间没有事件", summary: "0 条事件")
+    static func narrativeRead(
+        args: JSONValue, projector: Projector, clock: Clock
+    ) async throws -> ToolOutcome {
+        let table = args.string("table").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !table.isEmpty {
+            return try narrativeProject(args: args, projector: projector)
         }
-        let lines = shown.map { event -> String in
-            let payloadText: String
-            if let encoded = try? LedgerCodec.encodePayloadText(event.payload) {
-                payloadText = String(encoded.prefix(800))
-            } else {
-                payloadText = "\(event.payload)"
-            }
-            let origin = event.originSeq.map { " origin=\($0)" } ?? ""
-            return "#\(event.seq) [\(event.type.rawValue) · \(event.source.rawValue)] \(event.ts)\(origin) \(payloadText)"
+        let query = args.string("query").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "给 query（回忆检索）或 table（列某张表：facts / people / prospects / episodes / procedures）"
+            )
         }
-        let more = filtered.count > shown.count ? "（还有 \(filtered.count - shown.count) 条未显示）" : ""
-        let first = shown.first?.seq ?? 0
-        let last = shown.last?.seq ?? 0
-        return ToolOutcome(
-            status: .ok, content: lines.joined(separator: "\n"),
-            summary: "读到 \(shown.count) 条事件（seq \(first)…\(last)）\(more)"
-        )
+        return try await narrativeRecall(args: args, projector: projector, clock: clock)
     }
 
     // MARK: - narrative.recall

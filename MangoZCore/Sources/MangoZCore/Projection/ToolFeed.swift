@@ -258,12 +258,26 @@ public enum ToolFeed {
             let command = args.string("command")
             let stamp = summary == "exit 0" ? "" : summary
             return joined("跑了 \(command)", stamp.isEmpty ? nil : stamp)
+        case "job":
+            // P7.6 合并后的后台任务工具（旧账本里的 job.start / job.status / job.cancel 仍走下面的分支）
+            switch args.string("action") {
+            case "start":
+                if !summary.isEmpty { return summary }
+                let command = args.string("command")
+                return command.isEmpty ? "起了后台任务" : "起了后台任务 · \(command)"
+            case "cancel":
+                if !summary.isEmpty { return summary }
+                return message.isEmpty ? "终止了后台任务" : message
+            default:
+                if !summary.isEmpty { return summary }
+                return message.isEmpty ? "查了后台任务" : message
+            }
         case "job.start":
             if !summary.isEmpty { return summary }
             let command = args.string("command")
             return command.isEmpty ? "起了后台任务" : "起了后台任务 · \(command)"
         case "job.status", "job.cancel", "web.fetch", "ask",
-             "ledger.read", "narrative.recall", "narrative.project", "pointer":
+             "ledger.read", "narrative.recall", "narrative.project", "narrative.read", "pointer":
             if !summary.isEmpty { return summary }
             return message.isEmpty ? tool : message
         case "web.search":

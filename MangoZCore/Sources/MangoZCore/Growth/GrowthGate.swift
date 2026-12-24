@@ -14,11 +14,10 @@ public enum GrowthGateError: Error, Equatable, Sendable {
 
 /// 统一证据门 / 提案校验 / 冻结门 / 自动修订周预算（纯函数，读账本事件）。
 public enum GrowthGate {
-    /// 7 个修订工具（与 `ToolRegistry` 自我修订组一致；`growth.freeze` 也在内）。
+    /// 6 个修订工具（与 `ToolRegistry` 自我修订组一致；`growth.freeze` 已砍，冻结走设置开关）。
     public static let revisionToolNames: [String] = [
         "style.note", "procedural.learn", "question.ask",
         "prospective.add", "relationship.propose", "user_model.propose",
-        "growth.freeze",
     ]
     /// 会写 `growth(propose)` 的 6 个工具（不含 `growth.freeze`；`question.ask` 另走问询卡不落提案）。
     public static let proposalToolNames: [String] = [
@@ -113,13 +112,11 @@ public enum GrowthGate {
 
     // MARK: - 冻结门
 
-    /// 冻结时只有 `growth.freeze` 仍可调（`frozen:false` 解冻 / `frozen:true` 幂等），
-    /// 其余 6 个修订工具一律 `frozen`。
+    /// 冻结时 6 个修订工具一律 `frozen`（解冻在设置「成长」页开关，不走工具）。
     public static func freezeError(
         events: [LedgerEvent], tool: String, args: JSONValue
     ) -> GrowthGateError? {
         guard RevisionState.isFrozen(events: events) else { return nil }
-        if tool == "growth.freeze" { return nil }
         return .frozen
     }
 

@@ -2,7 +2,7 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// P3.3：读自己 4 项（`ledger.read` / `narrative.recall` / `narrative.project` / `pointer`）。
+/// P7.6：读自己 2 项（`narrative.read` / `pointer`）。
 final class SelfToolsTests: XCTestCase {
     private var base: URL!
     private var home: URL!
@@ -50,38 +50,13 @@ final class SelfToolsTests: XCTestCase {
         try projector.apply(event)
     }
 
-    // MARK: - ledger.read
+    // MARK: - narrative.read（query → 回忆检索；table → 列某张表）
 
-    func testLedgerReadReturnsEventsInSeqOrderAndHonorsLimit() async throws {
-        let start = try await writer.appendSystem(op: "start")
-        let user = try await writer.appendUserMessage(text: "我爱拿铁", channel: "m", turn: "t_0001")
-        let note = try await writer.appendSystem(op: "note", detail: "第二条")
-        try appendAndApply(start)
-        try appendAndApply(user)
-        try appendAndApply(note)
-
-        let limited = try await execute("ledger.read", .object(["from_seq": .int(1), "limit": .int(2)]), callID: "c1")
-        XCTAssertEqual(limited.status, .ok)
-        XCTAssertTrue(limited.content.contains("#1 [system"), limited.content)
-        XCTAssertTrue(limited.content.contains("#2 [user_message"), limited.content)
-        XCTAssertFalse(limited.content.contains("#3 [system"), limited.content)
-        XCTAssertTrue(limited.summary.contains("读到 2 条事件"), limited.summary)
-        XCTAssertFalse(limited.modelContent.contains("<untrusted"), "自己账本不包 untrusted")
-
-        let range = try await execute("ledger.read", .object(["from_seq": .int(2), "to_seq": .int(2)]), callID: "c2")
-        XCTAssertEqual(range.status, .ok)
-        XCTAssertTrue(range.content.contains("#2 [user_message"), range.content)
-        XCTAssertFalse(range.content.contains("#1 [system"), range.content)
-        XCTAssertFalse(range.content.contains("#3 [system"), range.content)
-    }
-
-    // MARK: - narrative.recall
-
-    func testNarrativeRecallFindsProjectedMemoryWithSeq() async throws {
+    func testNarrativeReadQueryFindsProjectedMemoryWithSeq() async throws {
         let user = try await writer.appendUserMessage(text: "我爱拿铁", channel: "m", turn: "t_0001")
         try appendAndApply(user)
 
-        let execution = try await execute("narrative.recall", .object(["query": .string("拿铁")]))
+        let execution = try await execute("narrative.read", .object(["query": .string("拿铁")]))
         XCTAssertEqual(execution.status, .ok)
         XCTAssertTrue(execution.content.contains("seq 1"), execution.content)
         XCTAssertTrue(execution.content.contains("我爱拿铁"), execution.content)
@@ -89,14 +64,12 @@ final class SelfToolsTests: XCTestCase {
         XCTAssertTrue(execution.content.contains("证据"), execution.content)
         XCTAssertTrue(execution.summary.contains("想起"), execution.summary)
 
-        let miss = try await execute("narrative.recall", .object(["query": .string("zzzz-not-there")]), callID: "c2")
+        let miss = try await execute("narrative.read", .object(["query": .string("zzzz-not-there")]), callID: "c2")
         XCTAssertEqual(miss.status, .ok)
         XCTAssertTrue(miss.content.contains("没有想起"), miss.content)
     }
 
-    // MARK: - narrative.project
-
-    func testNarrativeProjectReadsFactsPeopleProspects() async throws {
+    func testNarrativeReadTableListsFactsPeopleProspects() async throws {
         let user = try await writer.appendUserMessage(text: "我喜欢喝拿铁", channel: "m", turn: "t_0001")
         try appendAndApply(user)
         let fact = try await writer.appendCorrection(
@@ -115,34 +88,54 @@ final class SelfToolsTests: XCTestCase {
         )
         try appendAndApply(relationship)
 
-        let facts = try await execute("narrative.project", .object(["table": .string("facts")]), callID: "c1")
+        let facts = try await execute("narrative.read", .object(["table": .string("facts")]), callID: "c1")
         XCTAssertEqual(facts.status, .ok)
         XCTAssertTrue(facts.content.contains("爱喝拿铁"), facts.content)
         XCTAssertTrue(facts.content.contains("饮品"), facts.content)
         XCTAssertTrue(facts.content.contains("about=self"), facts.content)
         XCTAssertTrue(facts.summary.contains("facts：1 条"), facts.summary)
 
-        let filtered = try await execute("narrative.project", .object([
+        let filtered = try await execute("narrative.read", .object([
             "table": .string("facts"), "query": .string("拿铁"),
         ]), callID: "c2")
         XCTAssertTrue(filtered.content.contains("爱喝拿铁"), filtered.content)
-        let notFound = try await execute("narrative.project", .object([
+        let notFound = try await execute("narrative.read", .object([
             "table": .string("facts"), "query": .string("根本没有"),
         ]), callID: "c3")
         XCTAssertEqual(notFound.status, .ok)
         XCTAssertTrue(notFound.content.contains("没有记录"), notFound.content)
 
-        let people = try await execute("narrative.project", .object(["table": .string("people")]), callID: "c4")
+        let people = try await execute("narrative.read", .object(["table": .string("people")]), callID: "c4")
         XCTAssertTrue(people.content.contains("小林"), people.content)
         XCTAssertTrue(people.content.contains("朋友"), people.content)
 
-        let prospects = try await execute("narrative.project", .object(["table": .string("prospects")]), callID: "c5")
+        let prospects = try await execute("narrative.read", .object(["table": .string("prospects")]), callID: "c5")
         XCTAssertTrue(prospects.content.contains("周末还书"), prospects.content)
         XCTAssertTrue(prospects.content.contains("open"), prospects.content)
 
-        let episodes = try await execute("narrative.project", .object(["table": .string("episodes")]), callID: "c6")
+        let episodes = try await execute("narrative.read", .object(["table": .string("episodes")]), callID: "c6")
         XCTAssertEqual(episodes.status, .ok)
         XCTAssertTrue(episodes.content.contains("没有记录"), episodes.content)
+
+        // 非法表名：schema enum 拦截 → tool_invalid_args（不落到空表）
+        let unknown = try await execute("narrative.read", .object(["table": .string("nope")]), callID: "c7")
+        XCTAssertEqual(unknown.status, .error)
+        XCTAssertEqual(unknown.errorKind, .toolInvalidArgs)
+        XCTAssertTrue(unknown.message?.contains("table") ?? false, unknown.message ?? "")
+    }
+
+    func testNarrativeReadRejectsMissingQueryAndTable() async throws {
+        let empty = try await execute("narrative.read", .object([:]))
+        XCTAssertEqual(empty.status, .error)
+        XCTAssertEqual(empty.errorKind, .toolInvalidArgs)
+        XCTAssertTrue(empty.message?.contains("query") ?? false, empty.message ?? "")
+        XCTAssertTrue(empty.message?.contains("table") ?? false, empty.message ?? "")
+
+        let blank = try await execute("narrative.read", .object([
+            "query": .string("   "), "table": .string(""),
+        ]), callID: "c2")
+        XCTAssertEqual(blank.status, .error)
+        XCTAssertEqual(blank.errorKind, .toolInvalidArgs)
     }
 
     // MARK: - pointer

@@ -2,7 +2,7 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// P3.3：后台任务登记表（内存）+ `job.*` 通过闸门的行为。
+/// P3.3：后台任务登记表（内存）+ `job`（P7.6 合并：`action: start / status / cancel`）通过闸门的行为。
 final class JobToolsTests: XCTestCase {
     private var base: URL!
 
@@ -87,13 +87,16 @@ final class JobToolsTests: XCTestCase {
     func testJobStartRequiresApprovalAndDoesNotLaunch() async throws {
         let (executor, projector, reader, jobs) = try makeExecutor()
         let execution = try await executor.execute(
-            callID: "call_1", tool: "job.start",
-            arguments: .object(["command": .string("echo should-not-run"), "cwd": .string(".")]),
+            callID: "call_1", tool: "job",
+            arguments: .object([
+                "action": .string("start"),
+                "command": .string("echo should-not-run"), "cwd": .string("."),
+            ]),
             turn: "t_0001"
         )
         XCTAssertEqual(execution.status, .pendingApproval)
         let approval = try XCTUnwrap(try projector.approvals().last)
-        XCTAssertEqual(approval.tool, "job.start")
+        XCTAssertEqual(approval.tool, "job")
         XCTAssertTrue(approval.preview.lines.contains { $0.contains("echo should-not-run") })
         let count = await jobs.count()
         XCTAssertEqual(count, 0, "出卡阶段不能起进程")
@@ -101,19 +104,45 @@ final class JobToolsTests: XCTestCase {
         XCTAssertEqual(events.map(\.type), [.toolCall, .toolResult, .approval])
     }
 
+    func testJobRejectsBadActionAndMissingArgs() async throws {
+        let (executor, _, _, jobs) = try makeExecutor()
+        let badAction = try await executor.execute(
+            callID: "call_1", tool: "job",
+            arguments: .object(["action": .string("restart")]), turn: "t_0001"
+        )
+        XCTAssertEqual(badAction.status, .error)
+        XCTAssertEqual(badAction.errorKind, .toolInvalidArgs)
+        let noCommand = try await executor.execute(
+            callID: "call_2", tool: "job",
+            arguments: .object(["action": .string("start")]), turn: "t_0001"
+        )
+        XCTAssertEqual(noCommand.status, .error)
+        XCTAssertEqual(noCommand.errorKind, .toolInvalidArgs)
+        let noID = try await executor.execute(
+            callID: "call_3", tool: "job",
+            arguments: .object(["action": .string("status")]), turn: "t_0001"
+        )
+        XCTAssertEqual(noID.status, .error)
+        XCTAssertEqual(noID.errorKind, .toolInvalidArgs)
+        let count = await jobs.count()
+        XCTAssertEqual(count, 0)
+    }
+
     func testJobStatusAndCancelUnknownReportsGone() async throws {
         let (executor, _, _, _) = try makeExecutor()
         let status = try await executor.execute(
-            callID: "call_1", tool: "job.status",
-            arguments: .object(["job_id": .string("job_missing")]), turn: "t_0001"
+            callID: "call_1", tool: "job",
+            arguments: .object(["action": .string("status"), "job_id": .string("job_missing")]),
+            turn: "t_0001"
         )
         XCTAssertEqual(status.status, .ok)
         XCTAssertTrue(status.content.contains("任务不在了"), status.content)
         XCTAssertNil(status.approvalID)
 
         let cancel = try await executor.execute(
-            callID: "call_2", tool: "job.cancel",
-            arguments: .object(["job_id": .string("job_missing")]), turn: "t_0001"
+            callID: "call_2", tool: "job",
+            arguments: .object(["action": .string("cancel"), "job_id": .string("job_missing")]),
+            turn: "t_0001"
         )
         XCTAssertEqual(cancel.status, .error)
         XCTAssertEqual(cancel.errorKind, .toolFailed)
@@ -132,8 +161,9 @@ final class JobToolsTests: XCTestCase {
         }
         XCTAssertEqual(state, "exited")
         let status = try await executor.execute(
-            callID: "call_1", tool: "job.status",
-            arguments: .object(["job_id": .string(id)]), turn: "t_0001"
+            callID: "call_1", tool: "job",
+            arguments: .object(["action": .string("status"), "job_id": .string(id)]),
+            turn: "t_0001"
         )
         XCTAssertEqual(status.status, .ok)
         XCTAssertTrue(status.content.contains("job-ok"), status.content)

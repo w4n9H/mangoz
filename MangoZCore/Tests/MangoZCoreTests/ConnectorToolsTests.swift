@@ -37,9 +37,9 @@ private final class ConnectorIDBox: @unchecked Sendable {
     }
 }
 
-/// P7.4：连接器工具层（`connector.list` / `connector.call` / `connector.subscribe`）——
+/// P7.4：连接器工具层（`connector.list` / `connector.call`）——
 /// 读自动 + 指针 + `<untrusted>`、写审批卡 + scope 升级 + 幂等 + 读回 + 回执、
-/// 两段确认、能力档、错误码、订阅。
+/// 两段确认、能力档、错误码。（P7.6 工具瘦身：`connector.subscribe` 已从目录砍掉）
 final class ConnectorToolsTests: XCTestCase {
     private var base: URL!
     private var home: URL!
@@ -94,10 +94,7 @@ final class ConnectorToolsTests: XCTestCase {
         if let base { try? FileManager.default.removeItem(at: base) }
     }
 
-    private func makeExecutor(
-        capabilities: CapabilityProfile,
-        connectorSubscriptionsEnabled: Bool = ConnectorEventSubscriptions.isEnabled
-    ) -> ToolExecutor {
+    private func makeExecutor(capabilities: CapabilityProfile) -> ToolExecutor {
         let ids = ConnectorIDBox()
         return ToolExecutor(
             writer: writer, reader: reader, projector: projector,
@@ -106,8 +103,7 @@ final class ConnectorToolsTests: XCTestCase {
             home: home, workspaceRoots: [work],
             deepSeekKeyProvider: { nil }, webRetry: .immediate(),
             approvalTTL: 1_800, approvals: center,
-            connectors: hub, capabilities: capabilities,
-            connectorSubscriptionsEnabled: connectorSubscriptionsEnabled
+            connectors: hub, capabilities: capabilities
         )
     }
 
@@ -634,10 +630,11 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(stage2.preview.lines.first, "第二次确认：删掉就回不来了")
     }
 
-    // MARK: - 订阅
+    // MARK: - 订阅（已砍：P7.6 工具瘦身）
 
-    /// 默认暂停（`ConnectorEventSubscriptions.isEnabled == false`）：连接不自动订阅、订阅工具调用被拒。
-    func testConnectorSubscribePausedByDefault() async throws {
+    /// `connector.subscribe` 已从目录砍掉（事件订阅总开关一直暂停）；调用它就是「没有这个工具」，连接也不自动订阅。
+    func testConnectorSubscribeToolRemoved() async throws {
+        XCTAssertNil(ToolRegistry.spec(named: "connector.subscribe"))
         let state = try await hub.connect(connector: "calendar")
         XCTAssertTrue(state.subscribed.isEmpty, "订阅暂停：连接时不再自动订阅 manifest 事件")
         let args: JSONValue = .object([
@@ -645,67 +642,13 @@ final class ConnectorToolsTests: XCTestCase {
         ])
         let out = try await execute("connector.subscribe", args)
         XCTAssertEqual(out.status, .error)
-        XCTAssertTrue(out.message?.contains("暂时停用") ?? false, out.message ?? "")
-        XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty, "暂停时不出审批卡")
+        XCTAssertTrue(out.message?.contains("没有这个工具") ?? false, out.message ?? "")
+        XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty, "不出审批卡")
         let after = try await hub.state(for: "calendar")
         XCTAssertTrue(after.subscribed.isEmpty)
         // 操作能力不受影响
         let list = try await execute("connector.call", callArgs(connector: "calendar", tool: "calendar.list_events"))
         XCTAssertEqual(list.status, .ok, list.message ?? "")
-    }
-
-    func testConnectorSubscribeCardApproveAndIdempotent() async throws {
-        // 测试订阅代码本身（默认暂停，这里显式打开开关验证后续恢复路径）
-        executor = makeExecutor(capabilities: .steady, connectorSubscriptionsEnabled: true)
-        // 直接写一条不带默认订阅的 connect（Q10 默认订阅之外的路径）
-        _ = try await hub.append(
-            op: "connect", connector: "calendar",
-            value: .object([
-                "status": .string("connected"),
-                "scopes": .array([.string("calendar.read")]),
-                "epoch": .int(1),
-            ])
-        )
-        let args: JSONValue = .object([
-            "connector": .string("calendar"), "event": .string("calendar.event_near"),
-        ])
-        let pending = try await execute("connector.subscribe", args)
-        XCTAssertEqual(pending.status, .pendingApproval, pending.message ?? "")
-        XCTAssertEqual(pending.summary, "订阅日历事件")
-        let approvalID = try XCTUnwrap(pending.approvalID)
-        let requested = ApprovalPayload(json: try XCTUnwrap(try events().last { $0.type == .approval }).payload)
-        XCTAssertEqual(requested.tool, "connector.subscribe")
-        XCTAssertEqual(requested.stage, 1)
-        XCTAssertTrue(requested.preview.lines.contains { $0.contains("有新动静时叫醒我，只看不碰、不会擅自联系别人") })
-        XCTAssertEqual(requested.preview.effect, "有新动静时会叫醒我（只看不碰）")
-
-        let replay = try await approveAndReplay(pending, args: args, tool: "connector.subscribe")
-        XCTAssertEqual(replay.status, .ok, replay.message ?? "")
-        XCTAssertEqual(replay.summary, "订阅了日历事件")
-        let state = try await hub.state(for: "calendar")
-        XCTAssertEqual(state.subscribed, ["calendar.event_near"])
-        let subscribes = try connectorSystemEvents(op: "subscribe")
-        XCTAssertEqual(subscribes.count, 1)
-        XCTAssertEqual(subscribes[0].value?["event"]?.stringValue, "calendar.event_near")
-
-        // 重复订阅幂等：不再出卡
-        let again = try await execute("connector.subscribe", args)
-        XCTAssertEqual(again.status, .ok)
-        XCTAssertEqual(again.summary, "订阅了日历事件")
-        XCTAssertEqual(try events().filter { $0.type == .approval }.count, 2, "requested + approved，不再新卡")
-    }
-
-    func testConnectorSubscribeErrors() async throws {
-        _ = try await hub.connect(connector: "calendar")
-        let badEvent = try await execute("connector.subscribe", .object([
-            "connector": .string("calendar"), "event": .string("mail.new_message"),
-        ]))
-        XCTAssertEqual(badEvent.status, .error)
-        XCTAssertEqual(badEvent.meta?["code"]?.stringValue, "unknown_tool")
-        let badConnector = try await execute("connector.subscribe", .object([
-            "connector": .string("slack"), "event": .string("new_message"),
-        ]))
-        XCTAssertEqual(badConnector.meta?["code"]?.stringValue, "connector_unknown")
     }
 
     // MARK: - 错误码 / 过期 / 注入 / 能力档
@@ -786,7 +729,7 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertTrue(mailState.hasScope("mail.write"), "邮件连接默认读写")
     }
 
-    func testConnectorCapabilityProfileGatesReadWriteAndSubscribe() async throws {
+    func testConnectorCapabilityProfileGatesReadWrite() async throws {
         _ = try await hub.connect(connector: "calendar")
         calendarFake.setHandler { tool, _, _ in
             if tool == "calendar.create_event" {
@@ -801,10 +744,9 @@ final class ConnectorToolsTests: XCTestCase {
         let w2 = makeExecutor(capabilities: CapabilityProfile(stage: .w2))
         let listArgs = callArgs(connector: "calendar", tool: "calendar.list_events")
         let createArgs = callArgs(connector: "calendar", tool: "calendar.create_event", args: createArgs())
-        let subArgs: JSONValue = .object(["connector": .string("calendar"), "event": .string("calendar.event_near")])
 
         // W1：连接器读也关
-        for (tool, args) in [("connector.list", .object([:])), ("connector.call", listArgs), ("connector.call", createArgs), ("connector.subscribe", subArgs)] {
+        for (tool, args) in [("connector.list", .object([:])), ("connector.call", listArgs), ("connector.call", createArgs)] {
             let out = try await w1.execute(callID: "c-w1-\(tool)", tool: tool, arguments: args, turn: nil)
             XCTAssertEqual(out.status, .error, tool)
             XCTAssertEqual(out.meta?["code"]?.stringValue, "capability_disabled", tool)
@@ -813,7 +755,7 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertTrue(calendarFake.calls.isEmpty)
         XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty, "能力档关不出卡")
 
-        // W2：读可用；写 / 订阅关（不写、不出卡）
+        // W2：读可用；写关（不写、不出卡）
         let list = try await w2.execute(callID: "c-w2-list", tool: "connector.list", arguments: .object([:]), turn: nil)
         XCTAssertEqual(list.status, .ok)
         let read = try await w2.execute(callID: "c-w2-read", tool: "connector.call", arguments: listArgs, turn: nil)
@@ -822,14 +764,11 @@ final class ConnectorToolsTests: XCTestCase {
         let write = try await w2.execute(callID: "c-w2-write", tool: "connector.call", arguments: createArgs, turn: nil)
         XCTAssertEqual(write.status, .error)
         XCTAssertEqual(write.meta?["code"]?.stringValue, "capability_disabled")
-        let sub = try await w2.execute(callID: "c-w2-sub", tool: "connector.subscribe", arguments: subArgs, turn: nil)
-        XCTAssertEqual(sub.status, .error)
-        XCTAssertEqual(sub.meta?["code"]?.stringValue, "capability_disabled")
         XCTAssertEqual(calendarFake.calls.count, 1)
         XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty)
     }
 
-    func testDeclarativeSystemConnectorReadWriteAndSubscribe() async throws {
+    func testDeclarativeSystemConnectorReadWrite() async throws {
         shortcutsFake.setHandler { tool, args, _ in
             switch tool {
             case "shortcuts.list":
@@ -884,14 +823,5 @@ final class ConnectorToolsTests: XCTestCase {
         XCTAssertEqual(invalid.status, .error)
         XCTAssertEqual(invalid.meta?["code"]?.stringValue, "args_invalid")
         XCTAssertEqual(try events().filter { $0.type == .approval }.count, approvalsBefore)
-
-        // 订阅暂停：连接不再自动订阅；订阅工具明确拒绝（文案保留给后续开放）
-        let connected = try await hub.connect(connector: "calendar")
-        XCTAssertTrue(connected.subscribed.isEmpty, "订阅暂停时连接不自动订阅")
-        let sub = try await execute("connector.subscribe", .object([
-            "connector": .string("calendar"), "event": .string("calendar.event_near"),
-        ]))
-        XCTAssertEqual(sub.status, .error)
-        XCTAssertTrue(sub.message?.contains("暂时停用") ?? false, sub.message ?? "")
     }
 }

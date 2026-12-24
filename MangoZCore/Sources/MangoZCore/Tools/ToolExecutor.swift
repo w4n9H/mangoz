@@ -74,8 +74,6 @@ struct ToolOutcome {
 public final class ToolExecutor: ToolRunning, Sendable {
     /// 单条 `tool_result.content` 上限（字符，P3.4）：超了截断带 `…（截断，原长 N 字）`；账本 / 上下文都是这份。
     public static let maxResultChars = 4_000
-    /// `skill.load` 的正文上限（P6.3）：不套 4k 通用截断，放宽到 16k 字。
-    public static let maxSkillLoadChars = 16_000
     public static let truncationMarkerPrefix = "…（截断，原长 "
     private let writer: LedgerWriter
     private let reader: LedgerReader
@@ -98,10 +96,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private let wakeScheduler: (any WakeScheduling)?
     /// P7.4：连接器状态中心（nil = 未接入：连接器工具返回 `connector_not_connected`）
     private let connectors: ConnectorHub?
-    /// P7.4：能力档（工具箱 / 连接器读写 / 订阅的能力开关；缺省 `.steady`）
+    /// P7.4：能力档（工具箱 / 连接器读写的能力开关；缺省 `.steady`）
     private let capabilities: CapabilityProfile
-    /// 事件订阅开关（默认跟随 `ConnectorEventSubscriptions.isEnabled`，当前暂停）。
-    private let connectorSubscriptionsEnabled: Bool
 
     public init(
         writer: LedgerWriter,
@@ -123,8 +119,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         blobs: BlobStore? = nil,
         wakeScheduler: (any WakeScheduling)? = nil,
         connectors: ConnectorHub? = nil,
-        capabilities: CapabilityProfile = .steady,
-        connectorSubscriptionsEnabled: Bool = ConnectorEventSubscriptions.isEnabled
+        capabilities: CapabilityProfile = .steady
     ) {
         self.writer = writer
         self.reader = reader
@@ -150,7 +145,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
         self.wakeScheduler = wakeScheduler
         self.connectors = connectors
         self.capabilities = capabilities
-        self.connectorSubscriptionsEnabled = connectorSubscriptionsEnabled
     }
 
     // MARK: - 只读批判定（P3.4 loop）
@@ -222,7 +216,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             )
         }
 
-        // ③ 定 effect（`shell.run` / `job.start` 由 `effectOf(args)` 判）
+        // ③ 定 effect（`shell.run` / `job` 由真实参数判）
         let plan = planEffect(tool: tool, spec: spec, args: arguments)
 
         // 执行前先落 tool_call
@@ -418,10 +412,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         outcome: ToolOutcome
     ) async throws -> ToolExecution {
         let durationMS = max(0, Int(clock.now().timeIntervalSince(started) * 1000))
-        // P3.4：单条结果截断 ≤ 4k 字；P6.3：`skill.load` 放宽到 16k
-        let content = tool == "skill.load"
-            ? Self.truncateResult(outcome.content, limit: Self.maxSkillLoadChars)
-            : Self.truncateResult(outcome.content)
+        let content = Self.truncateResult(outcome.content)
         let payload = ToolResultPayload(
             callID: callID, tool: tool, status: outcome.status,
             content: content, summary: outcome.summary, durationMS: durationMS,
@@ -476,14 +467,24 @@ public final class ToolExecutor: ToolRunning, Sendable {
             case .denied:
                 return EffectPlan(effect: .write, gate: .confirm, shellVerdict: ShellClassifier.classify(args.string("command")))
             }
-        case "job.start":
-            let verdict = ShellClassifier.classify(args.string("command"))
-            switch verdict {
-            case .irreversible:
-                return EffectPlan(effect: .irreversible, gate: .doubleConfirm, shellVerdict: verdict)
+        case "job":
+            switch args.string("action") {
+            case "start":
+                let verdict = ShellClassifier.classify(args.string("command"))
+                switch verdict {
+                case .irreversible:
+                    return EffectPlan(effect: .irreversible, gate: .doubleConfirm, shellVerdict: verdict)
+                default:
+                    // 起后台任务本身就是写动作：永远先确认（包括只读命令）
+                    return EffectPlan(effect: .write, gate: .confirm, shellVerdict: verdict)
+                }
+            case "status":
+                return EffectPlan(effect: .read, gate: .auto, shellVerdict: nil)
+            case "cancel":
+                return EffectPlan(effect: .write, gate: .auto, shellVerdict: nil)
             default:
-                // job.start 本身就是写动作：起后台任务永远先确认（包括只读命令）
-                return EffectPlan(effect: .write, gate: .confirm, shellVerdict: verdict)
+                // 非法 action：按只读处理，执行体返回参数错误
+                return EffectPlan(effect: .read, gate: .auto, shellVerdict: nil)
             }
         case "connector.call":
             // P7.4：实际生效档位取 manifest 工具档位（未知工具按静态上限 external / confirm）
@@ -522,16 +523,14 @@ public final class ToolExecutor: ToolRunning, Sendable {
         approvalStage: Int = 1,
         approvalIdem: String? = nil
     ) async throws -> ToolOutcome {
-        // P6.3 冻结门：除 growth.freeze 外的 6 个修订工具在冻结期一律拒绝（不校验、不落提案、不出卡）
-        if GrowthGate.revisionToolNames.contains(tool), tool != "growth.freeze" {
+        // P6.3 冻结门：6 个修订工具在冻结期一律拒绝（不校验、不落提案、不出卡；解冻在设置「成长」页开关）
+        if GrowthGate.revisionToolNames.contains(tool) {
             let events = try reader.readAll()
             if let error = GrowthGate.freezeError(events: events, tool: tool, args: args) {
                 return Self.revisionOutcome(for: error)
             }
         }
         switch tool {
-        case "skill.load":
-            return try performSkillLoad(args)
         case "style.note", "procedural.learn":
             return try await performAutoRevision(
                 tool: tool, args: args, callID: callID, callSeq: callSeq, turn: turn
@@ -545,8 +544,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 tool: tool, args: args, callID: callID, callSeq: callSeq,
                 approved: approved, approvalID: approvalID
             )
-        case "growth.freeze":
-            return try await performGrowthFreeze(args)
         case "glob":
             return try performGlob(args)
         case "grep":
@@ -564,15 +561,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args, spec: spec, effect: effect, plan: plan,
                 callID: callID, callSeq: callSeq, approved: approved
             )
-        case "job.start":
-            return try await performJobStart(
+        case "job":
+            return try await performJob(
                 args, effect: effect, plan: plan,
                 callID: callID, callSeq: callSeq, approved: approved
             )
-        case "job.status":
-            return await performJobStatus(args)
-        case "job.cancel":
-            return await performJobCancel(args)
         case "web.search":
             return try await performWebSearch(args, key: key)
         case "web.fetch":
@@ -583,12 +576,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return await performGenerateImage(
                 args, callID: callID, callSeq: callSeq, approved: approved
             )
-        case "ledger.read":
-            return try SelfTools.ledgerRead(args: args, reader: reader)
-        case "narrative.recall":
-            return try await SelfTools.narrativeRecall(args: args, projector: projector, clock: clock)
-        case "narrative.project":
-            return try SelfTools.narrativeProject(args: args, projector: projector)
+        case "narrative.read":
+            return try await SelfTools.narrativeRead(args: args, projector: projector, clock: clock)
         case "pointer":
             return try await SelfTools.pointer(
                 args: args, projector: projector, gate: gate, clock: clock,
@@ -606,10 +595,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args, callID: callID, callSeq: callSeq,
                 approved: approved, approvalID: approvalID,
                 approvalStage: approvalStage, approvalIdem: approvalIdem
-            )
-        case "connector.subscribe":
-            return await performConnectorSubscribe(
-                args, callID: callID, callSeq: callSeq, approved: approved
             )
         default:
             return ToolOutcome(status: .error, errorKind: .toolFailed, message: "工具 \(tool) 还没接入")
@@ -668,7 +653,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
-    // MARK: - 连接器（P7.4 connector.list / connector.call / connector.subscribe）
+    // MARK: - 连接器（P7.4 connector.list / connector.call）
 
     private var capabilityStageLabel: String {
         capabilities.stage.rawValue.uppercased()
@@ -969,77 +954,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
             pointer: pointersJSON.first,
             meta: .object(meta),
             untrustedSource: "connector:\(connector):\(tool)"
-        )
-    }
-
-    private func performConnectorSubscribe(
-        _ args: JSONValue, callID: String, callSeq: Int64, approved: Bool
-    ) async -> ToolOutcome {
-        let connector = args.string("connector")
-        let eventID = args.string("event")
-        guard let manifest = ConnectorManifests.manifest(id: connector) else {
-            return connectorErrorOutcome(
-                .connectorUnknown,
-                message: "没有这个连接器：\(connector)。",
-                connector: connector
-            )
-        }
-        guard let event = manifest.events.first(where: { $0.id == eventID }) else {
-            return connectorErrorOutcome(
-                .unknownTool, message: "\(manifest.name)没有这个事件：\(eventID)。",
-                connector: connector
-            )
-        }
-        guard capabilities.connectorRead, capabilities.connectorSubscribe else {
-            return capabilityDisabledOutcome()
-        }
-        guard connectorSubscriptionsEnabled else {
-            return ToolOutcome(
-                status: .error, errorKind: .toolFailed,
-                message: "连接器事件订阅暂时停用（连接器目前只保留操作能力，后续开放）。"
-            )
-        }
-        guard let hub = connectors else {
-            return connectorErrorOutcome(
-                .connectorNotConnected, message: "连接器还没接入。", connector: connector
-            )
-        }
-        let state = (try? await hub.state(for: connector)) ?? ConnectorState(id: connector)
-        switch state.status {
-        case .expired:
-            return connectorErrorOutcome(
-                .connectorExpired, connector: connector, tool: eventID
-            )
-        case .connected:
-            break
-        default:
-            return connectorErrorOutcome(
-                .connectorNotConnected, connector: connector, tool: eventID
-            )
-        }
-        let doneSummary = event.subscribeSummary ?? "订阅了\(event.title)"
-        let doneContent = "已订阅：\(event.title)（\(manifest.name)）"
-        if approved {
-            if !state.subscribed.contains(eventID) {
-                _ = try? await hub.subscribe(connector: connector, event: eventID)
-            }
-            return ToolOutcome(status: .ok, content: doneContent, summary: doneSummary)
-        }
-        if state.subscribed.contains(eventID) {
-            return ToolOutcome(status: .ok, content: doneContent, summary: doneSummary)
-        }
-        let preview = ApprovalPreview(
-            title: event.subscribeTitle ?? "订阅\(event.title)",
-            lines: [
-                "订阅\(event.title)：有新动静时叫醒我，只看不碰、不会擅自联系别人",
-                "每 \(event.pollMinutes) 分钟看一次；可随时在设置 → 连接器页签里关",
-            ],
-            effect: "有新动静时会叫醒我（只看不碰）",
-            note: "30 分钟内有效；批准后开始订阅"
-        )
-        return await requestApproval(
-            callID: callID, callSeq: callSeq, tool: "connector.subscribe",
-            args: args, preview: preview
         )
     }
 
@@ -1563,6 +1477,46 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
+    private func performJob(
+        _ args: JSONValue, effect: Effect, plan: EffectPlan,
+        callID: String, callSeq: Int64, approved: Bool
+    ) async throws -> ToolOutcome {
+        switch args.string("action") {
+        case "start":
+            guard !args.string("command").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs,
+                    message: "action=start 需要 command"
+                )
+            }
+            return try await performJobStart(
+                args, effect: effect, plan: plan,
+                callID: callID, callSeq: callSeq, approved: approved
+            )
+        case "status":
+            guard let id = args.optionalString("job_id"), !id.isEmpty else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs,
+                    message: "action=status 需要 job_id"
+                )
+            }
+            return await performJobStatus(id: id)
+        case "cancel":
+            guard let id = args.optionalString("job_id"), !id.isEmpty else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs,
+                    message: "action=cancel 需要 job_id"
+                )
+            }
+            return await performJobCancel(id: id)
+        default:
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "action 只能是 start / status / cancel"
+            )
+        }
+    }
+
     private func performJobStart(
         _ args: JSONValue, effect: Effect, plan: EffectPlan,
         callID: String, callSeq: Int64, approved: Bool
@@ -1592,13 +1546,13 @@ public final class ToolExecutor: ToolRunning, Sendable {
             let irreversible = effect == .irreversible
             guard approved else {
                 return await requestApproval(
-                    callID: callID, callSeq: callSeq, tool: "job.start", args: args,
+                    callID: callID, callSeq: callSeq, tool: "job", args: args,
                     preview: ApprovalPreview(
                         title: irreversible ? "起后台任务 · 不可逆" : "起后台任务 · 确认",
                         lines: [
                             "目录：\(real.path)",
                             "命令：\(command)",
-                            "后台运行；之后用 job.status 查",
+                            "后台运行；之后用 job（action: status）查",
                         ],
                         effect: irreversible ? "irreversible" : "write",
                         note: "后台任务只在本次运行的内存里；30 分钟不点默认拒"
@@ -1609,7 +1563,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 let jobID = try await jobs.start(command: command, cwd: real)
                 return ToolOutcome(
                     status: .ok,
-                    content: "已起后台任务 \(jobID)（用 job.status 查）",
+                    content: "已起后台任务 \(jobID)（用 job（action: status）查）",
                     summary: "起了后台任务",
                     meta: .object(["job_id": .string(jobID)])
                 )
@@ -1622,8 +1576,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
-    private func performJobStatus(_ args: JSONValue) async -> ToolOutcome {
-        let id = args.string("job_id")
+    private func performJobStatus(id: String) async -> ToolOutcome {
         let status = await jobs.status(id)
         return ToolOutcome(
             status: .ok,
@@ -1633,8 +1586,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
     }
 
-    private func performJobCancel(_ args: JSONValue) async -> ToolOutcome {
-        let id = args.string("job_id")
+    private func performJobCancel(id: String) async -> ToolOutcome {
         if await jobs.cancel(id) {
             return ToolOutcome(status: .ok, content: "已终止任务 \(id)", summary: "已终止")
         }
@@ -1644,7 +1596,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
     }
 
-    // MARK: - P6.3 技能 / 修订工具
+    // MARK: - P6.3 修订工具
 
     private static func latestUserSeq(_ events: [LedgerEvent]) -> Int64? {
         events.filter { $0.type == .userMessage }.map(\.seq).max()
@@ -1669,7 +1621,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case .frozen:
             return ToolOutcome(
                 status: .error, errorKind: .toolFailed,
-                message: "成长已冻结：先解冻才能修订（growth.freeze false）"
+                message: "成长已冻结：先到设置「成长」页解冻才能修订"
             )
         case .budgetExhausted:
             return ToolOutcome(
@@ -1752,41 +1704,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 title: tool, lines: [], effect: "write", note: "30 分钟不点默认拒"
             )
         }
-    }
-
-    /// `skill.load`：按名字读 `<home>/skills/<name>/SKILL.md`；正文原样交给落账（16k 截断在 `record`），
-    /// 进上下文包 `<untrusted source="skill:<name>">`。
-    private func performSkillLoad(_ args: JSONValue) throws -> ToolOutcome {
-        let name = args.string("name")
-        let asciiAllowed = name.unicodeScalars.allSatisfy { scalar in
-            let v = scalar.value
-            return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
-                || scalar == "-" || scalar == "_" || scalar == "."
-        }
-        guard !name.isEmpty, name.count <= 120, asciiAllowed,
-              !name.contains(".."), !name.contains("/"), !name.contains("\\") else {
-            return ToolOutcome(
-                status: .error, errorKind: .toolInvalidArgs,
-                message: "没有这个技能：\(name)"
-            )
-        }
-        let path = AppPaths.skillsDirectory(root: home)
-            .appending(path: name, directoryHint: .isDirectory)
-            .appending(path: "SKILL.md")
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path.path, isDirectory: &isDir),
-              !isDir.boolValue,
-              let data = try? Data(contentsOf: path),
-              let text = String(data: data, encoding: .utf8) else {
-            return ToolOutcome(
-                status: .error, errorKind: .toolInvalidArgs,
-                message: "没有这个技能：\(name)"
-            )
-        }
-        return ToolOutcome(
-            status: .ok, content: text, summary: "读了技能 \(name)",
-            untrustedSource: "skill:\(name)"
-        )
     }
 
     /// 自动修订（`style.note` / `procedural.learn`）：校验 → 共用 3 条/ISO 周预算 → 写 `propose` + `apply`
@@ -2000,30 +1917,6 @@ public final class ToolExecutor: ToolRunning, Sendable {
             )
         }
         return ToolOutcome(status: .ok, content: summary, summary: summary)
-    }
-
-    /// `growth.freeze`：状态翻转才写 `growth(freeze|unfreeze)`；同状态幂等零写入。
-    private func performGrowthFreeze(_ args: JSONValue) async throws -> ToolOutcome {
-        let frozen = args.bool("frozen")
-        let events = try reader.readAll()
-        let current = RevisionState.isFrozen(events: events)
-        let meta: JSONValue = .object(["frozen": .bool(frozen)])
-        if current == frozen {
-            let text = frozen ? "成长已冻结" : "成长未冻结"
-            return ToolOutcome(status: .ok, content: text, summary: text, meta: meta)
-        }
-        let event = try await writer.appendGrowth(
-            op: frozen ? "freeze" : "unfreeze", tool: "growth.freeze",
-            args: args, source: .assistant
-        )
-        try projector.apply(event)
-        let summary = frozen ? "冻结成长" : "解冻成长"
-        return ToolOutcome(
-            status: .ok,
-            content: frozen ? "已冻结成长：先停在当前版本" : "已解冻成长：修订恢复",
-            summary: summary,
-            meta: meta
-        )
     }
 
     // MARK: - 问询卡 ask（P3.5）

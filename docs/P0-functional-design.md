@@ -76,13 +76,14 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 - **⚠ 未对齐**：`[R §00/§02]` 写「tools 字段放满 32 个」，`[T §00]` 写「按需 12 个用到才取、不占常驻额度」→ 见 §6 Q1（P3 草案按 `[T]` 写：tools 只放常驻；12 按需只列名，见 `docs/P3-functional-design.md` §4）。
 - **P3 追补（2026-12-18）**：新增第 33 个工具 `generate_image`（MiniMax 生图，`external`，每张确认卡）；P3 注册表只注册「现在真能执行」的工具，其余按阶段点亮（`wake.schedule` P4、`skill.load` + 修订 7 P6、连接器 3 P7、CU 2 不上线；`approve` 是闸门出卡机制、不是模型可调工具）；`skill.load` 与修订 7 的契约已由 `docs/P6-functional-design.md` §5 定稿。
 - **P3 追补（2026-12-19）**：`web.search` / `web.fetch` 走 **DeepSeek 官方独立 Search & Fetch API**（`https://api.deepseek.com/v1/tools/search`、`/v1/tools/fetch`；照搬 MangoY `ToolsClient` 的 `SearchClient` / `FetchClient` / 重试 / 截断）；DeepSeek key 可选、只在设置窗录入（Keychain `app.mangoz.deepseek / apiKey`）；**未配 key 时请求 `tools` 不含这两个工具**（P3 可调 16 项；配了 18 项），稳定层「工具约定」同源省略；不用 MiniMax Anthropic 端点的服务端 `web_search`。对话 / 生图 / 语音仍 MiniMax 主线、同一把 key 不动。详见 `docs/P3-functional-design.md` §4 / §10 / §13.5。
+- **P7.6 追补（2026-12-24 工具瘦身）**：工具目录 33 → 24（常驻 16 = 可调 15 + `approve` 机制 1；按需 8 = 连接器 2 + 修订 6）：砍 `screen.capture` / `screen.act` / `connector.subscribe` / `ledger.read` / `growth.freeze` / `skill.load`；`job.start/status/cancel` 合为 `job(action:)`；`narrative.recall/project` 合为 `narrative.read`。修订工具 7 → 6（冻结 / 解冻在设置「成长」页开关，账本事件工具名仍 `growth.freeze`）；`web.*` 条件启用后请求工具 15（配 key）/ 13（未配）；用户回合 steady 23 / 21、W1 15 / 13、W2·W3 17 / 15。现行口径见 `docs/P3-functional-design.md` §4。
 
-### D5 · 人格四层 + 自我叙事六层；成长只走 7 个修订工具
+### D5 · 人格四层 + 自我叙事六层；成长只走 6 个修订工具（P7.6 瘦身后；P0 初稿 7 个）
 
 - **结论**：
   - 人格：L0 宪法（9 条，不可改；第 9 条「说人话：窄窗聊天，不是写文档」）/ L1 出厂人格（名字、底色、说话（像发消息、默认一两句）、脾气、禁语；不可改）/ L2 关系初始（onboarding 7 题，可跳过，随时可改）/ L3 成长层（只能走修订工具）。L0 / L1 是带版本的只读 spec 文件，启动校验 sha256，对不上不启动。`[P §00–§04]`
   - 叙事六层：用户模型 `facts(about='self')`、情景 `messages + episodes`、程序 `procedures`、前瞻 `prospects`、工作（只在内存，回合结束丢）、原始档案 `ledger-*.jsonl`。每条投影带 `source_type / source_ref(seq) / observed_at`；`inference` 权重 0.4 且标注、永不自动升格；**她自己说过的话不算证据**。`[M §00][N §05]`
-  - 修订工具 7 个：自动——`style.note`（必带 evidence）、`procedural.learn`（两者合计 ≤ 3 条 / ISO 周）、`question.ask`（与 `ask` 合计 ≤ 2 次 / 天）；需你确认——`prospective.add`、`relationship.propose`、`user_model.propose`；你随时——`growth.freeze`。夜间整理每晚最多 3 条提案、每条 ≥ 1 个 evidence seq。`[P §04][M §05]`（契约与预算口径见 `docs/P6-functional-design.md` §5–§6）
+  - 修订工具 6 个（P7.6 瘦身后；原 7 个含 `growth.freeze`，已砍——冻结走设置「成长」页开关，账本事件工具名保留）：自动——`style.note`（必带 evidence）、`procedural.learn`（两者合计 ≤ 3 条 / ISO 周）、`question.ask`（与 `ask` 合计 ≤ 2 次 / 天）；需你确认——`prospective.add`、`relationship.propose`、`user_model.propose`。夜间整理每晚最多 3 条提案、每条 ≥ 1 个 evidence seq。`[P §04][M §05]`（契约与预算口径见 `docs/P6-functional-design.md` §5–§6）
   - 遗忘三档：降权（`weight = 0.3`）/ 失效（`status = 'expired'`）/ 硬删（scrub）。承诺不衰减、到期才触发；5 条漂移探针每周跑，挂 2 个 → 自动冻结成长（可随时解冻；`docs/P6-functional-design.md` §7）。`[M §06][P §05]`
 - **理由**：她可以变，但改的是带出处的记录，不是 prompt 原文；每一步落账、可审、可回滚。
 
