@@ -2,7 +2,7 @@ import SwiftUI
 import MangoZCore
 
 /// S 菜单栏小窗（322 pt，对齐 `docs/raw/mangoz-ui-prototype-v0.2.html` `.s-pop`）。
-/// 顶部状态行 · 她最近一句 · 输入行 · 底部（静音占位 / 展开 M →）。P1 无「等你确认」条目。
+/// 顶部状态行 · 她最近一句 · 输入行 · 底部（展开 M →）。P1 无「等你确认」条目。
 struct SView: View {
     @EnvironmentObject private var model: AppModel
     let onExpandM: () -> Void
@@ -204,11 +204,6 @@ struct SView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            // P1 不做静音（P4 唤醒才接）：保留设计里的位置，不假装能点
-            Text("静音 2 小时")
-                .font(ZTheme.sans(10.5, .medium))
-                .foregroundStyle(ZTheme.muted)
-                .help("P4 接入")
             Spacer()
             Button(action: onExpandM) {
                 Text("展开 M →")
