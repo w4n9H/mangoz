@@ -64,7 +64,7 @@ printf 'MangoZ 测试便签：周五下午三点评审\n' > ~/Desktop/mz-test/no
 - 菜单栏 `Z` 左键 → S 小窗；`⌥Space` → 唤出 / 收起（M 开着收 M，S 开着收 S，都没开弹 S）。
 - M 面板右上四钮：`layers`（她记得的你 → 叙事层）/ 齿轮（设置层）/ 图钉（钉住）/ `›`（缩回）。
 - `ESC` 逐层回退：叙事层 / 设置层 → 对话层；对话层 → 缩回（钉住时不缩）。
-- **设置层 6 个页签**：模型 / 工作区 / 叙事 / 成长 / 连接器 / 评估。
+- **设置层 5 个页签**：通用 / 模型 / 记忆 / 连接器 / 评估。
 - **叙事层 9 个页签**：今天 / 承诺 / 朋友 / 状态 / 用户模型 / 情景 / 程序 / 工作 / 记分卡（页签条可横向滑动，溢出时最右出现 `▸/◂`）。
 - 右键菜单栏 `Z`：设置… / 重建投影 / 退出 MangoZ。
 - 另开一个终端的核对变量：
@@ -589,7 +589,7 @@ swift run --package-path MangoZCore mangozctl eval
 
 ### 46. 窄窗视觉检查与收尾
 
-- [ ] 面板 380 × 520–700 pt：设置层 6 个页签可横向滑到底（模型 / 工作区 / 叙事 / 成长 / 连接器 / 评估），各页纵向滚动正常；叙事层 9 个页签可滑到「记分卡」，记分卡页面纵向滚动正常、卡片不横向溢出。
+- [ ] 面板 380 × 520–700 pt：设置层 5 个页签可横向滑到底（通用 / 模型 / 记忆 / 连接器 / 评估），各页纵向滚动正常；叙事层 9 个页签可滑到「记分卡」，记分卡页面纵向滚动正常、卡片不横向溢出。
 - [ ] 连接器页：长 scope 中文折行不撑破；邮件表单在窄窗里主机 / 端口 / 账号 / 密码字段不溢出、可正常输入。
 - [ ] `ESC` 层级：设置层 / 叙事层按 ESC 回对话层（不缩面板），对话层再按 ESC 缩回；回到对话层后输入焦点在输入条。
 - [ ] **收尾（全部做一遍）**：
@@ -662,7 +662,7 @@ grep -iE 'password|授权码|api[_-]?key' "$ROOT/ledger/"*.jsonl || echo CLEAN
 | `MANGOZ_EVAL_FAKE=pass\|fail\|red01\|red02\|red03\|red04\|red05`                                                                         | 点「跑一次周报」时写假记分卡 + 对应红线动作（`red05` 连带冻结成长）      | 38–42（验极端分支）    |
 | `MANGOZ_EVAL_RUN=1`                                                                                                                      | 启动后自动跑一次周报                                   | 39（不想点按钮时）      |
 | `MANGOZ_DOGFOOD=w1\|w2\|w3\|w4\|steady`                                                                                                  | 启动档位覆盖（不写账，只本次；手动切档后交回 UI）                   | 38、43           |
-| `MANGOZ_SHOW_SETTINGS=1` + `MANGOZ_SETTINGS_TAB=model\|workspace\|narrative\|growth\|connectors\|eval`                                   | 启动直接开设置层某页                                   | 截图              |
+| `MANGOZ_SHOW_SETTINGS=1` + `MANGOZ_SETTINGS_TAB=general\|model\|narrative\|connectors\|eval`                                   | 启动直接开设置层某页                                   | 截图              |
 | `MANGOZ_SHOW_NARRATIVE=1` + `MANGOZ_NARRATIVE_TAB=today\|commitments\|people\|states\|user_model\|episodes\|procedures\|work\|scorecard` | 启动直接开叙事层某页                                   | 截图              |
 | `MANGOZ_SKIP_KEYCHAIN=1`                                                                                                                 | 跳过钥匙串读取（只适合截图，真对话需要真 key）                    | 截图              |
 

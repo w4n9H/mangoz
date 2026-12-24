@@ -152,24 +152,22 @@ enum SecondLayer: Equatable {
     case settings
 }
 
-/// P7.1 设置层分类 tag（顺序即展示顺序：模型 / 工作区 / 叙事 / 成长 / 连接器 / 评估）。
+/// P7.1 设置层分类 tag（顺序即展示顺序：通用 / 模型 / 记忆 / 连接器 / 评估）。
 enum SettingsTab: String, CaseIterable, Equatable {
+    case general
     case model
-    case workspace
     case narrative
-    case growth
     case connectors
     case eval
 
-    /// P7.1 已接入的分类 tag（P7.7 追加 connectors / eval → 六类全开）
+    /// P7.1 已接入的分类 tag（P7.7 追加 connectors / eval → 全开）
     static let activeTabs: [SettingsTab] = allCases
 
     var title: String {
         switch self {
+        case .general: return "通用"
         case .model: return "模型"
-        case .workspace: return "工作区"
-        case .narrative: return "叙事"
-        case .growth: return "成长"
+        case .narrative: return "记忆"
         case .connectors: return "连接器"
         case .eval: return "评估"
         }
@@ -257,7 +255,7 @@ final class AppModel: ObservableObject {
     /// 当前段的 tab（九页签，默认 `承诺`；不可见时由 refreshEval 落到第一个可见页签）
     @Published var narrativeTab: NarrativeTab = .commitments
     /// 设置层当前分类（本次会话记住最近分类；默认「模型」）
-    @Published var settingsTab: SettingsTab = .model
+    @Published var settingsTab: SettingsTab = .general
     /// 折叠事流（按日分组，只读）
     @Published private(set) var narrativeDays: [FeedDay] = []
     /// 账本事件（原文卡 / 复制用）

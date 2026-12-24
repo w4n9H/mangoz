@@ -5,19 +5,17 @@ import MangoZCore
 
 /// P7.1 设置层（M 第二层，与叙事层同级互斥；不再有独立设置窗）：
 /// 头部「‹ 返回 + 设置 / Settings · 第二层」+ 共用 `LayerTabBar` 分类 tag
-/// （模型 / 工作区 / 叙事 / 成长；连接器 / 评估 P7.7 追加）+ 单分类纵向滚动、380 pt 流式宽。
+/// （通用 / 模型 / 记忆；连接器 / 评估 P7.7 追加）+ 单分类纵向滚动、380 pt 流式宽。
 /// 内容由原 `SettingsView` 7 个 block 逐项平移（P1 §9 + P2b §7 + P3.7 §10 + P5.7 + P6.6）：
-/// MiniMax API key（Keychain）→ DeepSeek API key（可选，联网搜索 / 读网页）→ 模型与思考 →
-/// 生图档位 → 工作区根列表 → 叙事层 → 成长与人格。改动即写 `system(config)` 事件并折库
-/// （DeepSeek key 只进钥匙串，不写账本）。
+/// 运行 / 工作区 → 通用；MiniMax API key → DeepSeek API key → 模型与思考 → 生图 → 模型；
+/// 回顾（周记 / 人际关系 / 导出）+ 成长（关系初始 / 性别 / 性格 / 冻结）→ 记忆。改动即写 `system(config)` 事件并折库
+/// （DeepSeek key 只进钥匙串，不写账本）。全部分类与连接器页共用一套紧凑视觉。
 struct SettingsLayerView: View {
     @EnvironmentObject private var model: AppModel
     @State private var draft = ""
-    @State private var saveHovered = false
     @State private var saveError: String?
     @State private var routeErrors: [ModelRoutes.Scene: String] = [:]
     @State private var deepSeekDraft = ""
-    @State private var deepSeekSaveHovered = false
     @State private var deepSeekError: String?
     @State private var imageError: String?
     @State private var powerError: String?
@@ -36,6 +34,10 @@ struct SettingsLayerView: View {
 
     private var deepSeekTrimmed: String {
         deepSeekDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var traitTrimmed: String {
+        traitDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var stateColor: Color {
@@ -134,6 +136,10 @@ struct SettingsLayerView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id("settings-top")
                     switch model.settingsTab {
+                    case .general:
+                        powerBlock
+                        sectionDivider
+                        workspaceBlock
                     case .model:
                         keyBlock
                         sectionDivider
@@ -142,13 +148,9 @@ struct SettingsLayerView: View {
                         modelsBlock
                         sectionDivider
                         imageBlock
-                        sectionDivider
-                        powerBlock
-                    case .workspace:
-                        workspaceBlock
                     case .narrative:
                         narrativeBlock
-                    case .growth:
+                        sectionDivider
                         growthBlock
                     case .connectors:
                         ConnectorSettingsView(dialog: $confirmDialog)
@@ -157,8 +159,8 @@ struct SettingsLayerView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 14)
-                .padding(.bottom, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .onChange(of: model.settingsTab) { _, _ in
@@ -193,435 +195,219 @@ struct SettingsLayerView: View {
         Rectangle()
             .fill(ZTheme.lineSoft)
             .frame(height: 1)
-            .padding(.top, 14)
-            .padding(.bottom, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+    }
+
+    // MARK: - 紧凑样式（与连接器页同一套：9pt 圆角、9/7 内边距、8 号标签、9.5 号按钮）
+
+    private func blockTitle(_ title: String) -> some View {
+        Text(title)
+            .font(ZTheme.sans(11.5, .semibold))
+            .foregroundStyle(ZTheme.ink)
+    }
+
+    private func blockHeader(_ title: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(ZTheme.sans(11.5, .semibold))
+                .foregroundStyle(ZTheme.ink)
+            Text(subtitle)
+                .font(ZTheme.sans(9.5))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func noteText(_ text: String) -> some View {
+        Text(text)
+            .font(ZTheme.mono(8.5))
+            .foregroundStyle(ZTheme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func compactCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func groupedCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func hairline() -> some View {
+        Rectangle()
+            .fill(ZTheme.lineSoft)
+            .frame(height: 1)
+            .padding(.horizontal, 9)
+    }
+
+    private func compactButton(
+        _ title: String, color: Color, filled: Bool = false, disabled: Bool = false,
+        help: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(ZTheme.sans(9.5, .semibold))
+                .foregroundStyle(filled ? ZTheme.onGreen : color)
+                .lineLimit(1)
+                .padding(.horizontal, filled ? 8 : 6)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            filled
+                                ? (disabled ? ZTheme.green.opacity(0.45) : color)
+                                : color.opacity(disabled ? 0.05 : 0.10)
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            filled ? Color.clear : color.opacity(disabled ? 0.08 : 0.25),
+                            lineWidth: 1
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+        .accessibilityLabel(title)
+        .fixedSize()
+    }
+
+    private func compactToggleRow(
+        _ title: String, help: String, accessibility: String,
+        get: @escaping () -> Bool, set: @escaping (Bool) -> Void
+    ) -> some View {
+        let isOn = get()
+        return HStack(spacing: 6) {
+            Text(title)
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.ink)
+            Spacer(minLength: 6)
+            Button {
+                set(!isOn)
+            } label: {
+                ZStack(alignment: isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(isOn ? ZTheme.green : ZTheme.line)
+                        .frame(width: 30, height: 17)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 13, height: 13)
+                        .shadow(color: Color.black.opacity(0.14), radius: 1, x: 0, y: 0.5)
+                        .padding(2)
+                }
+                .frame(width: 30, height: 17)
+                .animation(.easeOut(duration: 0.14), value: isOn)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibility)
+            .accessibilityValue(isOn ? "开" : "关")
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .help(help)
     }
 
     private func errorLine(_ text: String) -> some View {
         Text(text)
-            .font(ZTheme.mono(9.5))
+            .font(ZTheme.mono(8.5))
             .foregroundStyle(ZTheme.rose)
             .lineLimit(1)
-            .padding(.top, 6)
+            .padding(.top, 5)
     }
 
-    // MARK: - 区块 1 · MiniMax API key（P1.7 沿用）
-
-    private var keyBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("MiniMax API key")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text("只存在本机钥匙串，不写入账本、日志和快照。")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 4)
-
-            SecureField(
-                "",
-                text: $draft,
-                prompt: Text("粘贴 API key").foregroundColor(ZTheme.placeholder)
-            )
-            .textFieldStyle(.plain)
-            .font(ZTheme.mono(11.5))
-            .foregroundStyle(ZTheme.ink)
-            .focused($fieldFocused)
-            .onSubmit(save)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(
-                        fieldFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(ZTheme.green.opacity(fieldFocused ? 0.08 : 0), lineWidth: 3)
-                    .padding(-3)
-            )
-            .padding(.top, 10)
-            .accessibilityLabel("MiniMax API key")
-
-            HStack(spacing: 6) {
-                Circle().fill(stateColor).frame(width: 6, height: 6)
-                Text(model.apiKeyState.text)
-                    .font(ZTheme.mono(9.5, .medium))
-                    .foregroundStyle(stateColor)
-                if let saveError {
-                    Text(saveError)
-                        .font(ZTheme.mono(9.5))
-                        .foregroundStyle(ZTheme.rose)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Button(action: save) {
-                    Text("保存")
-                        .font(ZTheme.sans(11.5, .semibold))
-                        .foregroundStyle(ZTheme.onGreen)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(saveHovered ? ZTheme.greenDeep : ZTheme.green)
-                        )
-                        .offset(y: saveHovered ? -1 : 0)
-                        .opacity(trimmed.isEmpty ? 0.45 : 1)
-                }
-                .buttonStyle(.plain)
-                .onHover { saveHovered = $0 && !trimmed.isEmpty }
-                .help("保存到钥匙串")
-                .accessibilityLabel("保存")
-            }
-            .padding(.top, 10)
-        }
-    }
-
-    // MARK: - 区块 2 · DeepSeek API key（可选 · 联网搜索 / 读网页）
-
-    private var deepSeekBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("DeepSeek API key（可选 · 联网搜索 / 读网页）")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text("只用于联网搜索和读网页；对话 / 生图 / 语音仍走 MiniMax；只存本机钥匙串，不进账本。")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
-
-            SecureField(
-                "",
-                text: $deepSeekDraft,
-                prompt: Text("粘贴 DeepSeek API key").foregroundColor(ZTheme.placeholder)
-            )
-            .textFieldStyle(.plain)
-            .font(ZTheme.mono(11.5))
-            .foregroundStyle(ZTheme.ink)
-            .focused($deepSeekFocused)
-            .onSubmit(saveDeepSeek)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(
-                        deepSeekFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
-                    )
-            )
-            .padding(.top, 10)
-            .accessibilityLabel("DeepSeek API key")
-
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
-                    .frame(width: 6, height: 6)
-                Text(
-                    model.deepSeekKeyConfigured
-                        ? "已配 · 联网工具可用"
-                        : "未配 · 不会把 web.search / web.fetch 给\(model.selfProfile.pronoun)"
-                )
-                .font(ZTheme.mono(9.5, .medium))
-                .foregroundStyle(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
-                .lineLimit(1)
-                if let deepSeekError {
-                    Text(deepSeekError)
-                        .font(ZTheme.mono(9.5))
-                        .foregroundStyle(ZTheme.rose)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if model.deepSeekKeyConfigured {
-                    Button(action: clearDeepSeek) {
-                        Text("清除")
-                            .font(ZTheme.sans(11.5, .medium))
-                            .foregroundStyle(ZTheme.muted)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(ZTheme.line, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("删掉钥匙串里的 DeepSeek key；下一回合不再给联网工具")
-                    .accessibilityLabel("清除 DeepSeek key")
-                }
-                Button(action: saveDeepSeek) {
-                    Text("保存")
-                        .font(ZTheme.sans(11.5, .semibold))
-                        .foregroundStyle(ZTheme.onGreen)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(deepSeekSaveHovered ? ZTheme.greenDeep : ZTheme.green)
-                        )
-                        .offset(y: deepSeekSaveHovered ? -1 : 0)
-                        .opacity(deepSeekTrimmed.isEmpty ? 0.45 : 1)
-                }
-                .buttonStyle(.plain)
-                .onHover { deepSeekSaveHovered = $0 && !deepSeekTrimmed.isEmpty }
-                .help("保存到钥匙串（不校验）")
-                .accessibilityLabel("保存 DeepSeek key")
-            }
-            .padding(.top, 10)
-        }
-    }
-
-    // MARK: - 区块 3 · 模型与思考（即时保存）
-
-    private var modelsBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("模型与思考")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text("每个场景各选一只模型和思考强度，改动立即生效。")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 3)
-
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(ModelRoutes.Scene.allCases, id: \.self) { scene in
-                    sceneRow(scene)
-                }
-            }
-            .padding(.top, 12)
-
-            if model.apiKeyState == .missing {
-                Text("还没配 key，先在上面填 MiniMax key")
-                    .font(ZTheme.sans(10))
-                    .foregroundStyle(ZTheme.muted)
-                    .padding(.top, 10)
-            }
-
-            Text("思考强度影响延迟和用量；对话更换模型不影响\(model.selfProfile.pronoun)记得的东西。")
-                .font(ZTheme.sans(10))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 10)
-        }
-    }
-
-    @ViewBuilder
-    private func sceneRow(_ scene: ModelRoutes.Scene) -> some View {
-        let route = model.routes[scene]
-        let spec = ModelCatalog.spec(requestID: route.model) ?? ModelCatalog.m4
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(scene.displayName)
-                    .font(ZTheme.sans(11.5))
-                    .foregroundStyle(ZTheme.ink)
-                    .frame(width: 58, alignment: .leading)
-                dropdown(
-                    title: spec.displayName,
-                    width: 178,
-                    options: ModelCatalog.all.map { ($0.requestID, $0.displayName) },
-                    selected: route.model
-                ) { requestID in
-                    chooseModel(scene, requestID: requestID)
-                }
-                dropdown(
-                    title: route.thinking.displayName,
-                    width: 86,
-                    options: spec.supportedThinking.map { ($0.rawValue, $0.displayName) },
-                    selected: route.thinking.rawValue
-                ) { raw in
-                    if let level = ThinkingLevel(rawValue: raw) {
-                        writeRoute(scene, model: route.model, thinking: level)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            if let error = routeErrors[scene] {
-                Text(error)
-                    .font(ZTheme.mono(9.5))
-                    .foregroundStyle(ZTheme.rose)
-                    .lineLimit(1)
-                    .padding(.leading, 66)
-            }
-        }
-    }
-
-    private func dropdown(
-        title: String,
-        width: CGFloat,
-        options: [(id: String, label: String)],
-        selected: String,
-        onPick: @escaping (String) -> Void
-    ) -> some View {
-        Menu {
-            ForEach(options, id: \.id) { option in
-                Button {
-                    onPick(option.id)
-                } label: {
-                    if option.id == selected {
-                        Label(option.label, systemImage: "checkmark")
-                    } else {
-                        Text(option.label)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(ZTheme.sans(11.5, .medium))
-                    .foregroundStyle(ZTheme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(ZTheme.muted)
-            }
-            .padding(.horizontal, 8)
-            .frame(width: width, height: 26)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(ZTheme.line, lineWidth: 1)
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(width: width, height: 26)
-        .accessibilityLabel(title)
-    }
-
-    // MARK: - 区块 4 · 生图
-
-    private var imageBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("生图")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            HStack(spacing: 8) {
-                Text("档位")
-                    .font(ZTheme.sans(11.5))
-                    .foregroundStyle(ZTheme.ink)
-                    .frame(width: 58, alignment: .leading)
-                dropdown(
-                    title: model.imageQuality.pickerTitle,
-                    width: 250,
-                    options: ImageQuality.allCases.map { ($0.rawValue, $0.pickerTitle) },
-                    selected: model.imageQuality.rawValue
-                ) { raw in
-                    guard let quality = ImageQuality(rawValue: raw) else { return }
-                    writeImageQuality(quality)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 9)
-            if let imageError {
-                errorLine(imageError)
-            }
-            Text("生图按张计费，每次都会先问你。")
-                .font(ZTheme.sans(10))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 8)
-        }
-    }
-
-    // MARK: - 区块 4b · 运行（允许锁屏运行）
+    // MARK: - 通用 · 运行（允许锁屏运行）
 
     private var powerBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("运行")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text("选择锁屏后的运行方式，保障后台心跳与夜间整理持续执行。")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 3)
+            blockHeader("运行", "选择锁屏后的运行方式，保障后台心跳与夜间整理持续执行。")
 
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("允许锁屏运行")
-                        .font(ZTheme.sans(11.5, .medium))
-                        .foregroundStyle(ZTheme.ink)
-                    Text(model.lockScreenRunMode.detail)
-                        .font(ZTheme.sans(10))
-                        .foregroundStyle(ZTheme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                dropdown(
-                    title: model.lockScreenRunMode.title,
-                    width: 158,
-                    options: LockScreenRunMode.allCases.map { ($0.rawValue, $0.title) },
-                    selected: model.lockScreenRunMode.rawValue
-                ) { raw in
-                    guard let mode = LockScreenRunMode(rawValue: raw) else { return }
-                    writeLockScreenRunMode(mode)
+            compactCard {
+                HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("允许锁屏运行")
+                            .font(ZTheme.sans(10.5, .medium))
+                            .foregroundStyle(ZTheme.ink)
+                        Text(model.lockScreenRunMode.detail)
+                            .font(ZTheme.sans(9))
+                            .foregroundStyle(ZTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 6)
+                    dropdown(
+                        title: model.lockScreenRunMode.title,
+                        width: 132,
+                        options: LockScreenRunMode.allCases.map { ($0.rawValue, $0.title) },
+                        selected: model.lockScreenRunMode.rawValue
+                    ) { raw in
+                        guard let mode = LockScreenRunMode(rawValue: raw) else { return }
+                        writeLockScreenRunMode(mode)
+                    }
                 }
             }
-            .padding(10)
-            .padding(.top, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(ZTheme.line, lineWidth: 1)
-            )
-            .padding(.top, 10)
+            .padding(.top, 6)
 
             if let powerError { errorLine(powerError) }
-            Text("「熄屏后保持唤醒 / 保持屏幕常亮」会阻止 Mac 空闲休眠（合盖仍会休眠）；完全退出 MangoZ 后不会后台运行，下次打开会自动补夜间整理。")
-                .font(ZTheme.sans(10))
-                .foregroundStyle(ZTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
+            noteText("「熄屏后保持唤醒 / 保持屏幕常亮」会阻止 Mac 空闲休眠（合盖仍会休眠）；完全退出 MangoZ 后不会后台运行，下次打开会自动补夜间整理。")
+                .padding(.top, 5)
         }
     }
 
-    // MARK: - 区块 5 · 工作区
+    // MARK: - 通用 · 工作区
 
     private var workspaceBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("工作区")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text("\(model.selfProfile.pronoun)只能读这些目录；写这些目录要出区确认、删总要先问。留 0 个 = 读全拒、写全问。")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
+            blockHeader("工作区", "\(model.selfProfile.pronoun)只能读这些目录；写这些目录要出区确认、删总要先问。留 0 个 = 读全拒、写全问。")
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 if model.workspaceRoots.isEmpty {
-                    Text("还没有目录（读全拒、写全问）")
-                        .font(ZTheme.mono(10))
-                        .foregroundStyle(ZTheme.muted)
+                    compactCard {
+                        Text("还没有目录（读全拒、写全问）")
+                            .font(ZTheme.mono(9))
+                            .foregroundStyle(ZTheme.muted)
+                    }
                 } else {
                     ForEach(model.workspaceRoots, id: \.path) { root in
                         workspaceRow(root)
                     }
                 }
             }
-            .padding(.top, 9)
+            .padding(.top, 6)
 
-            HStack(spacing: 8) {
-                Button(action: addWorkspaceRoot) {
-                    Text("＋ 加入目录…")
-                        .font(ZTheme.sans(11, .semibold))
-                        .foregroundStyle(ZTheme.green)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(ZTheme.green.opacity(0.10))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("选一个目录加入工作区")
-                .accessibilityLabel("加入目录")
+            HStack(spacing: 6) {
+                compactButton(
+                    "＋ 加入目录…", color: ZTheme.green,
+                    help: "选一个目录加入工作区", action: addWorkspaceRoot
+                )
                 Spacer(minLength: 0)
             }
-            .padding(.top, 8)
+            .padding(.top, 6)
             if let workspaceError {
                 errorLine(workspaceError)
             }
@@ -631,7 +417,7 @@ struct SettingsLayerView: View {
     private func workspaceRow(_ root: URL) -> some View {
         HStack(spacing: 6) {
             Text(abbreviatedPath(root.path))
-                .font(ZTheme.mono(10.5))
+                .font(ZTheme.mono(10))
                 .foregroundStyle(ZTheme.ink2)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -641,9 +427,9 @@ struct SettingsLayerView: View {
                 removeWorkspaceRoot(root)
             } label: {
                 Text("×")
-                    .font(ZTheme.sans(11.5, .semibold))
+                    .font(ZTheme.sans(10.5, .semibold))
                     .foregroundStyle(ZTheme.muted)
-                    .frame(width: 20, height: 20)
+                    .frame(width: 18, height: 18)
                     .background(Circle().fill(Color(hex: 0x14171E, opacity: 0.05)))
             }
             .buttonStyle(.plain)
@@ -652,9 +438,9 @@ struct SettingsLayerView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.surface))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(ZTheme.line, lineWidth: 1)
         )
     }
@@ -668,231 +454,462 @@ struct SettingsLayerView: View {
         return path
     }
 
-    // MARK: - 区块 6 · 叙事层（P5.7）
+    // MARK: - 模型 · MiniMax API key（P1.7 沿用）
 
-    private var narrativeBlock: some View {
+    private var keyBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("叙事层")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text("\(model.selfProfile.pronoun)记得的你：周记、承诺、人际关系（亲朋好友、宠物）和状态页；原文永远都在账本。")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
+            blockHeader("MiniMax API key", "只存在本机钥匙串，不写入账本、日志和快照。")
 
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(isOn: Binding(
-                    get: { model.lookbackConfig.weekly },
-                    set: { model.setWeeklyEnabled($0) }
-                )) {
-                    Text("周记（周一早一条）")
-                        .font(ZTheme.sans(11.5))
-                        .foregroundStyle(ZTheme.ink)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .accessibilityLabel("周记开关")
+            SecureField(
+                "",
+                text: $draft,
+                prompt: Text("粘贴 API key").foregroundColor(ZTheme.placeholder)
+            )
+            .textFieldStyle(.plain)
+            .font(ZTheme.mono(10.5))
+            .foregroundStyle(ZTheme.ink)
+            .focused($fieldFocused)
+            .onSubmit(save)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        fieldFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
+                    )
+            )
+            .padding(.top, 6)
+            .accessibilityLabel("MiniMax API key")
 
-                Toggle(isOn: Binding(
-                    get: { !model.lookbackConfig.peopleHidden },
-                    set: { model.setPeopleDrawerVisible($0) }
-                )) {
-                    Text("人际关系")
-                        .font(ZTheme.sans(11.5))
-                        .foregroundStyle(ZTheme.ink)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .accessibilityLabel("人际关系开关")
-            }
-            .padding(.top, 10)
-
-            if !model.lookbackConfig.hiddenPeople.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("已隐藏的人 / 宠物")
-                        .font(ZTheme.sans(11))
-                        .foregroundStyle(ZTheme.ink2)
-                        .padding(.top, 4)
-                    ForEach(model.lookbackConfig.hiddenPeople, id: \.self) { id in
-                        hiddenPersonRow(id)
-                    }
-                }
-                .padding(.top, 8)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Button(action: exportArchive) {
-                        Text("导出包…")
-                            .font(ZTheme.sans(11, .semibold))
-                            .foregroundStyle(ZTheme.green)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(ZTheme.green.opacity(0.10))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.exportingArchive)
-                    .help("把账本（按隐私选项）导出成一个 .mangozpack 文件")
-                    .accessibilityLabel("导出包")
-                    Toggle(isOn: $exportIncludeBlobs) {
-                        Text("带图片 blobs")
-                            .font(ZTheme.sans(10.5))
-                            .foregroundStyle(ZTheme.muted)
-                    }
-                    .toggleStyle(.checkbox)
-                    .controlSize(.mini)
-                    .accessibilityLabel("带图片 blobs")
-                    if model.exportingArchive {
-                        Text("导出中…")
-                            .font(ZTheme.mono(9.5))
-                            .foregroundStyle(ZTheme.muted)
-                    }
-                    Spacer(minLength: 0)
-                }
-                if let exportStatus {
-                    Text(exportStatus)
-                        .font(ZTheme.mono(9.5))
-                        .foregroundStyle(exportStatus.hasPrefix("已导出") ? ZTheme.green : ZTheme.rose)
-                        .lineLimit(2)
-                }
-                if let narrativeNotice = model.narrativeNotice {
-                    Text(narrativeNotice)
-                        .font(ZTheme.mono(9.5))
+            HStack(spacing: 5) {
+                Circle().fill(stateColor).frame(width: 6, height: 6)
+                Text(model.apiKeyState.text)
+                    .font(ZTheme.mono(8.5, .medium))
+                    .foregroundStyle(stateColor)
+                if let saveError {
+                    Text(saveError)
+                        .font(ZTheme.mono(8.5))
                         .foregroundStyle(ZTheme.rose)
                         .lineLimit(1)
                 }
+                Spacer(minLength: 6)
+                compactButton(
+                    "保存", color: ZTheme.green, filled: true, disabled: trimmed.isEmpty,
+                    help: "保存到钥匙串", action: save
+                )
             }
-            .padding(.top, 12)
-
-            Text("导入：mangozctl import --in <包>")
-                .font(ZTheme.mono(9.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 10)
-            Text("硬删：mangozctl scrub <seq>…")
-                .font(ZTheme.mono(9.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 3)
+            .padding(.top, 6)
         }
     }
 
-    // MARK: - 区块 7 · 成长与人格（P6.6 §9.5）
+    // MARK: - 模型 · DeepSeek API key（可选 · 联网搜索 / 读网页）
+
+    private var deepSeekBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            blockHeader("DeepSeek API key（可选 · 联网搜索 / 读网页）", "只用于联网搜索和读网页；对话 / 生图 / 语音仍走 MiniMax；只存本机钥匙串，不进账本。")
+
+            SecureField(
+                "",
+                text: $deepSeekDraft,
+                prompt: Text("粘贴 DeepSeek API key").foregroundColor(ZTheme.placeholder)
+            )
+            .textFieldStyle(.plain)
+            .font(ZTheme.mono(10.5))
+            .foregroundStyle(ZTheme.ink)
+            .focused($deepSeekFocused)
+            .onSubmit(saveDeepSeek)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        deepSeekFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
+                    )
+            )
+            .padding(.top, 6)
+            .accessibilityLabel("DeepSeek API key")
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
+                    .frame(width: 6, height: 6)
+                Text(
+                    model.deepSeekKeyConfigured
+                        ? "已配 · 联网工具可用"
+                        : "未配 · 不会把 web.search / web.fetch 给\(model.selfProfile.pronoun)"
+                )
+                .font(ZTheme.mono(8.5, .medium))
+                .foregroundStyle(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
+                .lineLimit(1)
+                if let deepSeekError {
+                    Text(deepSeekError)
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.rose)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if model.deepSeekKeyConfigured {
+                    compactButton(
+                        "清除", color: ZTheme.muted,
+                        help: "删掉钥匙串里的 DeepSeek key；下一回合不再给联网工具",
+                        action: clearDeepSeek
+                    )
+                }
+                compactButton(
+                    "保存", color: ZTheme.green, filled: true, disabled: deepSeekTrimmed.isEmpty,
+                    help: "保存到钥匙串（不校验）", action: saveDeepSeek
+                )
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    // MARK: - 模型 · 模型与思考（即时保存）
+
+    private var modelsBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            blockHeader("模型与思考", "每个场景各选一只模型和思考强度，改动立即生效。")
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(ModelRoutes.Scene.allCases, id: \.self) { scene in
+                    sceneRow(scene)
+                }
+            }
+            .padding(.top, 6)
+
+            if model.apiKeyState == .missing {
+                noteText("还没配 key，先在上面填 MiniMax key")
+                    .padding(.top, 6)
+            }
+
+            noteText("思考强度影响延迟和用量；对话更换模型不影响\(model.selfProfile.pronoun)记得的东西。")
+                .padding(.top, 6)
+        }
+    }
+
+    private func sceneRow(_ scene: ModelRoutes.Scene) -> some View {
+        let route = model.routes[scene]
+        let spec = ModelCatalog.spec(requestID: route.model) ?? ModelCatalog.m4
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(scene.displayName)
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .frame(width: 46, alignment: .leading)
+                dropdown(
+                    title: spec.displayName,
+                    width: 164,
+                    options: ModelCatalog.all.map { ($0.requestID, $0.displayName) },
+                    selected: route.model
+                ) { requestID in
+                    chooseModel(scene, requestID: requestID)
+                }
+                dropdown(
+                    title: route.thinking.displayName,
+                    width: 78,
+                    options: spec.supportedThinking.map { ($0.rawValue, $0.displayName) },
+                    selected: route.thinking.rawValue
+                ) { raw in
+                    if let level = ThinkingLevel(rawValue: raw) {
+                        writeRoute(scene, model: route.model, thinking: level)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if let error = routeErrors[scene] {
+                Text(error)
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.rose)
+                    .lineLimit(1)
+                    .padding(.leading, 51)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private func dropdown(
+        title: String,
+        width: CGFloat,
+        options: [(id: String, label: String)],
+        selected: String,
+        onPick: @escaping (String) -> Void
+    ) -> some View {
+        CompactMenu(
+            title: title,
+            width: width,
+            options: options,
+            selected: selected,
+            onPick: onPick
+        )
+    }
+
+    // MARK: - 模型 · 生图
+
+    private var imageBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            blockHeader("生图", "生图按张计费，每次都会先问你。")
+            compactCard {
+                HStack(spacing: 6) {
+                    Text("档位")
+                        .font(ZTheme.sans(10.5))
+                        .foregroundStyle(ZTheme.ink)
+                        .frame(width: 46, alignment: .leading)
+                    dropdown(
+                        title: model.imageQuality.pickerTitle,
+                        width: 236,
+                        options: ImageQuality.allCases.map { ($0.rawValue, $0.pickerTitle) },
+                        selected: model.imageQuality.rawValue
+                    ) { raw in
+                        guard let quality = ImageQuality(rawValue: raw) else { return }
+                        writeImageQuality(quality)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.top, 6)
+            if let imageError {
+                errorLine(imageError)
+            }
+        }
+    }
+
+    // MARK: - 记忆页（回顾 + 成长）
+
+    private var narrativeBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            blockTitle("回顾")
+
+            groupedCard {
+                compactToggleRow(
+                    "周记",
+                    help: "每周一清晨发一条周记",
+                    accessibility: "周记开关",
+                    get: { model.lookbackConfig.weekly },
+                    set: { model.setWeeklyEnabled($0) }
+                )
+                hairline()
+                compactToggleRow(
+                    "人际关系",
+                    help: "在叙事层显示亲朋好友、宠物",
+                    accessibility: "人际关系开关",
+                    get: { !model.lookbackConfig.peopleHidden },
+                    set: { model.setPeopleDrawerVisible($0) }
+                )
+                if !model.lookbackConfig.hiddenPeople.isEmpty {
+                    hairline()
+                    hiddenPeopleRow
+                }
+                hairline()
+                exportRow
+            }
+            .padding(.top, 5)
+
+            if let exportStatus {
+                Text(exportStatus)
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(exportStatus.hasPrefix("已导出") ? ZTheme.green : ZTheme.rose)
+                    .lineLimit(2)
+                    .padding(.top, 4)
+            }
+            if let narrativeNotice = model.narrativeNotice {
+                Text(narrativeNotice)
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.rose)
+                    .lineLimit(1)
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    private var hiddenPeopleRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("已隐藏")
+                .font(ZTheme.sans(9))
+                .foregroundStyle(ZTheme.muted)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 60), spacing: 4, alignment: .leading)],
+                alignment: .leading,
+                spacing: 4
+            ) {
+                ForEach(model.lookbackConfig.hiddenPeople, id: \.self) { id in
+                    let name = hiddenPersonName(id)
+                    HStack(spacing: 3) {
+                        Text(name)
+                            .font(ZTheme.sans(9))
+                            .foregroundStyle(ZTheme.ink2)
+                            .lineLimit(1)
+                        Button {
+                            model.unhidePerson(id)
+                        } label: {
+                            Text("×")
+                                .font(ZTheme.sans(9.5, .semibold))
+                                .foregroundStyle(ZTheme.muted)
+                                .frame(width: 12, height: 12)
+                        }
+                        .buttonStyle(.plain)
+                        .help("重新显示 \(name)")
+                        .accessibilityLabel("重新显示 \(name)")
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 3)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ZTheme.paper)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(ZTheme.line, lineWidth: 1)
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+    }
+
+    private func hiddenPersonName(_ id: String) -> String {
+        model.peopleBoard.hiddenPeople.first { $0.id == id }?.name
+            ?? model.peopleBoard.people.first { $0.id == id }?.name
+            ?? id
+    }
+
+    private var exportRow: some View {
+        HStack(spacing: 6) {
+            Text("导出包")
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.ink)
+            Spacer(minLength: 6)
+            Toggle(isOn: $exportIncludeBlobs) {
+                Text("带图片")
+                    .font(ZTheme.sans(9.5))
+                    .foregroundStyle(ZTheme.muted)
+            }
+            .toggleStyle(.checkbox)
+            .controlSize(.mini)
+            .accessibilityLabel("导出包带图片 blobs")
+            compactButton(
+                model.exportingArchive ? "导出中…" : "导出…",
+                color: ZTheme.green,
+                disabled: model.exportingArchive,
+                help: "把账本（按隐私选项）导出成 .mangozpack；导入 / 硬删用 mangozctl import / scrub（见 README）",
+                action: exportArchive
+            )
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+    }
+
+    // MARK: - 成长（P6.6 §9.5）
 
     private var growthBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("成长与人格")
-                .font(ZTheme.sans(12.5, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            Text("关系初始、自我设定、成长层修订与冻结；所有改动都落在账本里。")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
+            blockTitle("成长")
 
-            HStack(spacing: 8) {
-                Text(relationshipSummaryLine)
-                    .font(ZTheme.mono(10))
-                    .foregroundStyle(ZTheme.ink2)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                Button {
-                    // P7.1：成长页签「改关系初始…」→ 关第二层进 P6 编辑态（M 不收起）
-                    model.closeSecondLayer()
-                    model.beginOnboardingEditing(openPanel: true)
-                } label: {
-                    Text("改关系初始…")
-                        .font(ZTheme.sans(11, .semibold))
-                        .foregroundStyle(ZTheme.green)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(ZTheme.green.opacity(0.10))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("打开主面板的七题编辑（预填当前答案，保存写一条新的 onboarding）")
-                .accessibilityLabel("改关系初始")
-            }
-            .padding(.top, 10)
-
-            selfProfileBlock
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(isOn: Binding(
+            groupedCard {
+                relationRow
+                hairline()
+                genderRow
+                hairline()
+                traitsRow
+                hairline()
+                customTraitRow
+                hairline()
+                compactToggleRow(
+                    "冻结成长",
+                    help: "冻结后自动修订与夜间提案全停，旧记录照常装配",
+                    accessibility: "冻结成长开关",
                     get: { model.revisionBoard.isFrozen },
                     set: { model.setGrowthFrozen($0) }
-                )) {
-                    Text("冻结成长")
-                        .font(ZTheme.sans(11.5))
-                        .foregroundStyle(ZTheme.ink)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .accessibilityLabel("冻结成长开关")
-                Text("冻结后自动修订与夜间提案全停，旧记录照常装配。")
-                    .font(ZTheme.mono(9.5))
-                    .foregroundStyle(ZTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                )
             }
-            .padding(.top, 10)
+            .padding(.top, 5)
 
             if model.revisionBoard.pendingCount > 0 {
                 Text("待审修订 \(model.revisionBoard.pendingCount) 条 · 在叙事层「用户模型」里看")
-                    .font(ZTheme.mono(9.5))
+                    .font(ZTheme.mono(8.5))
                     .foregroundStyle(ZTheme.amber)
-                    .padding(.top, 8)
+                    .padding(.top, 5)
             }
-
-            Text("对账：账本里查 growth(op=propose|apply|reject|freeze|unfreeze)")
-                .font(ZTheme.mono(9))
-                .foregroundStyle(ZTheme.muted)
-                .padding(.top, 10)
         }
     }
 
-    // MARK: - 成长与人格 · 自我设定（性别代词 / 性格标签）
-
-    private var selfProfileBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("MangoZ 的样子")
-                .font(ZTheme.sans(11.5, .semibold))
+    private var relationRow: some View {
+        HStack(spacing: 6) {
+            Text("关系初始")
+                .font(ZTheme.sans(10.5))
                 .foregroundStyle(ZTheme.ink)
-            Text("代词随性别在「她 / 他」之间切换；性格标签写进缓变层，只影响以后相处。")
+            Text(relationshipSummaryLine)
                 .font(ZTheme.mono(9.5))
                 .foregroundStyle(ZTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Text("性别")
-                    .font(ZTheme.sans(10.5))
-                    .foregroundStyle(ZTheme.ink2)
-                dropdown(
-                    title: "\(model.selfProfile.gender.title) · \(model.selfProfile.pronoun)",
-                    width: 96,
-                    options: SelfGender.allCases.map { (id: $0.rawValue, label: "\($0.title) · \($0.pronoun)") },
-                    selected: model.selfProfile.gender.rawValue,
-                    onPick: { raw in
-                        guard let gender = SelfGender(rawValue: raw) else { return }
-                        saveSelfProfile(SelfProfileConfig(
-                            gender: gender, traits: model.selfProfile.traits,
-                            customTraits: model.selfProfile.customTraits
-                        ))
-                    }
-                )
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            compactButton(
+                "修改…", color: ZTheme.green,
+                help: "打开七题编辑（预填当前答案，保存写一条新的 onboarding）"
+            ) {
+                // P7.1：关第二层进 P6 编辑态（M 不收起）
+                model.closeSecondLayer()
+                model.beginOnboardingEditing(openPanel: true)
             }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+    }
 
-            Text("主要性格（点选，可多选）")
+    private var genderRow: some View {
+        HStack(spacing: 6) {
+            Text("性别")
                 .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.ink2)
-                .padding(.top, 2)
+                .foregroundStyle(ZTheme.ink)
+            Text("决定\(model.selfProfile.pronoun)的代词")
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            dropdown(
+                title: "\(model.selfProfile.gender.title) · \(model.selfProfile.pronoun)",
+                width: 88,
+                options: SelfGender.allCases.map { (id: $0.rawValue, label: "\($0.title) · \($0.pronoun)") },
+                selected: model.selfProfile.gender.rawValue,
+                onPick: { raw in
+                    guard let gender = SelfGender(rawValue: raw) else { return }
+                    saveSelfProfile(SelfProfileConfig(
+                        gender: gender, traits: model.selfProfile.traits,
+                        customTraits: model.selfProfile.customTraits
+                    ))
+                }
+            )
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+    }
+
+    private var traitsRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("性格")
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink)
+                Text("点选，可多选")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+                Spacer(minLength: 0)
+            }
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 52), spacing: 6, alignment: .leading)],
+                columns: [GridItem(.adaptive(minimum: 48), spacing: 4, alignment: .leading)],
                 alignment: .leading,
-                spacing: 6
+                spacing: 4
             ) {
                 ForEach(SelfProfileConfig.presetTraits, id: \.self) { trait in
                     let selected = model.selfProfile.traits.contains(trait)
@@ -909,18 +926,18 @@ struct SettingsLayerView: View {
                         ))
                     } label: {
                         Text(trait)
-                            .font(ZTheme.sans(10, selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? ZTheme.onGreen : ZTheme.ink2)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .font(ZTheme.sans(9, selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? ZTheme.green : ZTheme.ink2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
                             .frame(maxWidth: .infinity)
                             .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(selected ? ZTheme.green : ZTheme.surface)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(selected ? ZTheme.green.opacity(0.12) : ZTheme.paper)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(selected ? ZTheme.green : ZTheme.line, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(selected ? ZTheme.green.opacity(0.45) : ZTheme.line, lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -928,21 +945,23 @@ struct SettingsLayerView: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+    }
 
-            Text("补充性格（自定义，最多 \(SelfProfileConfig.maxCustomTraits) 个、每个 ≤ \(SelfProfileConfig.maxCustomTraitLength) 字）")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.ink2)
-                .padding(.top, 2)
+    private var customTraitRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
             if !model.selfProfile.customTraits.isEmpty {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 64), spacing: 6, alignment: .leading)],
+                    columns: [GridItem(.adaptive(minimum: 56), spacing: 4, alignment: .leading)],
                     alignment: .leading,
-                    spacing: 6
+                    spacing: 4
                 ) {
                     ForEach(model.selfProfile.customTraits, id: \.self) { trait in
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             Text(trait)
-                                .font(ZTheme.sans(10))
+                                .font(ZTheme.sans(9))
                                 .foregroundStyle(ZTheme.ink2)
                                 .lineLimit(1)
                             Button {
@@ -952,112 +971,65 @@ struct SettingsLayerView: View {
                                 ))
                             } label: {
                                 Text("×")
-                                    .font(ZTheme.sans(10.5, .semibold))
+                                    .font(ZTheme.sans(9.5, .semibold))
                                     .foregroundStyle(ZTheme.muted)
-                                    .frame(width: 14, height: 14)
+                                    .frame(width: 12, height: 12)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("移除补充性格 \(trait)")
                         }
-                        .padding(.leading, 8)
-                        .padding(.trailing, 4)
-                        .padding(.vertical, 3)
+                        .padding(.leading, 6)
+                        .padding(.trailing, 3)
+                        .padding(.vertical, 2.5)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ZTheme.paper)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(ZTheme.line, lineWidth: 1)
                         )
                     }
                 }
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 TextField(
                     "",
                     text: $traitDraft,
-                    prompt: Text("加一个标签…").foregroundColor(ZTheme.placeholder)
+                    prompt: Text("补充性格标签…").foregroundColor(ZTheme.placeholder)
                 )
                 .textFieldStyle(.plain)
-                .font(ZTheme.sans(10.5))
+                .font(ZTheme.sans(10))
                 .foregroundStyle(ZTheme.ink)
                 .onSubmit(addCustomTrait)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.surface)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.paper)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(ZTheme.line, lineWidth: 1)
                 )
                 .accessibilityLabel("补充性格标签")
 
-                Button(action: addCustomTrait) {
-                    Text("添加")
-                        .font(ZTheme.sans(10.5, .semibold))
-                        .foregroundStyle(
-                            traitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? ZTheme.muted : ZTheme.green
-                        )
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(ZTheme.green.opacity(0.10))
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(traitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("添加补充性格标签")
+                compactButton(
+                    "添加", color: ZTheme.green, disabled: traitTrimmed.isEmpty,
+                    help: "最多 \(SelfProfileConfig.maxCustomTraits) 个，每个 ≤ \(SelfProfileConfig.maxCustomTraitLength) 字",
+                    action: addCustomTrait
+                )
             }
             if let selfProfileError { errorLine(selfProfileError) }
-            Text("只改缓变层「关于我自己」，不改宪法与出厂人格；代词也会同步到叙事标题和界面称呼。")
-                .font(ZTheme.mono(9.5))
-                .foregroundStyle(ZTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
         }
-        .padding(.top, 12)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
     }
+
 
     private var relationshipSummaryLine: String {
         let answers = model.onboardingAnswers
         let name = answers?.name ?? "未填"
         let proactive = (answers?.proactive ?? .balanced).label
-        return "关系初始：\(name) · 主动：\(proactive)"
-    }
-
-    private func hiddenPersonRow(_ id: String) -> some View {
-        let name = model.peopleBoard.hiddenPeople.first { $0.id == id }?.name
-            ?? model.peopleBoard.people.first { $0.id == id }?.name
-            ?? id
-        return HStack(spacing: 6) {
-            Text(name)
-                .font(ZTheme.mono(10.5))
-                .foregroundStyle(ZTheme.ink2)
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            Button {
-                model.unhidePerson(id)
-            } label: {
-                Text("×")
-                    .font(ZTheme.sans(11.5, .semibold))
-                    .foregroundStyle(ZTheme.muted)
-                    .frame(width: 20, height: 20)
-                    .background(Circle().fill(Color(hex: 0x14171E, opacity: 0.05)))
-            }
-            .buttonStyle(.plain)
-            .help("重新显示 TA")
-            .accessibilityLabel("重新显示 \(name)")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(ZTheme.line, lineWidth: 1)
-        )
+        return "\(name) · 主动：\(proactive)"
     }
 
     // MARK: - 动作
@@ -1136,7 +1108,7 @@ struct SettingsLayerView: View {
     }
 
     private func addCustomTrait() {
-        let trimmed = traitDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = traitTrimmed
         guard !trimmed.isEmpty else { return }
         if SelfProfileConfig.presetTraits.contains(trimmed) {
             selfProfileError = "「\(trimmed)」已经是预设标签，点选它就行"
@@ -1211,5 +1183,85 @@ enum ExportPanel {
         defer { model.endModalHold() }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         onPicked(url)
+    }
+}
+
+/// 设置层统一下拉框：扁平触发（文字 + 右侧小箭头，悬停浅底，无白框），
+/// 点开用 popover 列选项（选中项绿字 + 对勾），避免系统 Menu 的蓝框 / 左箭头破坏纸感。
+private struct CompactMenu: View {
+    let title: String
+    let width: CGFloat
+    let options: [(id: String, label: String)]
+    let selected: String
+    let onPick: (String) -> Void
+
+    @State private var open = false
+    @State private var hovered = false
+
+    var body: some View {
+        Button {
+            open.toggle()
+        } label: {
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(ZTheme.sans(10.5, .medium))
+                    .foregroundStyle(ZTheme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 6.5, weight: .semibold))
+                    .foregroundStyle(ZTheme.muted)
+            }
+            .padding(.horizontal, 5)
+            .frame(width: width, height: 20)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(hovered || open ? ZTheme.lineSoft : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityValue(title)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(options, id: \.id) { option in
+                    Button {
+                        open = false
+                        onPick(option.id)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(option.label)
+                                .font(ZTheme.sans(10.5, option.id == selected ? .semibold : .regular))
+                                .foregroundStyle(option.id == selected ? ZTheme.green : ZTheme.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            if option.id == selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(ZTheme.green)
+                            }
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .frame(minWidth: max(width, 96), alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(option.id == selected ? ZTheme.green.opacity(0.10) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.label)
+                    .accessibilityAddTraits(option.id == selected ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .background(ZTheme.paper)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

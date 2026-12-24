@@ -79,7 +79,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// P7.1：设置并入 M 第二层（与叙事层同级）；⌘, / 右键「设置…」/ S 状态行 / 状态页统一走这里。
     /// 首启引导 / 编辑期只开 M（引导优先，不叠设置层）；否则开 M 并进设置层对应分类。
-    func openSettings(tab: SettingsTab = .model) {
+    func openSettings(tab: SettingsTab = .general) {
         if model.onboardingNeeded || model.showOnboarding {
             openM()
             return
