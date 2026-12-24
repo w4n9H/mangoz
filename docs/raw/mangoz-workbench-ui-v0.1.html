@@ -23,6 +23,8 @@
   --rose-soft:rgba(176,99,103,.12);
   --purple:#7a5b9a;
   --purple-soft:rgba(122,91,154,.12);
+  --cyan:#2a7a8c;
+  --cyan-soft:rgba(42,122,140,.12);
   --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --serif:"Songti SC","Noto Serif SC","STSong",serif;
   --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
@@ -105,10 +107,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .ti-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px}
 .ti-title{font-size:11.5px;font-weight:500;color:var(--ink);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ti-meta{display:flex;align-items:center;gap:5px;margin-top:5px;font:400 8.5px/1 var(--mono);color:var(--muted)}
-.cli-badge{display:inline-flex;align-items:center;font:600 8px/1 var(--mono);padding:2.5px 5px;border-radius:4px;letter-spacing:.02em}
-.cli-badge.pi{background:var(--amber-soft);color:var(--amber)}
-.cli-badge.codex{background:var(--green-soft);color:var(--green)}
-.cli-badge.codebuddy{background:var(--purple-soft);color:var(--purple)}
+.model-badge{display:inline-flex;align-items:center;font:600 8px/1 var(--mono);padding:2.5px 5px;border-radius:4px;letter-spacing:.02em}
+.model-badge.flash{background:var(--green-soft);color:var(--green)}
+.model-badge.m31{background:var(--cyan-soft);color:var(--cyan)}
+.model-badge.m4{background:var(--purple-soft);color:var(--purple)}
 .status-pill{display:inline-flex;align-items:center;gap:4px;font:500 8px/1 var(--mono);padding:3px 5px;border-radius:4px;white-space:nowrap}
 .status-pill .d{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block}
 .status-pill.running{color:var(--green);background:var(--green-soft)}
@@ -262,10 +264,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .field textarea{resize:vertical;min-height:64px;line-height:1.65}
 .field .row2{display:flex;gap:8px}
 .field .row2 > *{flex:1;min-width:0}
-.cli-pick{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
-.cli-pick label{display:flex;align-items:center;gap:6px;margin:0;border:1px solid var(--line);border-radius:8px;padding:6px 7px;font:500 10px/1.3 var(--mono);color:var(--ink2);text-transform:none;letter-spacing:0;cursor:pointer;background:rgba(255,255,255,.6)}
-.cli-pick label:has(input:checked){border-color:var(--green);background:var(--green-soft);color:var(--green)}
-.cli-pick input{accent-color:var(--green)}
+.model-pick{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.model-pick label{display:flex;align-items:center;gap:6px;margin:0;border:1px solid var(--line);border-radius:8px;padding:6px 7px;font:500 10px/1.3 var(--mono);color:var(--ink2);text-transform:none;letter-spacing:0;cursor:pointer;background:rgba(255,255,255,.6)}
+.model-pick label:has(input:checked){border-color:var(--green);background:var(--green-soft);color:var(--green)}
+.model-pick input{accent-color:var(--green)}
 .modal-foot{display:flex;justify-content:flex-end;gap:7px;margin-top:12px}
 .modal-hint{font:400 9px/1.6 var(--mono);color:var(--muted);margin-top:8px}
 
@@ -297,7 +299,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <header class="hero">
     <div class="eyebrow"><span class="dot"></span><span>P8 · Workbench</span><span class="sep">/</span><span class="date">UI prototype v0.1 · 2026-12-24</span></div>
     <h1>主脑派活，<span class="hl">便宜模型干活</span></h1>
-    <p class="sub">独立工作台窗口管任务与 diff；M 面板只留一行进度和待确认卡。Codex / Pi / CodeBuddy 在各自的 Git worktree 里跑，M4 不盯过程，只在需要你拿主意时出现。</p>
+    <p class="sub">独立工作台窗口管任务与 diff；M 面板只留一行进度和待确认卡。MangoZ 自家的 worker（便宜模型）在各自的 Git worktree 里跑，M4 不盯过程，只在需要你拿主意时出现。</p>
     <div class="hints">
       <span><b>1</b>任务队列 + 状态</span>
       <span><b>2</b>Git worktree 隔离</span>
@@ -397,8 +399,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     </div>
     <div class="note-card">
       <h3><span class="n">2</span>只显示拿得到的状态</h3>
-      <p>每个任务只显示确定拿得到的信息：状态、耗时、仓库 / 分支、改动文件与 ±行（本地 git 现算）。不显示花费、模型名、过程日志、测试结果——各 CLI 口径不定或拿不到，默认不做。每次启动 CLI 都是全新会话；「继续 / 返工」= 同一 worktree 新会话 + 任务单 + 当前 diff 摘要。主脑的 M4 只在拆活、验收、需要你决定时上场。</p>
-      <p style="margin-top:6px"><b>硬边界：</b>每个 CLI 进程都由系统沙箱（Seatbelt）限制死工作目录——只能改自己任务的 worktree，写不出工作目录（不能碰主分支、别的项目、你的家目录文件），读不到 MangoZ 账本与 <code>~/.ssh</code>；沙箱套不上就不让跑，绝不裸跑。</p>
+      <p>每个任务只显示确定拿得到的信息：状态、耗时、仓库 / 分支、模型、改动文件与 ±行（本地 git 现算）。不显示花费、过程日志、测试结果——默认不做。模型名与模型选择照常显示（模型由我们自己传给 API，确定拿得到）。每次启动 worker 都是全新会话；「继续 / 返工」= 同一 worktree 新会话 + 任务单 + 当前 diff 摘要。主脑的 M4 只在拆活、验收、需要你决定时上场。</p>
+      <p style="margin-top:6px"><b>硬边界：</b>每个任务的 shell 都由系统沙箱（Seatbelt）限制死工作目录——只能改自己任务的 worktree，写不出工作目录（不能碰主分支、别的项目、你的家目录文件），读不到 MangoZ 账本与 <code>~/.ssh</code>；沙箱套不上就不让跑，绝不裸跑。</p>
       <div class="palette" id="paletteRow"></div>
     </div>
     <div class="note-card">
@@ -418,17 +420,17 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       <h3>从 M 派一条活</h3>
       <ol>
         <li>你说一句目标，主脑（M4）确认仓库与范围。</li>
-        <li>主脑选 CLI，<b>直接派活</b>（不弹确认卡；只写 worktree，不碰主分支、不对外）。</li>
+        <li>主脑选模型，<b>直接派活</b>（不弹确认卡；只写 worktree，不碰主分支、不对外）。</li>
         <li>立即返回 task_id，工作台建 <b>worktree + 分支</b>，后台拉起来干活。</li>
-        <li>过程只在 M 输入框上方的固定条显示计数（不复制 CLI 内容）；<b>完成 / 阻塞</b>才回来叫你。</li>
+        <li>过程只在 M 输入框上方的固定条显示计数（不复制 worker 输出）；<b>完成 / 阻塞</b>才回来叫你。</li>
         <li>你审 diff → <b>合并回主分支</b>（会再确认一次）或丢弃。</li>
       </ol>
     </div>
     <div class="flow-box">
       <h3>从工作台直接发起</h3>
       <ol>
-        <li>点「＋ 新任务」选仓库、CLI，写目标。</li>
-        <li>进入队列：默认并行 3 个（同仓库也可并行，各自 worktree / 分支），满了才排队；并发与超时在「设置 → 工作台」页调整。</li>
+        <li>点「＋ 新任务」选仓库、模型，写目标。</li>
+        <li>进入队列：默认并行 3 个（同仓库也可并行，各自 worktree / 分支），满了才排队；并发、总超时与步数上限在「设置 → 工作台」页调整。</li>
         <li>运行中可点进任一任务看概览与 Diff；可随时停止或继续（继续 = 新会话 + 任务单 + 当前 diff 摘要）。</li>
         <li>失败 / 超时停住等你，不自动重试；退出重启不自动续跑（退出时有任务在跑会先弹确认，不直接退）。</li>
         <li>合并后 worktree 与分支保留，归档后可清理。</li>
@@ -477,14 +479,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       </select>
     </div>
     <div class="field">
-      <label>执行 CLI（用各自已登录的配置）</label>
-      <div class="cli-pick">
-        <label><input type="radio" name="ntCli" value="pi" checked>Pi</label>
-        <label><input type="radio" name="ntCli" value="codex">Codex</label>
-        <label><input type="radio" name="ntCli" value="codebuddy">CodeBuddy</label>
+      <label>模型（便宜档干活）</label>
+      <div class="model-pick">
+        <label><input type="radio" name="ntModel" value="deepseek-flash" checked>DeepSeek-Flash</label>
+        <label><input type="radio" name="ntModel" value="minimax-m3.1-flash">M3.1-Flash</label>
+        <label><input type="radio" name="ntModel" value="minimax-m4">M4</label>
       </div>
     </div>
-    <div class="modal-hint" id="ntHint">权限：仅 worktree 内自动批准，不 push · 完成 / 需要决定时通知你</div>
+    <div class="modal-hint" id="ntHint">沙箱：只写本任务 worktree，不 push · 完成 / 需要决定时通知你</div>
     <div class="modal-foot">
       <button class="btn plain" id="ntCancel">取消</button>
       <button class="btn primary" id="ntCreate">开始任务</button>
@@ -502,18 +504,22 @@ const STATUS = {
   discarded: {label:'已丢弃', cls:'discarded'},
   failed: {label:'失败', cls:'failed'}
 };
-const CLI = {pi:'Pi', codex:'Codex', codebuddy:'CodeBuddy'};
+const MODEL = {
+  'deepseek-flash': {badge:'Flash', cls:'flash', name:'DeepSeek-Flash'},
+  'minimax-m3.1-flash': {badge:'M3.1', cls:'m31', name:'M3.1-Flash'},
+  'minimax-m4': {badge:'M4', cls:'m4', name:'M4'}
+};
 
 const state = {
   tasks: [
     {
-      id:'wt_7f3a', title:'修登录重定向循环', cli:'pi', repo:'mangoz',
+      id:'wt_7f3a', title:'修登录重定向循环', model:'deepseek-flash', repo:'mangoz',
       branch:'mangoz/wt_7f3a', status:'running', elapsed:'2m 18s', tab:'overview',
       stats:{files:0, add:0, del:0},
       files:[]
     },
     {
-      id:'wt_6c1e', title:'补设置页导出测试', cli:'codex', repo:'mangoz',
+      id:'wt_6c1e', title:'补设置页导出测试', model:'minimax-m3.1-flash', repo:'mangoz',
       branch:'mangoz/wt_6c1e', status:'needs_review', elapsed:'4m 12s', tab:'diff',
       stats:{files:3, add:86, del:12},
       files:[
@@ -558,7 +564,7 @@ const state = {
       ]
     },
     {
-      id:'wt_5b90', title:'README 补工作台截图', cli:'codebuddy', repo:'mangoz',
+      id:'wt_5b90', title:'README 补工作台截图', model:'deepseek-flash', repo:'mangoz',
       branch:'mangoz/wt_5b90', status:'merged', elapsed:'1m 47s', tab:'overview',
       stats:{files:1, add:18, del:2},
       files:[
@@ -568,19 +574,19 @@ const state = {
             {k:'hunk', n:'@@ -22,6 +22,22 @@'},
             {k:'add', n:'+## 工作台'},
             {k:'add', n:'+'},
-            {k:'add', n:'+主脑通过 `work.delegate` 把重活交给本机 CLI…'},
+            {k:'add', n:'+主脑通过 `work.delegate` 把重活交给自家 worker（便宜模型）…'},
             {k:'add', n:'+<img src="docs/raw/workbench.png" width="720">'}
           ]
         }
       ]
     },
     {
-      id:'wt_4d21', title:'重构 evals 重试逻辑', cli:'pi', repo:'mangox',
-      branch:'mangoz/wt_4d21', status:'failed', elapsed:'1m 05s', tab:'overview', error:'退出码 1',
+      id:'wt_4d21', title:'重构 evals 重试逻辑', model:'minimax-m4', repo:'mangox',
+      branch:'mangoz/wt_4d21', status:'failed', elapsed:'1m 05s', tab:'overview', error:'模型调用失败（model_error）',
       files:[]
     },
     {
-      id:'wt_8a02', title:'给 search 接口加指数退避', cli:'codex', repo:'mangoz',
+      id:'wt_8a02', title:'给 search 接口加指数退避', model:'deepseek-flash', repo:'mangoz',
       branch:'—', status:'queued', elapsed:'—', tab:'overview',
       files:[]
     }
@@ -595,7 +601,7 @@ function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function taskById(id){ return state.tasks.find(t => t.id === id); }
 function statusPill(st){ const s = STATUS[st]; return '<span class="status-pill ' + s.cls + '"><span class="d"></span>' + s.label + '</span>'; }
-function cliBadge(cli){ return '<span class="cli-badge ' + cli + '">' + CLI[cli] + '</span>'; }
+function modelBadge(model){ const m = MODEL[model] || MODEL['deepseek-flash']; return '<span class="model-badge ' + m.cls + '">' + m.badge + '</span>'; }
 function matchFilter(t, f){
   if (f === 'all') return true;
   if (f === 'active') return t.status === 'running' || t.status === 'queued' || t.status === 'paused';
@@ -627,7 +633,7 @@ function renderSide(){
     const el = document.createElement('div');
     el.className = 'task-item' + (t.id === state.selectedId ? ' selected' : '');
     el.innerHTML =
-      '<div class="ti-top">' + statusPill(t.status) + cliBadge(t.cli) + '</div>' +
+      '<div class="ti-top">' + statusPill(t.status) + modelBadge(t.model) + '</div>' +
       '<div class="ti-title">' + esc(t.title) + '</div>' +
       '<div class="ti-meta"><span>' + t.id + '</span><span>·</span><span>' + esc(t.repo) + '</span><span>·</span><span>' + esc(t.elapsed || '—') + '</span></div>';
     el.addEventListener('click', () => { selectTask(t.id); });
@@ -655,6 +661,7 @@ function renderDetail(){
         '<span class="meta-chip"><b>仓库</b> ' + esc(t.repo) + '</span>' +
         '<span class="meta-chip"><b>分支</b> ' + esc(t.branch) + '</span>' +
         '<span class="meta-chip"><b>耗时</b> ' + esc(t.elapsed || '—') + '</span>' +
+        '<span class="meta-chip"><b>模型</b> ' + esc((MODEL[t.model] || MODEL['deepseek-flash']).name) + '</span>' +
       '</div>' +
     '</div>' +
     statusPill(t.status);
@@ -684,11 +691,11 @@ function overviewHTML(t){
   if (st === 'merged'){
     h += '<div class="banner green"><span class="mk">✓</span><div>已合并到 <b>main</b>（--no-ff，未 push）。worktree 与分支保留，归档后可清理。</div></div>';
   } else if (st === 'discarded'){
-    h += '<div class="banner" style="background:rgba(124,122,114,.10);border:1px solid var(--line);color:var(--muted)"><span class="mk">–</span><div>已丢弃；worktree 与分支已删除（CLI 自己的会话文件保留）。</div></div>';
+    h += '<div class="banner" style="background:rgba(124,122,114,.10);border:1px solid var(--line);color:var(--muted)"><span class="mk">–</span><div>已丢弃；worktree 与分支已删除，任务记录保留。</div></div>';
   } else if (st === 'needs_review'){
     h += '<div class="banner amber"><span class="mk">!</span><div>改完了，等你审 diff。合并回 <b>main</b> 前会再确认一次；不自动 push。</div></div>';
   } else if (st === 'failed'){
-    h += '<div class="banner rose"><span class="mk">×</span><div><b>执行失败：</b>' + esc(t.error || '未知错误') + '。可「继续」接上会话、补一句要求，或直接丢弃。</div></div>';
+    h += '<div class="banner rose"><span class="mk">×</span><div><b>执行失败：</b>' + esc(t.error || '未知错误') + '。可「继续」接着干（新会话，附任务单 + 当前 diff 摘要），或直接丢弃。</div></div>';
   } else if (st === 'queued'){
     h += '<div class="banner" style="background:rgba(124,122,114,.09);border:1px solid var(--line);color:var(--ink2)"><span class="mk">…</span><div>排队中：并行槽位已满（2 / 3 在跑），前面有任务结束会自动开始。</div></div>';
   }
@@ -708,7 +715,7 @@ function overviewHTML(t){
     ).join('') + '</div>';
   }
   if (t.status === 'running'){
-    h += '<div class="banner" style="background:rgba(255,255,255,.5);border:1px solid var(--line);color:var(--ink2)"><span class="mk" style="color:var(--green)">i</span><div>任务在独立 worktree 里跑；结束后状态变「待你确认」，并在这里看改动。Diff 直接由本地 git 现算，不依赖 CLI。</div></div>';
+    h += '<div class="banner" style="background:rgba(255,255,255,.5);border:1px solid var(--line);color:var(--ink2)"><span class="mk" style="color:var(--green)">i</span><div>worker 在独立 worktree 里跑（沙箱只允许写它）；结束后状态变「待你确认」，并在这里看改动。Diff 直接由本地 git 现算。</div></div>';
   }
   return h;
 }
@@ -857,13 +864,13 @@ function renderM(){
   const review = state.tasks.filter(t => t.status === 'needs_review');
   const streams = [];
   streams.push('<div class="bubble user"><div class="bt">你</div>帮我把登录重定向的 bug 修了，顺手补个测试；顺便把设置页导出测试也补一下。</div>');
-  streams.push('<div class="bubble"><div class="bt">她 · M4</div>好。设置页那个已经交给 Codex 在 worktree 里改完，3 个文件 +86 −12，等你确认合并；登录重定向我交给 Pi 在跑。</div>');
+  streams.push('<div class="bubble"><div class="bt">她 · M4</div>好。设置页那个已经交给 M3.1-Flash 在 worktree 里改完，3 个文件 +86 −12，等你确认合并；登录重定向我交给 DeepSeek-Flash 在跑。</div>');
   if (review.length){
     const r = review[0];
     const st = r.stats || {files:(r.files||[]).length, add:sumFiles(r,'add'), del:sumFiles(r,'del')};
     streams.push('<div class="m-card">' +
       '<div class="ct">合并到 main？</div>' +
-      '<div class="cl">' + esc(r.title) + ' · ' + st.files + ' 个文件 +' + st.add + ' −' + st.del + '<br>' + esc(CLI[r.cli]) + ' · 没冲突</div>' +
+      '<div class="cl">' + esc(r.title) + ' · ' + st.files + ' 个文件 +' + st.add + ' −' + st.del + '<br>' + esc((MODEL[r.model] || MODEL['deepseek-flash']).name) + ' · 没冲突</div>' +
       '<div class="cb">' +
         '<button class="btn plain mini" id="mSeeDiff">看 diff</button>' +
         '<button class="btn primary mini" id="mApprove">批准合并</button>' +
@@ -916,11 +923,11 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && modal.clas
 $('ntCreate').addEventListener('click', () => {
   const title = $('ntTitle').value.trim() || '整理 docs/raw 里的旧原型链接';
   const repo = $('ntRepo').value;
-  const cliEl = document.querySelector('input[name="ntCli"]:checked');
-  const cli = cliEl ? cliEl.value : 'pi';
+  const modelEl = document.querySelector('input[name="ntModel"]:checked');
+  const model = modelEl ? modelEl.value : 'deepseek-flash';
   const id = 'wt_' + Math.random().toString(16).slice(2,6);
   const t = {
-    id, title, cli, repo,
+    id, title, model, repo,
     branch:'mangoz/' + id, status:'running', elapsed:'0m 02s',
     tab:'overview', files:[]
   };
@@ -932,12 +939,12 @@ $('ntCreate').addEventListener('click', () => {
   closeModal();
   $('ntTitle').value = '';
   render();
-  toast('已创建 ' + id + ' · ' + CLI[cli] + ' 在 worktree 里开始跑了');
+  toast('已创建 ' + id + ' · ' + (MODEL[model] || MODEL['deepseek-flash']).name + ' 在 worktree 里开始跑了');
 });
 
 /* legend & palette generated */
 $('legendRow').innerHTML = Object.keys(STATUS).map(k => statusPill(k)).join('');
-$('paletteRow').innerHTML = '<span><i style="background:var(--amber)"></i>Pi</span><span><i style="background:var(--green)"></i>Codex</span><span><i style="background:var(--purple)"></i>CodeBuddy</span>';
+$('paletteRow').innerHTML = '<span><i style="background:var(--green)"></i>Flash（默认便宜档）</span><span><i style="background:var(--cyan)"></i>M3.1-Flash</span><span><i style="background:var(--purple)"></i>M4</span>';
 
 render();
 </script>
