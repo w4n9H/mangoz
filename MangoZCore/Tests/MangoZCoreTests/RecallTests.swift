@@ -170,8 +170,8 @@ final class RecallTests: XCTestCase {
             assistant(3, "拿铁不错", minute: 1),
             event(4, .correction, .user, CorrectionPayload(about: "p_ali", topic: "饮品", statement: "阿哲爱喝拿铁", sourceSeq: 2, origin: "user_said").json, ts: ts(2)),
             event(5, .episode, .nightly, EpisodePayload(id: "ep_5", day: "2026-12-18", title: "聊拿铁", body: "聊到拿铁", fromSeq: 2, toSeq: 3).json, ts: ts(3)),
-            event(6, .growth, .nightly, GrowthPayload(op: "propose", tool: "procedural.learn", proposalID: "gp_6", args: .object(["name": .string("冲拿铁"), "when_to_use": .string("想喝拿铁时")]), evidence: [2]).json, ts: ts(4)),
-            event(7, .growth, .nightly, GrowthPayload(op: "apply", tool: "procedural.learn", proposalID: "gp_6", args: .object(["name": .string("冲拿铁"), "when_to_use": .string("想喝拿铁时")]), evidence: [2]).json, ts: ts(4)),
+            event(6, .growth, .nightly, GrowthPayload(op: "propose", tool: "procedural_learn", proposalID: "gp_6", args: .object(["name": .string("冲拿铁"), "when_to_use": .string("想喝拿铁时")]), evidence: [2]).json, ts: ts(4)),
+            event(7, .growth, .nightly, GrowthPayload(op: "apply", tool: "procedural_learn", proposalID: "gp_6", args: .object(["name": .string("冲拿铁"), "when_to_use": .string("想喝拿铁时")]), evidence: [2]).json, ts: ts(4)),
         ]
         let projector = try makeProjector(events)
         let p = planner(projector)

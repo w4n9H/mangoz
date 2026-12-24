@@ -303,7 +303,7 @@ public actor NightlyOrganizer {
     }
 
     private static let allowedTools: Set<String> = [
-        "user_model.propose", "style.note", "procedural.learn", "relationship.propose", "prospective.add",
+        "user_model_propose", "style_note", "procedural_learn", "relationship_propose", "prospective_add",
     ]
     private static let systemPrompt = "你是 MangoZ 的夜间整理器。只输出严格 JSON，不要输出解释或代码块之外的多余文字。"
 
@@ -398,9 +398,9 @@ public actor NightlyOrganizer {
         let prompt = """
         【任务：拟提案】
         根据今天的情景摘要与现有用户画像，提出最多 3 条修订提案（只提案，不生效）。没有把握就少提或不提。
-        只能从这些工具里选：user_model.propose / style.note / procedural.learn / relationship.propose / prospective.add。
-        args 形状：user_model.propose {topic, statement}；style.note {trait, note}；procedural.learn {name, when_to_use, steps:[…]}；relationship.propose {name, rel, privacy?}；prospective.add {kind, title, due_at, expire_at?}。
-        选择口径：多步骤流程 / 做法 → procedural.learn；语气、长短、用词等个人偏好 → style.note；具体的人或宠物 → relationship.propose；自己的情况 → user_model.propose；承诺 / 待办 → prospective.add。
+        只能从这些工具里选：user_model_propose / style_note / procedural_learn / relationship_propose / prospective_add。
+        args 形状：user_model_propose {topic, statement}；style_note {trait, note}；procedural_learn {name, when_to_use, steps:[…]}；relationship_propose {name, rel, privacy?}；prospective_add {kind, title, due_at, expire_at?}。
+        选择口径：多步骤流程 / 做法 → procedural_learn；语气、长短、用词等个人偏好 → style_note；具体的人或宠物 → relationship_propose；自己的情况 → user_model_propose；承诺 / 待办 → prospective_add。
         Output JSON: {"proposals":[{"tool":"…","args":{…},"evidence":[seq]}]}
         evidence 必须非空且每个 seq 都在当天账本 seq（\(daySeqSet.sorted().map(String.init).joined(separator: ","))）里。
 

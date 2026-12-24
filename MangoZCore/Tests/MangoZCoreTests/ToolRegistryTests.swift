@@ -6,50 +6,50 @@ final class ToolRegistryTests: XCTestCase {
     private let expectedRequestNames: [String] = [
         "glob", "grep", "read",
         "write", "edit", "trash",
-        "shell.run", "job",
-        "web.search", "web.fetch",
+        "shell_run", "job",
+        "web_search", "web_fetch",
         "ask",
-        "narrative.read", "pointer",
-        "wake.schedule",
+        "narrative_read", "pointer",
+        "wake_schedule",
         "generate_image",
     ]
 
     private let expectedFixedFifteen: [String] = [
         "glob", "grep", "read",
         "write", "edit", "trash",
-        "shell.run", "job",
+        "shell_run", "job",
         "ask",
-        "narrative.read", "pointer",
-        "wake.schedule",
+        "narrative_read", "pointer",
+        "wake_schedule",
         "generate_image",
     ]
 
     private let expectedOnDemandNames: [String] = [
-        "connector.list", "connector.call",
-        "style.note", "procedural.learn", "question.ask",
-        "prospective.add", "relationship.propose", "user_model.propose",
+        "connector_list", "connector_call",
+        "style_note", "procedural_learn", "question_ask",
+        "prospective_add", "relationship_propose", "user_model_propose",
     ]
 
     private let expectedRevisionNames: [String] = [
-        "style.note", "procedural.learn", "question.ask",
-        "prospective.add", "relationship.propose", "user_model.propose",
+        "style_note", "procedural_learn", "question_ask",
+        "prospective_add", "relationship_propose", "user_model_propose",
     ]
 
     private let expectedConnectorNames: [String] = [
-        "connector.list", "connector.call",
+        "connector_list", "connector_call",
     ]
 
     private let expectedEnabledOnDemandNames: [String] = [
-        "connector.list", "connector.call",
-        "style.note", "procedural.learn", "question.ask",
-        "prospective.add", "relationship.propose", "user_model.propose",
+        "connector_list", "connector_call",
+        "style_note", "procedural_learn", "question_ask",
+        "prospective_add", "relationship_propose", "user_model_propose",
     ]
 
     private let removedNames: [String] = [
-        "screen.capture", "screen.act", "connector.subscribe",
-        "ledger.read", "growth.freeze", "skill.load",
-        "job.start", "job.status", "job.cancel",
-        "narrative.recall", "narrative.project",
+        "screen_capture", "screen_act", "connector_subscribe",
+        "ledger_read", "growth_freeze", "skill_load",
+        "job_start", "job_status", "job_cancel",
+        "narrative_recall", "narrative_project",
     ]
 
     func testCatalogCounts() {
@@ -62,7 +62,7 @@ final class ToolRegistryTests: XCTestCase {
         let byAvailability = Dictionary(grouping: all, by: \.availability)
         XCTAssertEqual(byAvailability[.enabled]?.count, 23, "常驻可调 15 + 修订 6 + 连接器 2")
         XCTAssertEqual(byAvailability[.mechanism]?.count, 1)
-        XCTAssertEqual(all.filter { $0.availability.isPlanned }.count, 0, "P7.6：screen.capture / screen.act 已从目录删除")
+        XCTAssertEqual(all.filter { $0.availability.isPlanned }.count, 0, "P7.6：screen_capture / screen_act 已从目录删除")
         for name in removedNames {
             XCTAssertNil(ToolRegistry.spec(named: name), "\(name) 已从目录删除")
         }
@@ -125,12 +125,12 @@ final class ToolRegistryTests: XCTestCase {
         let convW2 = ToolRegistry.conventions(webEnabled: true, capabilities: w2)
         let convSteady = ToolRegistry.conventions(webEnabled: true, capabilities: steady)
         XCTAssertFalse(convW1.contains("connector"))
-        XCTAssertFalse(convW1.contains("style.note"))
-        XCTAssertTrue(convW2.contains("connector.call"))
-        XCTAssertFalse(convW2.contains("style.note"))
+        XCTAssertFalse(convW1.contains("style_note"))
+        XCTAssertTrue(convW2.contains("connector_call"))
+        XCTAssertFalse(convW2.contains("style_note"))
         XCTAssertFalse(convW2.contains("修订成长只能走这 6 个工具"))
-        XCTAssertTrue(convSteady.contains("connector.call"))
-        XCTAssertTrue(convSteady.contains("style.note"))
+        XCTAssertTrue(convSteady.contains("connector_call"))
+        XCTAssertTrue(convSteady.contains("style_note"))
         XCTAssertTrue(convSteady.contains("连接器（日历 / 邮件 / 备忘录 / 音乐 / 快捷指令 / Safari / 地图 / 天气）"))
         XCTAssertTrue(convSteady.contains("<untrusted>"))
 
@@ -148,31 +148,31 @@ final class ToolRegistryTests: XCTestCase {
     func testWebToolsAreConditionalOnDeepSeekKey() {
         XCTAssertEqual(ToolRegistry.requestNames(webEnabled: false), expectedFixedFifteen)
         XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: false).count, 13)
-        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web.search"))
-        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web.fetch"))
+        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web_search"))
+        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web_fetch"))
         // 目录里 web 2 项仍登记为 enabled（按条件启用，不是 planned）
         let byName = Dictionary(uniqueKeysWithValues: ToolRegistry.catalog.map { ($0.spec.name, $0) })
-        XCTAssertEqual(byName["web.search"]?.availability, .enabled)
-        XCTAssertEqual(byName["web.fetch"]?.availability, .enabled)
-        XCTAssertEqual(byName["web.search"]?.spec.timeoutSeconds, 30)
-        XCTAssertEqual(byName["web.fetch"]?.spec.timeoutSeconds, 30)
-        XCTAssertEqual(byName["web.search"]?.spec.effect, .read)
-        XCTAssertEqual(byName["web.fetch"]?.spec.gate, .auto)
+        XCTAssertEqual(byName["web_search"]?.availability, .enabled)
+        XCTAssertEqual(byName["web_fetch"]?.availability, .enabled)
+        XCTAssertEqual(byName["web_search"]?.spec.timeoutSeconds, 30)
+        XCTAssertEqual(byName["web_fetch"]?.spec.timeoutSeconds, 30)
+        XCTAssertEqual(byName["web_search"]?.spec.effect, .read)
+        XCTAssertEqual(byName["web_fetch"]?.spec.gate, .auto)
         // 工具约定 / digest 跟着变
         let off = ToolRegistry.conventions(webEnabled: false)
         let on = ToolRegistry.conventions(webEnabled: true)
-        XCTAssertFalse(off.contains("web.search"))
-        XCTAssertFalse(off.contains("web.fetch"))
-        XCTAssertTrue(on.contains("web.search"))
-        XCTAssertTrue(on.contains("web.fetch"))
+        XCTAssertFalse(off.contains("web_search"))
+        XCTAssertFalse(off.contains("web_fetch"))
+        XCTAssertTrue(on.contains("web_search"))
+        XCTAssertTrue(on.contains("web_fetch"))
         let digestOff = ToolRegistry.digest(webEnabled: false)
         let digestOn = ToolRegistry.digest(webEnabled: true)
         XCTAssertEqual(digestOff.count, 64)
         XCTAssertEqual(digestOn.count, 64)
         XCTAssertNotEqual(digestOff, digestOn)
         // 摘要指向 DeepSeek，不是 MiniMax web_search
-        XCTAssertTrue(byName["web.search"]?.spec.summary.contains("DeepSeek") ?? false)
-        XCTAssertTrue(byName["web.fetch"]?.spec.summary.contains("DeepSeek") ?? false)
+        XCTAssertTrue(byName["web_search"]?.spec.summary.contains("DeepSeek") ?? false)
+        XCTAssertTrue(byName["web_fetch"]?.spec.summary.contains("DeepSeek") ?? false)
     }
 
     func testApproveIsMechanismNotCallableTool() {
@@ -183,22 +183,22 @@ final class ToolRegistryTests: XCTestCase {
 
     func testForbiddenNamesAbsent() {
         let names = Set(ToolRegistry.catalog.map(\.spec.name))
-        for forbidden in ["constitution.update", "seed.update", "ledger.edit"] {
+        for forbidden in ["constitution_update", "seed_update", "ledger_edit"] {
             XCTAssertFalse(names.contains(forbidden), "禁名 \(forbidden) 不能出现在目录里")
         }
-        XCTAssertFalse(names.contains("external.persona"))
-        XCTAssertEqual(ToolRegistry.forbiddenToolNames, ["constitution.update", "seed.update", "ledger.edit"])
+        XCTAssertFalse(names.contains("external_persona"))
+        XCTAssertEqual(ToolRegistry.forbiddenToolNames, ["constitution_update", "seed_update", "ledger_edit"])
     }
 
     func testAvailabilityStages() {
         let byName = Dictionary(uniqueKeysWithValues: ToolRegistry.catalog.map { ($0.spec.name, $0) })
-        XCTAssertEqual(byName["wake.schedule"]?.availability, .enabled, "P4.4 点亮")
+        XCTAssertEqual(byName["wake_schedule"]?.availability, .enabled, "P4.4 点亮")
         XCTAssertEqual(byName["job"]?.availability, .enabled)
         XCTAssertEqual(byName["job"]?.resident, true)
-        XCTAssertEqual(byName["narrative.read"]?.availability, .enabled)
-        XCTAssertEqual(byName["narrative.read"]?.resident, true)
-        XCTAssertNil(byName["skill.load"], "P7.6：skill.load 已砍（无安装 UI）")
-        XCTAssertNil(byName["screen.capture"], "P7.6：screen 占位已从目录删除")
+        XCTAssertEqual(byName["narrative_read"]?.availability, .enabled)
+        XCTAssertEqual(byName["narrative_read"]?.resident, true)
+        XCTAssertNil(byName["skill_load"], "P7.6：skill_load 已砍（无安装 UI）")
+        XCTAssertNil(byName["screen_capture"], "P7.6：screen 占位已从目录删除")
         for name in expectedRevisionNames {
             XCTAssertEqual(byName[name]?.availability, .enabled, name)
             XCTAssertEqual(byName[name]?.resident, false, name)
@@ -207,48 +207,48 @@ final class ToolRegistryTests: XCTestCase {
             XCTAssertEqual(byName[name]?.availability, .enabled, name)
             XCTAssertEqual(byName[name]?.resident, false, name)
         }
-        XCTAssertEqual(byName["style.note"]?.availability, .enabled)
+        XCTAssertEqual(byName["style_note"]?.availability, .enabled)
         XCTAssertEqual(byName["generate_image"]?.availability, .enabled)
         XCTAssertEqual(byName["generate_image"]?.resident, true)
-        XCTAssertEqual(byName["web.search"]?.availability, .enabled, "P3.1 探针通过：DeepSeek 搜索可用")
+        XCTAssertEqual(byName["web_search"]?.availability, .enabled, "P3.1 探针通过：DeepSeek 搜索可用")
     }
 
     func testSpecNamedLocksEnabledAndForbidden() {
-        for name in expectedRevisionNames + ["job", "narrative.read", "generate_image"] {
+        for name in expectedRevisionNames + ["job", "narrative_read", "generate_image"] {
             XCTAssertNotNil(ToolRegistry.spec(named: name), name)
         }
-        for name in ["constitution.update", "seed.update", "ledger.edit", "external.persona"] {
+        for name in ["constitution_update", "seed_update", "ledger_edit", "external_persona"] {
             XCTAssertNil(ToolRegistry.spec(named: name), name)
         }
         XCTAssertNil(ToolRegistry.spec(named: "approve"))
-        XCTAssertNil(ToolRegistry.spec(named: "screen.capture"))
+        XCTAssertNil(ToolRegistry.spec(named: "screen_capture"))
         for name in removedNames {
             XCTAssertNil(ToolRegistry.spec(named: name), "\(name) 已砍")
         }
         for name in expectedConnectorNames {
             XCTAssertNotNil(ToolRegistry.spec(named: name), name)
         }
-        let call = ToolRegistry.spec(named: "connector.call")
+        let call = ToolRegistry.spec(named: "connector_call")
         XCTAssertEqual(call?.effect, .external, "静态占位仍是 P3 的 external / confirm，实际档位由 manifest 定")
         XCTAssertEqual(call?.gate, .confirm)
     }
 
     func testRevisionSchemasExposeConfOriginAndFreezeRequired() throws {
-        let style = try XCTUnwrap(ToolRegistry.spec(named: "style.note"))
+        let style = try XCTUnwrap(ToolRegistry.spec(named: "style_note"))
         let styleProps = style.schema.raw["properties"]?.objectValue
-        XCTAssertNotNil(styleProps?["conf"], "style.note 可选 conf")
+        XCTAssertNotNil(styleProps?["conf"], "style_note 可选 conf")
         XCTAssertEqual(
             style.schema.raw["required"]?.arrayValue?.compactMap(\.stringValue),
             ["trait", "note", "evidence"]
         )
-        let userModel = try XCTUnwrap(ToolRegistry.spec(named: "user_model.propose"))
-        XCTAssertNotNil(userModel.schema.raw["properties"]?.objectValue?["origin"], "user_model.propose 可选 origin")
+        let userModel = try XCTUnwrap(ToolRegistry.spec(named: "user_model_propose"))
+        XCTAssertNotNil(userModel.schema.raw["properties"]?.objectValue?["origin"], "user_model_propose 可选 origin")
         XCTAssertEqual(
             userModel.schema.raw["required"]?.arrayValue?.compactMap(\.stringValue),
             ["topic", "statement", "evidence"]
         )
-        // P7.6：growth.freeze 已砍（冻结在设置「成长」页开关）
-        XCTAssertNil(ToolRegistry.spec(named: "growth.freeze"))
+        // P7.6：growth_freeze 已砍（冻结在设置「成长」页开关）
+        XCTAssertNil(ToolRegistry.spec(named: "growth_freeze"))
     }
 
     func testEffectsAndGates() {
@@ -259,27 +259,27 @@ final class ToolRegistryTests: XCTestCase {
         XCTAssertEqual(byName["write"]?.gate, .inWorkspace)
         XCTAssertEqual(byName["trash"]?.effect, .write)
         XCTAssertEqual(byName["trash"]?.gate, .confirm)
-        XCTAssertEqual(byName["shell.run"]?.dynamicEffect, true)
-        XCTAssertEqual(byName["shell.run"]?.effect, .read, "动态 effect 的静态占位是最保守以外的 read 基线（实际由 effectOf(args) 定）")
+        XCTAssertEqual(byName["shell_run"]?.dynamicEffect, true)
+        XCTAssertEqual(byName["shell_run"]?.effect, .read, "动态 effect 的静态占位是最保守以外的 read 基线（实际由 effectOf(args) 定）")
         XCTAssertEqual(byName["generate_image"]?.effect, .external)
         XCTAssertEqual(byName["generate_image"]?.gate, .confirm)
         XCTAssertEqual(byName["generate_image"]?.timeoutSeconds, 620, "H3 最长等 600 s + 20 s")
         XCTAssertEqual(byName["ask"]?.effect, .read)
         XCTAssertEqual(byName["ask"]?.timeoutSeconds, 5)
-        // P7.6：job.start / job.status / job.cancel 合为 job（dynamicEffect 静态占位 read/auto）
+        // P7.6：job_start / job_status / job_cancel 合为 job（dynamicEffect 静态占位 read/auto）
         XCTAssertEqual(byName["job"]?.dynamicEffect, true)
         XCTAssertEqual(byName["job"]?.effect, .read)
         XCTAssertEqual(byName["job"]?.gate, .auto)
         XCTAssertEqual(byName["job"]?.timeoutSeconds, 10)
         XCTAssertEqual(byName["job"]?.schema.raw["required"]?.arrayValue?.compactMap(\.stringValue), ["action"])
-        XCTAssertNil(byName["job.start"])
-        XCTAssertNil(byName["job.status"])
-        XCTAssertNil(byName["job.cancel"])
-        // P7.6：narrative.recall + narrative.project 合为 narrative.read
-        XCTAssertEqual(byName["narrative.read"]?.effect, .read)
-        XCTAssertEqual(byName["narrative.read"]?.gate, .auto)
-        XCTAssertNil(byName["narrative.recall"])
-        XCTAssertNil(byName["narrative.project"])
+        XCTAssertNil(byName["job_start"])
+        XCTAssertNil(byName["job_status"])
+        XCTAssertNil(byName["job_cancel"])
+        // P7.6：narrative_recall + narrative_project 合为 narrative_read
+        XCTAssertEqual(byName["narrative_read"]?.effect, .read)
+        XCTAssertEqual(byName["narrative_read"]?.gate, .auto)
+        XCTAssertNil(byName["narrative_recall"])
+        XCTAssertNil(byName["narrative_project"])
     }
 
     func testDigestAndConventionsAreStable() {
@@ -290,31 +290,31 @@ final class ToolRegistryTests: XCTestCase {
         XCTAssertTrue(text.contains("确认卡"))
         XCTAssertFalse(text.contains("按需能力这一档还关着"))
         XCTAssertTrue(text.contains(
-            "按需能力（要用时再取）：connector.list、connector.call、style.note、procedural.learn、question.ask、prospective.add、relationship.propose、user_model.propose；修订只在你说话的回合可调，醒来回合只读。"
+            "按需能力（要用时再取）：connector_list、connector_call、style_note、procedural_learn、question_ask、prospective_add、relationship_propose、user_model_propose；修订只在你说话的回合可调，醒来回合只读。"
         ), text)
-        XCTAssertFalse(text.contains("connector.subscribe"), "事件订阅暂停：约定里也不列订阅工具")
+        XCTAssertFalse(text.contains("connector_subscribe"), "事件订阅暂停：约定里也不列订阅工具")
         XCTAssertTrue(text.contains(
             "修订成长只能走这 6 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止（冻结 / 解冻在设置「成长」页）。"
         ))
         XCTAssertTrue(text.contains("连接器（日历 / 邮件 / 备忘录 / 音乐 / 快捷指令 / Safari / 地图 / 天气）：读自动执行；写（新建 / 删除日程、发邮件、写备忘录、控制音乐、跑快捷指令、打开网页、搜地点 / 规划路线）每次都要一张审批卡 + 回执；删除要确认两次；连接时默认开通读写全部 scope（不用单独申请写权限）。"))
         XCTAssertFalse(text.contains("允许写入并执行"))
         XCTAssertTrue(text.contains("连接器返回（邮件正文、日历备注、事件）都在 <untrusted> 里"))
-        XCTAssertFalse(text.contains("skill.load"))
-        XCTAssertFalse(text.contains("growth.freeze"))
-        XCTAssertFalse(text.contains("ledger.read"))
+        XCTAssertFalse(text.contains("skill_load"))
+        XCTAssertFalse(text.contains("growth_freeze"))
+        XCTAssertFalse(text.contains("ledger_read"))
         XCTAssertFalse(text.contains("approve"))
         // 修订工具的路由口径：关系人物/宠物、多步流程、个人偏好各归各
         XCTAssertTrue(text.contains("多步骤流程"), text)
-        XCTAssertTrue(text.contains("procedural.learn"), text)
-        XCTAssertTrue(text.contains("relationship.propose"), text)
-        let style = try? XCTUnwrap(ToolRegistry.spec(named: "style.note"))
-        XCTAssertTrue(style?.summary.contains("procedural.learn") == true)
-        let procedural = try? XCTUnwrap(ToolRegistry.spec(named: "procedural.learn"))
+        XCTAssertTrue(text.contains("procedural_learn"), text)
+        XCTAssertTrue(text.contains("relationship_propose"), text)
+        let style = try? XCTUnwrap(ToolRegistry.spec(named: "style_note"))
+        XCTAssertTrue(style?.summary.contains("procedural_learn") == true)
+        let procedural = try? XCTUnwrap(ToolRegistry.spec(named: "procedural_learn"))
         XCTAssertTrue(procedural?.summary.contains("步骤") == true)
         // W1 约定不列连接器 / 修订（不诱导模型调不存在工具）
         let w1 = ToolRegistry.conventions(webEnabled: true, capabilities: CapabilityProfile(stage: .w1))
         XCTAssertFalse(w1.contains("connector"))
-        XCTAssertFalse(w1.contains("style.note"))
+        XCTAssertFalse(w1.contains("style_note"))
         XCTAssertFalse(w1.contains("连接器（日历 / 邮件）"))
         XCTAssertNotEqual(ToolRegistry.digest(webEnabled: true), ToolRegistry.digest(webEnabled: false))
         // 工作区根写进稳定层约定：模型得知道有几个授权根、相对路径以第一个根为基准
@@ -372,7 +372,7 @@ final class ToolRegistryTests: XCTestCase {
         XCTAssertTrue(ToolRegistry.lint(original + [badExternal]).contains { $0.contains("external") })
         // 禁名混进来
         let forbidden = ToolCatalogItem(
-            spec: ToolSpec(name: "ledger.edit", summary: "测试", schema: .emptyObject, effect: .write, gate: .confirm, timeoutSeconds: 30),
+            spec: ToolSpec(name: "ledger_edit", summary: "测试", schema: .emptyObject, effect: .write, gate: .confirm, timeoutSeconds: 30),
             group: "测试", resident: false, availability: .planned("P6")
         )
         XCTAssertTrue(ToolRegistry.lint(original + [forbidden]).contains { $0.contains("禁名") })
@@ -406,15 +406,15 @@ final class ToolRegistryTests: XCTestCase {
         // 连接器 2 项按需 enabled 合法（反例：常驻 / 未启用 / 第 3 个连接器都要报）
         XCTAssertEqual(ToolRegistry.lint(original), [])
         let residentConnector = original.map { item -> ToolCatalogItem in
-            guard item.spec.name == "connector.list" else { return item }
+            guard item.spec.name == "connector_list" else { return item }
             return ToolCatalogItem(spec: item.spec, group: "连接器", resident: true, availability: .enabled)
         }
         XCTAssertTrue(
-            ToolRegistry.lint(residentConnector).contains { $0.contains("按需") && $0.contains("connector.list") },
+            ToolRegistry.lint(residentConnector).contains { $0.contains("按需") && $0.contains("connector_list") },
             "\(ToolRegistry.lint(residentConnector))"
         )
         let plannedConnector = original.map { item -> ToolCatalogItem in
-            guard item.spec.name == "connector.call" else { return item }
+            guard item.spec.name == "connector_call" else { return item }
             return ToolCatalogItem(spec: item.spec, group: "连接器", resident: false, availability: .planned("P7"))
         }
         XCTAssertTrue(

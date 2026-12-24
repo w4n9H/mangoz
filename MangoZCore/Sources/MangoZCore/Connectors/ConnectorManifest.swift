@@ -2,7 +2,7 @@ import Foundation
 
 /// 连接器事件订阅 / 轮询总开关（P7.5）。
 /// 当前**暂停**（`false`）：连接器只保留操作能力（读 / 写工具）——连接时不自动订阅、
-/// 不轮询、不产生 connector_event、`connector.subscribe` 不对模型开放。
+/// 不轮询、不产生 connector_event、`connector_subscribe` 不对模型开放。
 /// 订阅相关代码全部保留；后续恢复只需把这里改回 `true`。
 public enum ConnectorEventSubscriptions {
     public static let isEnabled = false
@@ -191,7 +191,7 @@ public struct ConnectorEventSpec: Equatable, Sendable, Codable {
     }
 }
 
-/// 错误码（`connector.call` 写回 `tool_result(error_kind: tool_failed, message)` 内用 JSON 码；文案稳定）。
+/// 错误码（`connector_call` 写回 `tool_result(error_kind: tool_failed, message)` 内用 JSON 码；文案稳定）。
 public enum ConnectorErrorCode: String, Error, Equatable, Sendable, CaseIterable, Codable {
     case connectorUnknown = "connector_unknown"
     case connectorNotConnected = "connector_not_connected"

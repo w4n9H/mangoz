@@ -719,35 +719,35 @@ final class ProjectionTests: XCTestCase {
         }
         let events = [
             systemEvent(1),
-            growth(2, GrowthPayload(op: "propose", tool: "style.note", proposalID: "gp_2",
+            growth(2, GrowthPayload(op: "propose", tool: "style_note", proposalID: "gp_2",
                                     args: styleArgs, evidence: [1])),
-            growth(3, GrowthPayload(op: "propose", tool: "prospective.add", proposalID: "gp_3",
+            growth(3, GrowthPayload(op: "propose", tool: "prospective_add", proposalID: "gp_3",
                                     args: prospectArgs, evidence: [1, 2])),
-            growth(4, GrowthPayload(op: "apply", tool: "prospective.add", proposalID: "gp_3",
+            growth(4, GrowthPayload(op: "apply", tool: "prospective_add", proposalID: "gp_3",
                                     args: prospectArgs, evidence: [1, 2])),
-            growth(5, GrowthPayload(op: "propose", tool: "user_model.propose", proposalID: "gp_5",
+            growth(5, GrowthPayload(op: "propose", tool: "user_model_propose", proposalID: "gp_5",
                                     args: modelArgs, evidence: [1])),
-            growth(6, GrowthPayload(op: "reject", tool: "user_model.propose", proposalID: "gp_5",
+            growth(6, GrowthPayload(op: "reject", tool: "user_model_propose", proposalID: "gp_5",
                                     reason: "expired")),
-            growth(7, GrowthPayload(op: "propose", tool: "style.note", proposalID: "gp_7",
+            growth(7, GrowthPayload(op: "propose", tool: "style_note", proposalID: "gp_7",
                                     args: styleArgs, evidence: [1])),
-            growth(8, GrowthPayload(op: "reject", tool: "style.note", proposalID: "gp_7",
+            growth(8, GrowthPayload(op: "reject", tool: "style_note", proposalID: "gp_7",
                                     reason: "budget")),
-            growth(9, GrowthPayload(op: "propose", tool: "style.note", proposalID: "gp_9",
+            growth(9, GrowthPayload(op: "propose", tool: "style_note", proposalID: "gp_9",
                                     args: styleArgs, evidence: [1])),
         ]
         try projector.apply(events)
 
         let proposals = try projector.growthProposals()
         XCTAssertEqual(proposals.map(\.id), ["gp_2", "gp_3", "gp_5", "gp_7", "gp_9"])
-        XCTAssertEqual(proposals[0].tool, "style.note")
+        XCTAssertEqual(proposals[0].tool, "style_note")
         XCTAssertEqual(proposals[0].args, styleArgs)
         XCTAssertEqual(proposals[0].evidence, [1])
         XCTAssertEqual(proposals[0].status, "proposed")
         XCTAssertEqual(proposals[0].createdSeq, 2)
         XCTAssertNil(proposals[0].decidedSeq)
 
-        XCTAssertEqual(proposals[1].tool, "prospective.add")
+        XCTAssertEqual(proposals[1].tool, "prospective_add")
         XCTAssertEqual(proposals[1].args, prospectArgs)
         XCTAssertEqual(proposals[1].evidence, [1, 2])
         XCTAssertEqual(proposals[1].status, "accepted")
@@ -775,19 +775,19 @@ final class ProjectionTests: XCTestCase {
         }
         let events = [
             systemEvent(1),
-            growth(2, tool: "user_model.propose", args: .object([
+            growth(2, tool: "user_model_propose", args: .object([
                 "topic": .string("咖啡"), "statement": .string("可能爱拿铁"), "origin": .string("inference"),
             ])),
-            growth(3, tool: "user_model.propose", args: .object([
+            growth(3, tool: "user_model_propose", args: .object([
                 "topic": .string("茶"), "statement": .string("爱喝龙井"),
             ])),
-            growth(4, tool: "user_model.propose", args: .object([
+            growth(4, tool: "user_model_propose", args: .object([
                 "topic": .string("猫"), "statement": .string("养了猫"), "origin": .string("user_said"),
             ])),
-            growth(5, tool: "style.note", args: .object([
+            growth(5, tool: "style_note", args: .object([
                 "trait": .string("说话"), "note": .string("先结论"), "origin": .string("inference"),
             ])),
-            growth(6, tool: "user_model.propose", args: .object([
+            growth(6, tool: "user_model_propose", args: .object([
                 "topic": .string("狗"), "statement": .string("怕狗"), "origin": .string("bogus"),
             ])),
         ]

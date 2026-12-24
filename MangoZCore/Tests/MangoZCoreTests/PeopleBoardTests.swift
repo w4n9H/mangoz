@@ -36,7 +36,7 @@ final class PeopleBoardTests: XCTestCase {
         return LedgerEvent(
             seq: seq, ts: at ?? day(10, 0), type: .growth, source: .nightly,
             payload: GrowthPayload(
-                op: "apply", tool: "relationship.propose", proposalID: "gp_\(seq)",
+                op: "apply", tool: "relationship_propose", proposalID: "gp_\(seq)",
                 args: .object(args), evidence: []
             ).json
         )

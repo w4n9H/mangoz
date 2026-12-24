@@ -46,7 +46,7 @@ public enum NarrativeDemoSeed {
         try projector.apply(demote)
         anchor = demote.seq
 
-        // 2) 朋友（relationship.propose → people；关于他的事走 correction(about: personID)）
+        // 2) 朋友（relationship_propose → people；关于他的事走 correction(about: personID)）
         let peopleSeed: [(name: String, rel: String, privacy: String)] = [
             ("阿哲", "朋友", "normal"),
             ("小满", "同事", "private"),
@@ -54,7 +54,7 @@ public enum NarrativeDemoSeed {
         var personIDs: [String] = []
         for person in peopleSeed {
             let event = try await writer.appendGrowth(
-                op: "apply", tool: "relationship.propose",
+                op: "apply", tool: "relationship_propose",
                 args: .object([
                     "name": .string(person.name),
                     "rel": .string(person.rel),
@@ -82,7 +82,7 @@ public enum NarrativeDemoSeed {
             anchor = event.seq
         }
 
-        // 3) 承诺（prospective.add apply → open / 逾期；再补 done / dropped 各一条）
+        // 3) 承诺（prospective_add apply → open / 逾期；再补 done / dropped 各一条）
         let reportDue = dueString(now: now, timeZone: timeZone, days: 3, hour: 18, minute: 0)
         let report = try await addProspect(
             writer: writer, projector: projector, kind: "promise",
@@ -125,7 +125,7 @@ public enum NarrativeDemoSeed {
 
         // 4) 程序（先写另一条，再写 marker → marker 的 updated_seq 最新，排在首张）
         let weekly = try await writer.appendGrowth(
-            op: "apply", tool: "procedural.learn",
+            op: "apply", tool: "procedural_learn",
             args: .object([
                 "name": .string("周记整理四问"),
                 "when_to_use": .string("每周日晚上整理这一周"),
@@ -142,7 +142,7 @@ public enum NarrativeDemoSeed {
         anchor = weekly.seq
 
         let logs = try await writer.appendGrowth(
-            op: "apply", tool: "procedural.learn",
+            op: "apply", tool: "procedural_learn",
             args: .object([
                 "name": .string(marker),
                 "when_to_use": .string("排查线上报错 / 流水线红了"),
@@ -190,7 +190,7 @@ public enum NarrativeDemoSeed {
         evidenceSeq: Int64
     ) async throws -> (id: String, event: LedgerEvent) {
         let event = try await writer.appendGrowth(
-            op: "apply", tool: "prospective.add",
+            op: "apply", tool: "prospective_add",
             args: .object([
                 "kind": .string(kind),
                 "title": .string(title),

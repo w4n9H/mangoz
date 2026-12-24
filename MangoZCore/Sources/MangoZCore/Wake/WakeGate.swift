@@ -22,7 +22,7 @@ public enum WakeGate {
 
     /// 用户占用最先判；静默时段 / 刚聊过 / 预算 / 清晨简报依次判定。
     ///
-    /// `recentChatExempt == true`：用户或她约好的定时事（`wake.schedule` 自醒 / 到期的前瞻承诺）到点就说，
+    /// `recentChatExempt == true`：用户或她约好的定时事（`wake_schedule` 自醒 / 到期的前瞻承诺）到点就说，
     /// 不被「刚聊过 1h」挡住（否则聊完马上设 1 分钟后自醒 / 15:00 提醒会被推迟甚至过期）；
     /// 静默时段、userBusy、每日主动预算仍照常判。
     public static func canSpeak(

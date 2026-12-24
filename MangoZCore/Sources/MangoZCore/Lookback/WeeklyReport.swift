@@ -162,14 +162,14 @@ public struct WeeklyReport: Equatable, Sendable {
     private static func learningSummary(_ payload: GrowthPayload) -> String? {
         let raw: String
         switch payload.tool {
-        case "style.note":
+        case "style_note":
             let note = payload.args.string("note")
             raw = note.isEmpty ? payload.args.string("trait") : note
-        case "procedural.learn":
+        case "procedural_learn":
             raw = payload.args.string("name")
-        case "user_model.propose":
+        case "user_model_propose":
             raw = payload.args.string("statement")
-        case "relationship.propose":
+        case "relationship_propose":
             raw = payload.args.string("name")
         default:
             raw = ""

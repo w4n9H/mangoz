@@ -377,7 +377,7 @@ extension ArchiveBundle {
             switch event.type {
             case .growth:
                 let payload = GrowthPayload(json: event.payload)
-                if payload.op == "apply", payload.tool == "relationship.propose" {
+                if payload.op == "apply", payload.tool == "relationship_propose" {
                     return "export:without_people"
                 }
             case .correction:

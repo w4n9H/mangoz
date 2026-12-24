@@ -116,9 +116,9 @@ public enum Scrubber {
                 let sourceSeq = payload.evidence.first ?? seq
                 guard targetSet.contains(sourceSeq) else { break }
                 switch payload.tool {
-                case "user_model.propose", "style.note":
+                case "user_model_propose", "style_note":
                     derived.insert("f_\(seq)")
-                case "procedural.learn":
+                case "procedural_learn":
                     derived.insert("pr_\(seq)")
                 default:
                     break

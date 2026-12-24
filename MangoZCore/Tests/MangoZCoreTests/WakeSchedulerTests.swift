@@ -354,7 +354,7 @@ final class WakeSchedulerTests: XCTestCase {
         ))
         XCTAssertTrue(dynamic.contains("【这次要做的】check: 看 CI 跑完没有"))
         XCTAssertTrue(dynamic.contains(
-            "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake.schedule（同一 prospective_id）"
+            "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule（同一 prospective_id）"
         ))
         XCTAssertTrue(dynamic.contains("【门禁】可开口；有结果且说得出处才说"))
         XCTAssertFalse(dynamic.contains("【用户说】"), "醒来回合不拼用户消息段")
@@ -610,7 +610,7 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(AssistantMessagePayload(json: assistants[0].payload).kind, "proactive")
     }
 
-    /// 允许完全访问模式：wake.schedule 每日 5 次预算溢出也不出审批卡，直接按已批准受理并计入溢出。
+    /// 允许完全访问模式：wake_schedule 每日 5 次预算溢出也不出审批卡，直接按已批准受理并计入溢出。
     func testFullAccessWakeScheduleOverflowSkipsCard() async throws {
         clock.set(date(2026, 12, 21, 13, 0))
         let user = try await appendUser("盯着 CI")
@@ -627,7 +627,7 @@ final class WakeSchedulerTests: XCTestCase {
         try projector.apply(configEvent)
 
         let result = try await executor.execute(
-            callID: "c_ws", tool: "wake.schedule",
+            callID: "c_ws", tool: "wake_schedule",
             arguments: .object([
                 "prospective_id": .string("p_wa"),
                 "because": .string("再等等 CI"),
@@ -644,7 +644,7 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(try wakes().filter { $0.status == "armed" }.count, 1)
     }
 
-    // MARK: - 醒来回合再次 wake.schedule（同一前瞻）：旧 wake done、前瞻保持 open
+    // MARK: - 醒来回合再次 wake_schedule（同一前瞻）：旧 wake done、前瞻保持 open
 
     func testWakeTurnRescheduleKeepsProspectOpenAndSupersedesOldWake() async throws {
         await wire()
@@ -660,7 +660,7 @@ final class WakeSchedulerTests: XCTestCase {
             if index == 0 {
                 return ModelResponse(
                     text: "", finishReason: "tool_calls",
-                    toolCalls: [Self.toolCall("c_resched", "wake.schedule", .object([
+                    toolCalls: [Self.toolCall("c_resched", "wake_schedule", .object([
                         "prospective_id": .string("p_again"),
                         "because": .string("再等等 CI"),
                         "check": .string("再跑一次看"),
@@ -690,7 +690,7 @@ final class WakeSchedulerTests: XCTestCase {
         let used = await meter.used("self_wake")
         XCTAssertEqual(used, 2)
         let message = try XCTUnwrap(model.requests.first?.messages.last?.content)
-        XCTAssertTrue(message.contains("只读检查；有结果才说；没结果且还要追，就再次调用 wake.schedule"))
+        XCTAssertTrue(message.contains("只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule"))
     }
 
     // MARK: - 过期：wake(expired) + prospect(expire) + 「没赶上，不追了」
@@ -895,7 +895,7 @@ final class WakeSchedulerTests: XCTestCase {
         )
     }
 
-    // MARK: - 醒来回合第 6 次 wake.schedule：出审批卡即停，不写半条
+    // MARK: - 醒来回合第 6 次 wake_schedule：出审批卡即停，不写半条
 
     func testWakeTurnSixthScheduleStopsAtApprovalCard() async throws {
         await wire()
@@ -917,7 +917,7 @@ final class WakeSchedulerTests: XCTestCase {
         model.setHandler { _, _ in
             ModelResponse(
                 text: "", finishReason: "tool_calls",
-                toolCalls: [Self.toolCall("c_6", "wake.schedule", .object([
+                toolCalls: [Self.toolCall("c_6", "wake_schedule", .object([
                     "prospective_id": .string("p_sixth"),
                     "because": .string("再追一次"),
                     "check": .string("再看 CI"),
@@ -932,7 +932,7 @@ final class WakeSchedulerTests: XCTestCase {
         let all = try events()
         let approvalEvent = try XCTUnwrap(all.first { $0.type == .approval })
         let approval = ApprovalPayload(json: approvalEvent.payload)
-        XCTAssertEqual(approval.tool, "wake.schedule")
+        XCTAssertEqual(approval.tool, "wake_schedule")
         XCTAssertEqual(approval.status, .requested)
         XCTAssertEqual(approval.preview.title, "第 6 次自定唤醒")
         XCTAssertTrue(try assistantEvents().isEmpty, "出卡即停，不写半条回复")
@@ -1094,7 +1094,7 @@ final class WakeSchedulerTests: XCTestCase {
 
         clock.set(date(2026, 12, 21, 9, 30))
         let growth = try await writer.appendGrowth(
-            op: "propose", tool: "style.note", proposalID: "gp_1",
+            op: "propose", tool: "style_note", proposalID: "gp_1",
             args: .object(["trait": .string("t"), "note": .string("少用感叹号")]),
             source: .nightly
         )
@@ -1505,7 +1505,7 @@ final class WakeSchedulerTests: XCTestCase {
         let growth = try await writer.append(
             type: .growth, source: .nightly, turn: nil, originSeq: nil,
             payload: GrowthPayload(
-                op: "apply", tool: "style.note", proposalID: "gp_1",
+                op: "apply", tool: "style_note", proposalID: "gp_1",
                 args: .object(["note": .string("先给结论再说理由")]),
                 evidence: [user.seq]
             ).json

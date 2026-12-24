@@ -155,7 +155,7 @@ final class AccessModeTests: XCTestCase {
         XCTAssertNotNil(write.approvalID)
 
         let shell = try await executor.execute(
-            callID: "c_shell", tool: "shell.run",
+            callID: "c_shell", tool: "shell_run",
             arguments: .object(["command": .string("touch normal.txt")]),
             turn: "t_0001"
         )
@@ -211,23 +211,23 @@ final class AccessModeTests: XCTestCase {
         XCTAssertEqual(trash.status, .error)
         XCTAssertTrue(trash.message?.contains("移不进回收站") ?? false, trash.message ?? "")
 
-        // shell.run 写档：不再出卡
+        // shell_run 写档：不再出卡
         let touch = try await executor.execute(
-            callID: "c_shell_w", tool: "shell.run",
+            callID: "c_shell_w", tool: "shell_run",
             arguments: .object(["command": .string("touch touched.txt")]),
             turn: "t_0001"
         )
         XCTAssertEqual(touch.status, .ok, touch.message ?? "")
         XCTAssertTrue(FileManager.default.fileExists(atPath: work.appending(path: "touched.txt").path))
 
-        // shell.run 不可逆：不再出卡直接执行
+        // shell_run 不可逆：不再出卡直接执行
         try FileManager.default.createDirectory(
             at: work.appending(path: "nested", directoryHint: .isDirectory),
             withIntermediateDirectories: true
         )
         try Data("x".utf8).write(to: work.appending(path: "nested/x.txt"))
         let rm = try await executor.execute(
-            callID: "c_shell_ir", tool: "shell.run",
+            callID: "c_shell_ir", tool: "shell_run",
             arguments: .object(["command": .string("rm -rf nested")]),
             turn: "t_0001"
         )
@@ -260,7 +260,7 @@ final class AccessModeTests: XCTestCase {
 
         // 提权命令仍硬拒（无卡）
         let sudo = try await executor.execute(
-            callID: "c_sudo", tool: "shell.run",
+            callID: "c_sudo", tool: "shell_run",
             arguments: .object(["command": .string("sudo ls")]),
             turn: "t_0001"
         )
@@ -301,7 +301,7 @@ final class AccessModeTests: XCTestCase {
 
         // 普通模式仍出确认卡
         let pending = try await executor.execute(
-            callID: "c_rel", tool: "relationship.propose",
+            callID: "c_rel", tool: "relationship_propose",
             arguments: .object(["name": .string("阿哲"), "rel": .string("朋友")]),
             turn: "t_0001"
         )
@@ -312,7 +312,7 @@ final class AccessModeTests: XCTestCase {
         try await enableFullAccess()
 
         let prospect = try await executor.execute(
-            callID: "c_prospect", tool: "prospective.add",
+            callID: "c_prospect", tool: "prospective_add",
             arguments: .object([
                 "kind": .string("promise"),
                 "title": .string("周五交房租"),
@@ -327,7 +327,7 @@ final class AccessModeTests: XCTestCase {
         XCTAssertEqual(try projector.prospects().last?.title, "周五交房租")
 
         let relationship = try await executor.execute(
-            callID: "c_rel_auto", tool: "relationship.propose",
+            callID: "c_rel_auto", tool: "relationship_propose",
             arguments: .object(["name": .string("小满"), "rel": .string("同事")]),
             turn: "t_0001"
         )
@@ -335,7 +335,7 @@ final class AccessModeTests: XCTestCase {
         XCTAssertEqual(relationship.content, "记住关系：小满")
 
         let model = try await executor.execute(
-            callID: "c_model", tool: "user_model.propose",
+            callID: "c_model", tool: "user_model_propose",
             arguments: .object([
                 "topic": .string("作息"),
                 "statement": .string("习惯晚睡"),
@@ -349,7 +349,7 @@ final class AccessModeTests: XCTestCase {
 
         // 证据门仍生效：不存在的证据 seq 拒绝，不落 growth
         let bad = try await executor.execute(
-            callID: "c_bad", tool: "user_model.propose",
+            callID: "c_bad", tool: "user_model_propose",
             arguments: .object([
                 "topic": .string("x"),
                 "statement": .string("y"),

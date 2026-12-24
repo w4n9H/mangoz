@@ -20,6 +20,11 @@ final class AppPathsTests: XCTestCase {
         XCTAssertEqual(AppPaths.logsDirectory(root: root).path, "/tmp/mangoz-path-sample/logs")
         XCTAssertEqual(AppPaths.cacheDirectory(root: root).path, "/tmp/mangoz-path-sample/cache")
         XCTAssertEqual(AppPaths.lockFile(root: root).path, "/tmp/mangoz-path-sample/.lock")
+        XCTAssertEqual(AppPaths.worktreesRoot(root: root).path, "/tmp/mangoz-path-sample/worktrees")
+        XCTAssertEqual(AppPaths.workbenchDirectory(root: root).path, "/tmp/mangoz-path-sample/workbench")
+        XCTAssertEqual(AppPaths.workbenchTmpDirectory(root: root).path, "/tmp/mangoz-path-sample/workbench/tmp")
+        XCTAssertEqual(AppPaths.workbenchSandboxDirectory(root: root).path, "/tmp/mangoz-path-sample/workbench/sandbox")
+        XCTAssertEqual(AppPaths.workbenchRunDirectory(root: root).path, "/tmp/mangoz-path-sample/workbench/run")
     }
 
     func testPrepareCreatesDirectoriesAndIsIdempotent() throws {

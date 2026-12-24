@@ -1,6 +1,6 @@
 import Foundation
 
-/// `wake.schedule` 工具调用结果（ToolExecutor 负责把它转成 `ToolOutcome` / 审批卡）。
+/// `wake_schedule` 工具调用结果（ToolExecutor 负责把它转成 `ToolOutcome` / 审批卡）。
 public enum WakeScheduleToolResult: Equatable, Sendable {
     case done(content: String, summary: String, meta: JSONValue)
     case failed(status: ToolResultStatus, kind: ToolErrorKind, message: String)
@@ -1730,7 +1730,7 @@ public actor WakeScheduler: WakeScheduling {
         turn: String, fireSeq: Int64, slot: String, started: Date,
         gateQuiet: Bool, quietOnly: Bool
     ) async {
-        // 醒来回合里再次调用 wake.schedule（改期）：旧 wake 收口为 done，前瞻不 done
+        // 醒来回合里再次调用 wake_schedule（改期）：旧 wake 收口为 done，前瞻不 done
         let rescheduled = ((try? projector.wakes()) ?? []).contains {
             $0.prospectiveID == wake.prospectiveID && $0.id != wake.id
                 && $0.status == "armed" && $0.createdSeq > wake.createdSeq
@@ -2013,7 +2013,7 @@ public actor WakeScheduler: WakeScheduling {
         activeWakeProspectiveID = nil
     }
 
-    // MARK: - wake.schedule（P4.4）
+    // MARK: - wake_schedule（P4.4）
 
     public func scheduleWake(
         arguments: JSONValue,
@@ -2075,7 +2075,7 @@ public actor WakeScheduler: WakeScheduling {
         guard hasProspective || hasTitle else {
             return .failed(
                 status: .error, kind: .toolInvalidArgs,
-                message: "no_owner：wake.schedule 必须挂到一条前瞻上（prospective_id 或 title）"
+                message: "no_owner：wake_schedule 必须挂到一条前瞻上（prospective_id 或 title）"
             )
         }
 
@@ -2089,7 +2089,7 @@ public actor WakeScheduler: WakeScheduling {
             }
         }
 
-        // 同名 open 前瞻（例如刚批准 `prospective.add` 的承诺）直接用：不新建第二条；
+        // 同名 open 前瞻（例如刚批准 `prospective_add` 的承诺）直接用：不新建第二条；
         // 已过 expire_at（还没被 tick 收口）的不复用
         let isPastExpire: (String?) -> Bool = { raw in
             guard let raw, let expire = Timestamp.parse(raw) else { return false }
@@ -2374,7 +2374,7 @@ public actor WakeScheduler: WakeScheduling {
         return result
     }
 
-    // MARK: - wake.schedule 内部工具
+    // MARK: - wake_schedule 内部工具
 
     private func doneResult(
         wakeID: String, prospectiveID: String, dueAt: String,

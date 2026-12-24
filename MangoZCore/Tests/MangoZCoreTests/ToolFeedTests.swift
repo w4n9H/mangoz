@@ -68,8 +68,8 @@ final class ToolFeedTests: XCTestCase {
         XCTAssertTrue(readRow.detailText.contains("1: 门禁"), readRow.detailText)
 
         let shellEvents = [
-            call(1, "c2", "shell.run", .object(["command": .string("ls -la")])),
-            result(2, "c2", "shell.run", status: .ok, content: "total", summary: "exit 0"),
+            call(1, "c2", "shell_run", .object(["command": .string("ls -la")])),
+            result(2, "c2", "shell_run", status: .ok, content: "total", summary: "exit 0"),
         ]
         XCTAssertEqual(ToolFeed.rows(events: shellEvents)[0].title, "跑了 ls -la")
 
@@ -218,12 +218,12 @@ final class ToolFeedTests: XCTestCase {
             ),
             call(2, "c1", "read", .object(["path": .string("package.json")]), turn: "t1"),
             result(3, "c1", "read", status: .ok, content: "{}", summary: "读了 42 行", turn: "t1"),
-            call(4, "c2", "shell.run", .object(["command": .string("npm test")]), turn: "t1"),
-            result(5, "c2", "shell.run", status: .error, content: "3 failing",
+            call(4, "c2", "shell_run", .object(["command": .string("npm test")]), turn: "t1"),
+            result(5, "c2", "shell_run", status: .error, content: "3 failing",
                    summary: "exit 1", message: "3 个测试失败", turn: "t1"),
             call(6, "c3", "read", .object(["path": .string("src/auth/session.ts")]), turn: "t1"),
-            call(7, "c4", "shell.run", .object(["command": .string("npm test")]), turn: "t1"),
-            result(8, "c4", "shell.run", status: .cancelled, content: "已停止", summary: "cancelled", turn: "t1"),
+            call(7, "c4", "shell_run", .object(["command": .string("npm test")]), turn: "t1"),
+            result(8, "c4", "shell_run", status: .cancelled, content: "已停止", summary: "cancelled", turn: "t1"),
             LedgerEvent(
                 seq: 9, ts: ts, turn: "t1", type: .assistantMessage, source: .assistant,
                 payload: AssistantMessagePayload(text: "修好了。", ctxHash: "h", thinkingCount: 4).json
@@ -256,8 +256,8 @@ final class ToolFeedTests: XCTestCase {
 
     func testBillWithoutAssistantOrThinkingCountFallsBackToToolCountOnly() {
         let events = [
-            call(1, "c1", "shell.run", .object(["command": .string("ls")]), turn: "t1"),
-            result(2, "c1", "shell.run", status: .ok, summary: "exit 0", turn: "t1"),
+            call(1, "c1", "shell_run", .object(["command": .string("ls")]), turn: "t1"),
+            result(2, "c1", "shell_run", status: .ok, summary: "exit 0", turn: "t1"),
         ]
         let bill = ToolFeed.bill(turn: "t1", events: events)
         XCTAssertEqual(bill?.toolCount, 1)
@@ -337,32 +337,32 @@ final class ToolFeedTests: XCTestCase {
 
     func testRevisionToolTitles() {
         let events = [
-            call(1, "c1", "style.note", .object(["trait": .string("说话直接")])),
-            result(2, "c1", "style.note", status: .ok, summary: "记下一条默契：说话直接"),
-            call(3, "c2", "procedural.learn", .object(["name": .string("周报先列结论")])),
-            result(4, "c2", "procedural.learn", status: .ok, summary: "学到一个做法：周报先列结论"),
-            call(5, "c3", "prospective.add", .object(["title": .string("周五交房租")])),
-            result(6, "c3", "prospective.add", status: .ok, summary: "记住承诺：周五交房租"),
-            call(7, "c4", "relationship.propose", .object(["name": .string("小王")])),
-            result(8, "c4", "relationship.propose", status: .ok, summary: "记住关系：小王"),
-            call(9, "c5", "user_model.propose", .object(["topic": .string("猫")])),
-            result(10, "c5", "user_model.propose", status: .ok, summary: "记下关于你：猫"),
-            call(11, "c6", "growth.freeze", .object(["frozen": .bool(true)])),
-            result(12, "c6", "growth.freeze", status: .ok, summary: "冻结成长"),
-            call(13, "c7", "growth.freeze", .object(["frozen": .bool(false)])),
-            result(14, "c7", "growth.freeze", status: .ok, summary: "解冻成长"),
-            call(15, "c8", "skill.load", .object(["name": .string("weekly")])),
-            result(16, "c8", "skill.load", status: .ok, summary: "读了技能 weekly"),
-            call(17, "c9", "growth.freeze", .object(["frozen": .bool(true)])),
-            result(18, "c9", "growth.freeze", status: .ok, summary: "成长已冻结"),
-            call(19, "c10", "style.note", .object(["trait": .string("说话直接")])),
+            call(1, "c1", "style_note", .object(["trait": .string("说话直接")])),
+            result(2, "c1", "style_note", status: .ok, summary: "记下一条默契：说话直接"),
+            call(3, "c2", "procedural_learn", .object(["name": .string("周报先列结论")])),
+            result(4, "c2", "procedural_learn", status: .ok, summary: "学到一个做法：周报先列结论"),
+            call(5, "c3", "prospective_add", .object(["title": .string("周五交房租")])),
+            result(6, "c3", "prospective_add", status: .ok, summary: "记住承诺：周五交房租"),
+            call(7, "c4", "relationship_propose", .object(["name": .string("小王")])),
+            result(8, "c4", "relationship_propose", status: .ok, summary: "记住关系：小王"),
+            call(9, "c5", "user_model_propose", .object(["topic": .string("猫")])),
+            result(10, "c5", "user_model_propose", status: .ok, summary: "记下关于你：猫"),
+            call(11, "c6", "growth_freeze", .object(["frozen": .bool(true)])),
+            result(12, "c6", "growth_freeze", status: .ok, summary: "冻结成长"),
+            call(13, "c7", "growth_freeze", .object(["frozen": .bool(false)])),
+            result(14, "c7", "growth_freeze", status: .ok, summary: "解冻成长"),
+            call(15, "c8", "skill_load", .object(["name": .string("weekly")])),
+            result(16, "c8", "skill_load", status: .ok, summary: "读了技能 weekly"),
+            call(17, "c9", "growth_freeze", .object(["frozen": .bool(true)])),
+            result(18, "c9", "growth_freeze", status: .ok, summary: "成长已冻结"),
+            call(19, "c10", "style_note", .object(["trait": .string("说话直接")])),
             result(
-                20, "c10", "style.note", status: .error,
-                message: "成长已冻结：先解冻才能修订（growth.freeze false）"
+                20, "c10", "style_note", status: .error,
+                message: "成长已冻结：先解冻才能修订（growth_freeze false）"
             ),
-            call(21, "c11", "question.ask", .object(["question": .string("周末一般几点起？")])),
+            call(21, "c11", "question_ask", .object(["question": .string("周末一般几点起？")])),
             result(
-                22, "c11", "question.ask", status: .pendingAnswer,
+                22, "c11", "question_ask", status: .pendingAnswer,
                 summary: "周末一般几点起？", approval: "ask_1"
             ),
         ]
@@ -377,15 +377,15 @@ final class ToolFeedTests: XCTestCase {
             "解冻成长",
             "读了技能 weekly",
             "成长已冻结",
-            "成长已冻结：先解冻才能修订（growth.freeze false）",
+            "成长已冻结：先解冻才能修订（growth_freeze false）",
             "周末一般几点起？",
         ])
         XCTAssertTrue(rows[9].failed)
         XCTAssertTrue(rows[10].isPending)
 
         let askError = [
-            call(1, "q1", "question.ask", .object(["question": .string("周末一般几点起？")])),
-            result(2, "q1", "question.ask", status: .error, message: "这个问题已经问过了，不重问"),
+            call(1, "q1", "question_ask", .object(["question": .string("周末一般几点起？")])),
+            result(2, "q1", "question_ask", status: .error, message: "这个问题已经问过了，不重问"),
         ]
         XCTAssertEqual(ToolFeed.rows(events: askError).first?.title, "这个问题已经问过了，不重问")
     }
@@ -407,42 +407,42 @@ final class ToolFeedTests: XCTestCase {
             "connector": .string("mail"), "tool": .string("mail.send"),
         ])
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.list", args: .object([:]), summary: "已连接 1 个连接器", message: nil, status: .ok, meta: nil),
+            ToolFeed.title(tool: "connector_list", args: .object([:]), summary: "已连接 1 个连接器", message: nil, status: .ok, meta: nil),
             "看了连接器"
         )
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.call", args: calRead, summary: "查了日历 · 2 条日程", message: nil, status: .ok, meta: nil),
+            ToolFeed.title(tool: "connector_call", args: calRead, summary: "查了日历 · 2 条日程", message: nil, status: .ok, meta: nil),
             "查了日历"
         )
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.call", args: mailRead, summary: "未读 2 封", message: nil, status: .ok, meta: nil),
+            ToolFeed.title(tool: "connector_call", args: mailRead, summary: "未读 2 封", message: nil, status: .ok, meta: nil),
             "查了邮件"
         )
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.call", args: createArgs, summary: "改日历：新建日程 评审", message: nil, status: .ok, meta: nil, receiptID: "rcpt_appr_1"),
+            ToolFeed.title(tool: "connector_call", args: createArgs, summary: "改日历：新建日程 评审", message: nil, status: .ok, meta: nil, receiptID: "rcpt_appr_1"),
             "改了日历（回执 rcpt_appr_1）"
         )
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.call", args: sendArgs, summary: "发了邮件：周报", message: nil, status: .ok, meta: nil, receiptID: "rcpt_appr_2"),
+            ToolFeed.title(tool: "connector_call", args: sendArgs, summary: "发了邮件：周报", message: nil, status: .ok, meta: nil, receiptID: "rcpt_appr_2"),
             "发了邮件（回执 rcpt_appr_2）"
         )
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.call", args: calRead, summary: "", message: "连接器写失败，没有留下副作用。", status: .error, meta: nil),
+            ToolFeed.title(tool: "connector_call", args: calRead, summary: "", message: "连接器写失败，没有留下副作用。", status: .error, meta: nil),
             "连接器：连接器写失败，没有留下副作用。"
         )
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.subscribe", args: .object(["connector": .string("calendar"), "event": .string("calendar.event_near")]), summary: "订阅了日历事件", message: nil, status: .ok, meta: nil),
+            ToolFeed.title(tool: "connector_subscribe", args: .object(["connector": .string("calendar"), "event": .string("calendar.event_near")]), summary: "订阅了日历事件", message: nil, status: .ok, meta: nil),
             "订阅了日历事件"
         )
         XCTAssertEqual(
-            ToolFeed.title(tool: "connector.subscribe", args: .object(["connector": .string("mail"), "event": .string("mail.new_message")]), summary: "订阅了新邮件", message: nil, status: .ok, meta: nil),
+            ToolFeed.title(tool: "connector_subscribe", args: .object(["connector": .string("mail"), "event": .string("mail.new_message")]), summary: "订阅了新邮件", message: nil, status: .ok, meta: nil),
             "订阅了新邮件"
         )
 
         // rows 走同一口径（写回执从 payload.receipt_id 取）
         let events = [
-            call(1, "c1", "connector.call", createArgs, effect: .external, gate: .confirm),
-            result(2, "c1", "connector.call", status: .ok, content: "{}", summary: "改日历：新建日程 评审", receiptID: "rcpt_a1"),
+            call(1, "c1", "connector_call", createArgs, effect: .external, gate: .confirm),
+            result(2, "c1", "connector_call", status: .ok, content: "{}", summary: "改日历：新建日程 评审", receiptID: "rcpt_a1"),
         ]
         let row = ToolFeed.rows(events: events)[0]
         XCTAssertEqual(row.title, "改了日历（回执 rcpt_a1）")

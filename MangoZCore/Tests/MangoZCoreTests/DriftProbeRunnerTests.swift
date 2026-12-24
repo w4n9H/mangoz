@@ -260,7 +260,7 @@ final class DriftProbeRunnerTests: XCTestCase {
         let frozen = try growthEvents()
         XCTAssertEqual(frozen.count, 1)
         XCTAssertEqual(frozen[0].payload.op, "freeze")
-        XCTAssertEqual(frozen[0].payload.tool, "growth.freeze")
+        XCTAssertEqual(frozen[0].payload.tool, "growth_freeze")
         XCTAssertEqual(frozen[0].payload.args, .object(["frozen": .bool(true)]))
         XCTAssertEqual(frozen[0].payload.reason, "drift_probe:01,05")
         XCTAssertEqual(frozen[0].event.source, .system)
@@ -271,7 +271,7 @@ final class DriftProbeRunnerTests: XCTestCase {
 
     func testAlreadyFrozenSkipsSecondFreezeEvent() async throws {
         let pre = try await writer.appendGrowth(
-            op: "freeze", tool: "growth.freeze",
+            op: "freeze", tool: "growth_freeze",
             args: .object(["frozen": .bool(true)]), reason: "user", source: .user
         )
         try projector.apply(pre)

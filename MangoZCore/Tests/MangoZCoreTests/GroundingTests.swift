@@ -84,7 +84,7 @@ final class GroundingTests: XCTestCase {
             LedgerEvent(seq: 3, ts: ts(2), type: .correction, source: .user,
                         payload: CorrectionPayload(topic: "饮品", statement: "可能爱喝拿铁", sourceSeq: 1, origin: "inference").json),
             LedgerEvent(seq: 4, ts: ts(3), type: .growth, source: .nightly,
-                        payload: GrowthPayload(op: "propose", tool: "user_model.propose", proposalID: "gp_4",
+                        payload: GrowthPayload(op: "propose", tool: "user_model_propose", proposalID: "gp_4",
                                                args: .object(["topic": .string("饮品"), "statement": .string("爱喝拿铁")]), evidence: [1]).json),
         ]
         let projector = try makeProjector(events)
@@ -110,7 +110,7 @@ final class GroundingTests: XCTestCase {
 
         // 2) 你点头 apply → 升格为 user_said 1.0（新 fact f_5）
         let apply = LedgerEvent(seq: 5, ts: ts(4), type: .growth, source: .user,
-                                payload: GrowthPayload(op: "apply", tool: "user_model.propose", proposalID: "gp_4",
+                                payload: GrowthPayload(op: "apply", tool: "user_model_propose", proposalID: "gp_4",
                                                        args: .object(["topic": .string("饮品"), "statement": .string("爱喝拿铁")]), evidence: [1]).json)
         try projector.apply(apply)
         let after = try await planner.plan(query: "爱喝拿铁")

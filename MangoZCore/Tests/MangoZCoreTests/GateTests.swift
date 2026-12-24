@@ -219,10 +219,10 @@ final class GateTests: XCTestCase {
         XCTAssertTrue(approval.preview.lines.contains { $0.contains(target.path) })
     }
 
-    // MARK: - shell.run
+    // MARK: - shell_run
 
     func testShellReadAutoExecutesAndWrapsOutput() async throws {
-        let execution = try await execute("shell.run", .object(["command": .string("echo hello"), "cwd": .string(".")]))
+        let execution = try await execute("shell_run", .object(["command": .string("echo hello"), "cwd": .string(".")]))
         XCTAssertEqual(execution.status, .ok, execution.message ?? "")
         XCTAssertTrue(execution.content.contains("hello"), execution.content)
         XCTAssertTrue(execution.modelContent.contains("<untrusted source=\"shell:"), execution.modelContent)
@@ -231,7 +231,7 @@ final class GateTests: XCTestCase {
     }
 
     func testShellNonZeroExitIsReportedAsError() async throws {
-        let execution = try await execute("shell.run", .object(["command": .string("ls /definitely-not-exist-mangoz")]))
+        let execution = try await execute("shell_run", .object(["command": .string("ls /definitely-not-exist-mangoz")]))
         XCTAssertEqual(execution.status, .error)
         XCTAssertEqual(execution.errorKind, .toolFailed)
         XCTAssertTrue(execution.message?.contains("退出码") ?? false, execution.message ?? "")
@@ -239,7 +239,7 @@ final class GateTests: XCTestCase {
     }
 
     func testShellWriteAndIrreversibleNeedConfirm() async throws {
-        let write = try await execute("shell.run", .object(["command": .string("npm install left-pad")]), callID: "c1")
+        let write = try await execute("shell_run", .object(["command": .string("npm install left-pad")]), callID: "c1")
         XCTAssertEqual(write.status, .pendingApproval)
         let allAfterWrite = try events()
         let writeCall = ToolCallPayload(json: allAfterWrite[0].payload)
@@ -249,7 +249,7 @@ final class GateTests: XCTestCase {
         XCTAssertEqual(writeApproval.preview.effect, "write")
         XCTAssertTrue(writeApproval.preview.lines.contains { $0.contains("npm install left-pad") })
 
-        let irreversible = try await execute("shell.run", .object(["command": .string("rm -rf sub")]), callID: "c2")
+        let irreversible = try await execute("shell_run", .object(["command": .string("rm -rf sub")]), callID: "c2")
         XCTAssertEqual(irreversible.status, .pendingApproval)
         XCTAssertTrue(FileManager.default.fileExists(atPath: work.appending(path: "sub").path), "未批准不能执行")
         let allAfterIrreversible = try events()
@@ -258,11 +258,11 @@ final class GateTests: XCTestCase {
         XCTAssertEqual(irreversibleCall.gate, .doubleConfirm)
         let irreversibleApproval = try XCTUnwrap(try projector.approvals().last)
         XCTAssertEqual(irreversibleApproval.preview.effect, "irreversible")
-        XCTAssertEqual(irreversibleApproval.tool, "shell.run")
+        XCTAssertEqual(irreversibleApproval.tool, "shell_run")
     }
 
     func testShellSudoIsDenied() async throws {
-        let execution = try await execute("shell.run", .object(["command": .string("sudo ls")]))
+        let execution = try await execute("shell_run", .object(["command": .string("sudo ls")]))
         XCTAssertEqual(execution.status, .denied)
         XCTAssertTrue(execution.message?.contains("sudo") ?? false, execution.message ?? "")
         XCTAssertTrue(try projector.approvals().isEmpty)
@@ -274,7 +274,7 @@ final class GateTests: XCTestCase {
     // MARK: - 查名字 / 校参数
 
     func testUnknownToolRejectedWithoutToolCall() async throws {
-        for name in ["approve", "constitution.update", "not_a_tool"] {
+        for name in ["approve", "constitution_update", "not_a_tool"] {
             let execution = try await execute(name, .object([:]))
             XCTAssertEqual(execution.status, .error)
             XCTAssertEqual(execution.errorKind, .toolInvalidArgs)
@@ -308,17 +308,17 @@ final class GateTests: XCTestCase {
     func testWebToolsRequireDeepSeekKeyAndFetchGuardsURL() async throws {
         let withoutKey = makeExecutor()
         let hidden = try await withoutKey.execute(
-            callID: "c1", tool: "web.search",
+            callID: "c1", tool: "web_search",
             arguments: .object(["query": .string("上海天气")]), turn: "t_0001"
         )
         XCTAssertEqual(hidden.status, .error)
         XCTAssertEqual(hidden.errorKind, .toolInvalidArgs)
-        XCTAssertEqual(hidden.message, "没有这个工具：web.search")
+        XCTAssertEqual(hidden.message, "没有这个工具：web_search")
         XCTAssertNil(hidden.callSeq, "未配 key 的 web 工具按不存在处理，不写 tool_call")
 
         let withKey = makeExecutor(deepSeekKey: "sk-test")
         let invalid = try await withKey.execute(
-            callID: "c2", tool: "web.search", arguments: .object([:]), turn: "t_0001"
+            callID: "c2", tool: "web_search", arguments: .object([:]), turn: "t_0001"
         )
         XCTAssertEqual(invalid.status, .error)
         XCTAssertEqual(invalid.errorKind, .toolInvalidArgs)
@@ -326,7 +326,7 @@ final class GateTests: XCTestCase {
         XCTAssertNotNil(invalid.callSeq, "配了 key 就是有效工具，参数错也落 tool_call")
 
         let internalURL = try await withKey.execute(
-            callID: "c3", tool: "web.fetch",
+            callID: "c3", tool: "web_fetch",
             arguments: .object(["url": .string("http://127.0.0.1:8080/secret")]), turn: "t_0001"
         )
         XCTAssertEqual(internalURL.status, .denied)

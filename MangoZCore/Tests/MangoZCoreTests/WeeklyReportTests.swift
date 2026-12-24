@@ -24,12 +24,12 @@ final class WeeklyReportTests: XCTestCase {
 
     private func toolOK(_ seq: Int64, _ ts: String) -> LedgerEvent {
         event(seq, ts, .toolResult, source: .tool,
-              payload: ToolResultPayload(callID: "c\(seq)", tool: "shell.run", status: .ok, content: "ok").json)
+              payload: ToolResultPayload(callID: "c\(seq)", tool: "shell_run", status: .ok, content: "ok").json)
     }
 
     private func toolError(_ seq: Int64, _ ts: String) -> LedgerEvent {
         event(seq, ts, .toolResult, source: .tool,
-              payload: ToolResultPayload(callID: "c\(seq)", tool: "shell.run", status: .error, content: "err").json)
+              payload: ToolResultPayload(callID: "c\(seq)", tool: "shell_run", status: .error, content: "err").json)
     }
 
     private func correction(_ seq: Int64, _ ts: String, _ statement: String) -> LedgerEvent {
@@ -74,7 +74,7 @@ final class WeeklyReportTests: XCTestCase {
             assistant(6, "2026-12-16T12:00:00+08:00", "提醒一下", kind: "proactive"),
             correction(7, "2026-12-16T12:30:00+08:00", "我爱喝茶"),
             nightly(8, "2026-12-16T23:30:00+08:00", day: "2026-12-16", unsupported: 1),
-            growthApply(9, "2026-12-17T09:00:00+08:00", tool: "style.note",
+            growthApply(9, "2026-12-17T09:00:00+08:00", tool: "style_note",
                         args: .object(["trait": .string("说话"), "note": .string("先给结论")])),
             prospectDone(10, "2026-12-17T10:00:00+08:00"),
             assistant(11, "2026-12-18T08:00:00+08:00", "清晨", kind: "brief"),
@@ -140,9 +140,9 @@ final class WeeklyReportTests: XCTestCase {
     func testLastGrowthApplyWinsAndHandlesOtherTools() {
         let events: [LedgerEvent] = [
             user(1, "2026-12-15T09:00:00+08:00", "在吗"),
-            growthApply(2, "2026-12-16T09:00:00+08:00", tool: "procedural.learn",
+            growthApply(2, "2026-12-16T09:00:00+08:00", tool: "procedural_learn",
                         args: .object(["name": .string("周报先列结论"), "when_to_use": .string("写周报")])),
-            growthApply(3, "2026-12-17T09:00:00+08:00", tool: "relationship.propose",
+            growthApply(3, "2026-12-17T09:00:00+08:00", tool: "relationship_propose",
                         args: .object(["name": .string("阿哲"), "rel": .string("朋友")])),
         ]
         let report = WeeklyReport.compose(events: events, now: now, timeZone: tz)

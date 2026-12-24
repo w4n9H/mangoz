@@ -240,11 +240,11 @@ final class SelfProfileTests: XCTestCase {
         )
         let toolCall = LedgerEvent(
             seq: 5, ts: ts(41), turn: "t_2", type: .toolCall, source: .tool,
-            payload: ToolCallPayload(callID: "c_1", tool: "web.search", args: .object([:]), effect: .read, gate: .auto).json
+            payload: ToolCallPayload(callID: "c_1", tool: "web_search", args: .object([:]), effect: .read, gate: .auto).json
         )
         let toolResult = LedgerEvent(
             seq: 6, ts: ts(42), turn: "t_2", type: .toolResult, source: .tool,
-            payload: ToolResultPayload(callID: "c_1", tool: "web.search", status: .ok, content: "ok").json
+            payload: ToolResultPayload(callID: "c_1", tool: "web_search", status: .ok, content: "ok").json
         )
 
         let days = LookbackFeed.build(

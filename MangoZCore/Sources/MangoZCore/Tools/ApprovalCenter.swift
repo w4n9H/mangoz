@@ -206,7 +206,7 @@ public actor ApprovalCenter {
         return written
     }
 
-    /// 确认型修订工具（`prospective.add` / `relationship.propose` / `user_model.propose`）的卡被拒 / 过期时，
+    /// 确认型修订工具（`prospective_add` / `relationship_propose` / `user_model_propose`）的卡被拒 / 过期时，
     /// 补写 `growth(reject, proposal_id: gp_<callSeq>, args/evidence 从首次 propose 复制, source: .user/.system)`；
     /// 非修订工具 / 找不到 propose → 不写（返回 nil）。
     private func appendConfirmRejectIfNeeded(

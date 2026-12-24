@@ -263,7 +263,7 @@ final class AskTests: XCTestCase {
         XCTAssertEqual(try projector.approvals().count, 3)
     }
 
-    // MARK: - 与 question.ask 共用预算
+    // MARK: - 与 question_ask 共用预算
 
     func testAskSharesDailyBudgetWithQuestionAskAndHydrateDoesNotReset() async throws {
         let first = try await executor.execute(
@@ -271,12 +271,12 @@ final class AskTests: XCTestCase {
         )
         XCTAssertEqual(first.status, .pendingAnswer)
         let second = try await executor.execute(
-            callID: "c2", tool: "question.ask",
+            callID: "c2", tool: "question_ask",
             arguments: .object(["question": .string("再问一个？")]), turn: "t_0002"
         )
         XCTAssertEqual(second.status, .pendingAnswer, "\(second.message ?? "")")
         let third = try await executor.execute(
-            callID: "c3", tool: "question.ask",
+            callID: "c3", tool: "question_ask",
             arguments: .object(["question": .string("第三个？")]), turn: "t_0003"
         )
         XCTAssertEqual(third.status, .error)

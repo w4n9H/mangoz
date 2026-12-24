@@ -22,7 +22,7 @@
 **做**：`MangoZKit/Bigram`（唯一实现）；persona spec 文件 + `PersonaSpec`（sha256 门 + 输出契约 + `system_version`）；P2 六类事件 payload（`episode` / `nightly` / `growth` / `prospect` / `forget` / `correction`）与宽松解码；`Projector` 折满九表 + 维护 `recall_fts`（含 `growth(apply)` 的效果落表、`forget(demote/expire/delete)` 投影态）；`RecallIndex` + `SQLiteRecallIndex` + `RecallPlanner`（bigram / bm25 / weight / recency / 过滤 / top 8 / quote ≤ 240）；`Narrative` 画像读模型；`ContextAssembler` 升级为稳定层 + 缓变层 + 召回块（带 seq）；`AgentRuntime` 写 `grounding`；`NightlyOrganizer` 六步 + `NightlySchedule` 触发判定 + App 钩子；M 气泡尾注时间（`§seq` 不进可见 UI，只留 hover 提示）；右键菜单「重建投影」；单测 / Golden / GroundingTests。
 
 **不做**（归后面阶段，接口先留）：
-- 7 个修订工具的入口、确认卡、自动修订 `style.note` + `procedural.learn` 合计 ≤ 3 条 / ISO 周、`question.ask` 与 `ask` 合计 ≤ 2 次 / 天预算、7 天提案过期扫描、5 条漂移探针 → P6（设计已落盘：`docs/P6-functional-design.md` §5–§7；P2 只写 `growth(propose)`、只读 `freeze/unfreeze`、只折 `apply/reject` 的投影效果）。
+- 7 个修订工具的入口、确认卡、自动修订 `style_note` + `procedural_learn` 合计 ≤ 3 条 / ISO 周、`question_ask` 与 `ask` 合计 ≤ 2 次 / 天预算、7 天提案过期扫描、5 条漂移探针 → P6（设计已落盘：`docs/P6-functional-design.md` §5–§7；P2 只写 `growth(propose)`、只读 `freeze/unfreeze`、只折 `apply/reject` 的投影效果）。
 - `onboarding` 七题 / 关系初始 / 第一封信 → P6（设计见 `docs/P6-functional-design.md` §4；关系初始 L2 落缓变层 `Narrative.profile` 的 `## 关系初始`，P2 无 onboarding 时输出不变）。
 - `wake` / `decision` / 心跳 / `ticks.jsonl` 侧账 / 定时器 → P4（P2 的夜间触发是 boot + 回合后的时间判定，不是定时器；P4 接管后只换调用点）。
 - 工具 / 审批 / 三道门 → P3；回看 / 叙事层 UI / 朋友抽屉 / 承诺卡 / 状态页 / `mangozctl scrub` 硬删账本行 → P5（已全部落地）；SSE 流式 → P3；ASR / 图片 / `blobs/` / 多模态 content → P2a；按场景切模型 / 思考强度（设置窗，MiniMax 官方三只）→ P2b（`docs/P2b-functional-design.md`）。
@@ -92,7 +92,7 @@ mangoz.app/Contents/Resources/persona/
 | `episode` | nightly | `id`, `day`, `title`, `body`, `from_seq`, `to_seq` | 夜间情景摘要；`id = ep_xxxx`（写入方 `IDGen` 生成）；事件 seq 即 `episodes.created_seq` |
 | `nightly` | nightly | `day`, `status: "ok" \| "failed"`, `proposals`, `episodes`, `usage: {prompt, completion, calls}`, `audit: {checked, unsupported, citations_wrong, snapshot_missing}`, `due: [id]`, `error?` | 一天至多一条 `ok`；每次失败一条 `failed`（带短因，不吞） |
 | `growth` | nightly（`propose`）· P6（`propose` 工具 / `apply/reject/freeze/unfreeze`：工具 `.assistant`、你 / 面板 `.user`、过期扫描与漂移自动冻结 `.system`） | `op`, `tool`, `proposal_id`, `args`, `evidence: [seq]`, `reason?` | P2 只写 `propose`；`apply/reject` 的投影效果在 P2 折好（给 P6 用），`freeze/unfreeze` P2 只读 |
-| `prospect` | tool / nightly / 你（P5） | `op: add \| done \| dropped \| remind \| expire \| reschedule`（`reschedule` 为 P5 新增 op 值，不新增 payload 字段）, `id`, `kind?`, `title?`, `due_at?`, `expire_at?`, `note?` | P2 只写 `expire`；`add` 由 P4 `wake.schedule` 顺手写，或 P6 `prospective.add` 确认后经 `growth(apply)` 折出；`done/dropped/reschedule` 由 P5 `LookbackActions` 写（P5 §7.2）；`remind` 由 P4 到期提醒写；P6 不新增 `prospect` 写入入口 |
+| `prospect` | tool / nightly / 你（P5） | `op: add \| done \| dropped \| remind \| expire \| reschedule`（`reschedule` 为 P5 新增 op 值，不新增 payload 字段）, `id`, `kind?`, `title?`, `due_at?`, `expire_at?`, `note?` | P2 只写 `expire`；`add` 由 P4 `wake_schedule` 顺手写，或 P6 `prospective_add` 确认后经 `growth(apply)` 折出；`done/dropped/reschedule` 由 P5 `LookbackActions` 写（P5 §7.2）；`remind` 由 P4 到期提醒写；P6 不新增 `prospect` 写入入口 |
 | `forget` | 你 / 命令 | `op: demote \| expire \| delete`, `ids: [id]` | P2 折投影态；`delete` 的账本换壳 / 清快照归 P5 `scrub` |
 | `correction` | 你 | `target_id?`, `about?`, `topic?`, `statement`, `source_seq`, `origin?` | 超集替换：新 fact `f_<event.seq>`；旧 fact `status=superseded, superseded_by=event.seq` |
 
@@ -129,14 +129,14 @@ mangoz.app/Contents/Resources/persona/
 
 | tool | 落表 | 字段来源 |
 |---|---|---|
-| `user_model.propose` | facts（about=self，FTS kind=fact） | `args.topic`, `args.statement`；`origin=user_said`（你点头 = 你确认的升格路径）；`source_seq=evidence[0]`；`id=f_<apply seq>` |
-| `style.note` | facts（about=self，FTS kind=fact） | `args.trait` → topic、`args.note`（缺省 `args.trait`）→ statement；其余同上 |
-| `procedural.learn` | procedures（FTS kind=procedure） | `args.name`, `args.when_to_use`, `args.steps`；`id=pr_<apply seq>`，`source_seq=evidence[0]` |
-| `prospective.add` | prospects | `kind=args.kind`（缺省 promise）、`title=args.title`、`due_at`、`expire_at`；`id=p_<apply seq>`，`source_seq=evidence[0]`，status open |
-| `relationship.propose` | people | `name=args.name`, `rel=args.rel`, `privacy=args.privacy`（缺省 normal）；`id=p_<apply seq>` |
-| `question.ask` | 不折表 | 只留事件 |
+| `user_model_propose` | facts（about=self，FTS kind=fact） | `args.topic`, `args.statement`；`origin=user_said`（你点头 = 你确认的升格路径）；`source_seq=evidence[0]`；`id=f_<apply seq>` |
+| `style_note` | facts（about=self，FTS kind=fact） | `args.trait` → topic、`args.note`（缺省 `args.trait`）→ statement；其余同上 |
+| `procedural_learn` | procedures（FTS kind=procedure） | `args.name`, `args.when_to_use`, `args.steps`；`id=pr_<apply seq>`，`source_seq=evidence[0]` |
+| `prospective_add` | prospects | `kind=args.kind`（缺省 promise）、`title=args.title`、`due_at`、`expire_at`；`id=p_<apply seq>`，`source_seq=evidence[0]`，status open |
+| `relationship_propose` | people | `name=args.name`, `rel=args.rel`, `privacy=args.privacy`（缺省 normal）；`id=p_<apply seq>` |
+| `question_ask` | 不折表 | 只留事件 |
 
-> P6 定稿（`docs/P6-functional-design.md` §5.2 / §8.3）：`user_model.propose` 可带可选 `origin: "inference"` → 落 `origin=inference, weight=0.4`（缺省 / `user_said` 仍 `user_said / 1.0`）；其余效果表不变；`growth` payload 形状不变（`conf` / `origin` 只是工具 args 的可选字段）。
+> P6 定稿（`docs/P6-functional-design.md` §5.2 / §8.3）：`user_model_propose` 可带可选 `origin: "inference"` → 落 `origin=inference, weight=0.4`（缺省 / `user_said` 仍 `user_said / 1.0`）；其余效果表不变；`growth` payload 形状不变（`conf` / `origin` 只是工具 args 的可选字段）。
 
 ## 7. SQLite 投影（v1 不变，九表 + FTS 开始填满）
 
@@ -154,12 +154,12 @@ mangoz.app/Contents/Resources/persona/
 |---|---|---|---|---|
 | 用户模型 | `facts`（about='self'） | 夜间提案（不直接落表）；`growth(apply)`（P6 触发）；`correction`；`forget` | 缓变层「当前画像」、召回、回看（P5） | demote 改 weight / expire 改 status / delete 标 deleted（P5 scrub 删行） |
 | 情景 | `messages` + `episodes` | 每回合消息事件；夜间第 2 步 `episode` | 最近 10 轮、召回、回看 | episode 走 forget；消息随账本（P5 scrub） |
-| 程序 | `procedures` | `growth(apply: procedural.learn)` | 缓变层「程序」、召回 | `forget` |
+| 程序 | `procedures` | `growth(apply: procedural_learn)` | 缓变层「程序」、召回 | `forget` |
 | 前瞻 | `prospects` | `prospect(add)`（P6）；夜间 `prospect(expire)` | 缓变层「挂着的承诺」、召回、到期唤醒（P4） | done / dropped / expired |
 | 工作 | `TurnContext`（只在内存） | 每轮装配器 | 本回合 loop | 回合结束即丢 |
 | 原始档案 | `ledger/ledger-*.jsonl` + `snapshots/` | `LedgerWriter` 唯一入口 | 召回出处、重建、回放 | 不可清，唯一例外 scrub（P5） |
 
-`people` 不是第七层：只是名字锚（`facts.about='p_xxx'` 挂在人名下）；P2 由 `growth(apply: relationship.propose)` 建锚（`growth(propose)` 不动 people）`[M §00]`。
+`people` 不是第七层：只是名字锚（`facts.about='p_xxx'` 挂在人名下）；P2 由 `growth(apply: relationship_propose)` 建锚（`growth(propose)` 不动 people）`[M §00]`。
 
 ### 8.2 每轮装配（`ContextAssembler` 升级）
 
@@ -248,7 +248,7 @@ public struct RecallHit {
 
 1. **取数**：当天事件按 seq 升序（除 `nightly`/`system`）。若当天业务事件为 0 → 直接写 `nightly(ok, proposals:0, episodes:0, usage 0, audit checked 0)` 并结束（幂等标记要有）。若已存在 `nightly(ok)` → `.alreadyDone`，不写任何行。
 2. **压情景**（分步幂等：当天已有 `episode` 事件则跳过模型、直接用已有的）：把 user_message / assistant_message 按「同一段内首条与末条时间差 ≤ 2 小时、且 ≤ 15 条」切段；所有段一次 Flash 请求，要求严格 JSON：`{"episodes":[{"title":"…","body":"…","from_seq":N,"to_seq":M}]}`；解析出 1–5 条（多于 5 取前 5；0 条或 JSON 不合法 → 失败；from_seq/to_seq 必须落在当天且 from ≤ to，否则丢弃该条；全被丢 → 失败）。每条写 `episode` 事件（`id = ep_<IDGen>`, `day`, `title`, `body`, `from_seq`, `to_seq`，source nightly）→ 折 episodes + FTS。
-3. **拟提案**（冻结或无提案需求时整步跳过；分步幂等：当天已有 `growth(propose)` 事件则跳过）：先 `RevisionState.isFrozen`（最后一个 `growth(freeze|unfreeze)`），冻结 → 不调模型、0 条。否则一次 Flash 请求（带当天 episode 摘要 + 现有 active facts 摘要），要求：`{"proposals":[{"tool":"user_model.propose","args":{…},"evidence":[12]}]}`。**硬闸三选**：`tool ∈ {user_model.propose, style.note, procedural.learn, relationship.propose, prospective.add}`；`evidence` 非空且每个 seq ∈ 当天账本 seq 集合；`args` 是非空对象。过滤后取前 3 条，逐条写 `growth(propose, tool, proposal_id: gp_<IDGen>, args, evidence)` → 折 growth_proposals（status proposed）。**只提案不生效**（facts/procedures 不动）。`args` 形状：`user_model.propose {topic, statement}`、`style.note {trait, note}`、`procedural.learn {name, when_to_use, steps:[…]}`、`relationship.propose {name, rel, privacy?}`、`prospective.add {kind, title, due_at, expire_at?}`。
+3. **拟提案**（冻结或无提案需求时整步跳过；分步幂等：当天已有 `growth(propose)` 事件则跳过）：先 `RevisionState.isFrozen`（最后一个 `growth(freeze|unfreeze)`），冻结 → 不调模型、0 条。否则一次 Flash 请求（带当天 episode 摘要 + 现有 active facts 摘要），要求：`{"proposals":[{"tool":"user_model_propose","args":{…},"evidence":[12]}]}`。**硬闸三选**：`tool ∈ {user_model_propose, style_note, procedural_learn, relationship_propose, prospective_add}`；`evidence` 非空且每个 seq ∈ 当天账本 seq 集合；`args` 是非空对象。过滤后取前 3 条，逐条写 `growth(propose, tool, proposal_id: gp_<IDGen>, args, evidence)` → 折 growth_proposals（status proposed）。**只提案不生效**（facts/procedures 不动）。`args` 形状：`user_model_propose {topic, statement}`、`style_note {trait, note}`、`procedural_learn {name, when_to_use, steps:[…]}`、`relationship_propose {name, rel, privacy?}`、`prospective_add {kind, title, due_at, expire_at?}`。
 4. **到期扫描**：读 `prospects WHERE status='open'`；`expire_at != nil && expire_at < now` → 写 `prospect(op:"expire", id)`；余下 `due_at != nil && due_at ≤ 当天 24:00` 的 id 列表放进最终 `nightly.due`（次日清晨简报候补，P4 用；P2 不写别的）。
 5. **抽检 + 收尾**：当天 assistant_message 按 seq 升序取前 3 条；每条用 `ctx_hash` 找 `snapshots/<hash前16位>.json.gz`（找不到标 `snapshot_missing += 1`）；把最多 3 条的（上下文召回 seq 列表 + 回复原文）合成一次 Flash 判分请求：`{"items":[{"seq":N,"unsupported":0,"citations_ok":true}]}`；聚合 `audit = {checked, unsupported, citations_wrong, snapshot_missing}`。随后 FTS `optimize`；清 `cache/`（当前为空，留钩子）；`ticks` 轮转归 P4。
 6. **落账**：汇总本次全部 Flash 调用的 usage（`{prompt, completion, calls}`），写 `nightly(day, status:"ok", proposals, episodes, usage, audit, due)` → 只折 events。任一步抛错 → 停止后续步骤，写 `nightly(day, status:"failed", error: 短因, proposals, episodes, usage, audit)`，返回 `.failed(reason)`；不自动重试、不吞（`AppModel` NSLog；状态页文案 P5 接 `NightlySchedule.lastFailed`）。
@@ -311,7 +311,7 @@ public struct RecallHit {
 - **召回查询是 OR 不是整句短语**：对 `[S §04]` 示例的细化（见 §8.3）；单句里「什么」「我」这类高频 bigram 会带进噪音候选，靠 bm25 + weight + recency + top 8 兜；dogfood 第一周按真实问法调（必要时加停用 bigram 表）。
 - **默认值先按推荐落盘**（都可调，改就是新默认）：切段 2 小时 / 15 条、情景 1–5 条、提案 ≤ 3 条、recency 半衰 30 天、画像上限 20/5/10/10 与 2000 token、抽检 3 条、`nightly` 23:30。来源：`[M §09]` 的未定项本轮全部取默认。
 - **`growth(apply/reject)` 的投影效果在 P2 定死**，P6 的工具 / 确认卡 / 预算 / 7 天过期只负责产出事件（`reject(reason:"expired")` → status `expired`）；P6 已按此定稿（`docs/P6-functional-design.md` §5 / §8.3，payload 形状不变，仅工具 args 增可选 `conf` / `origin`）；若要改 args 形状，改 `Projector` 一处 + 测试，payload 只增不改。
-- **`people` 锚**：P2 只由 `growth(apply: relationship.propose)` 建；P6 的 `relationship.propose` 确认卡与 P5 朋友读模型接同一张表（onboarding 七题不含朋友；见 `docs/P6-functional-design.md` §4.2 / §5.3）。
+- **`people` 锚**：P2 只由 `growth(apply: relationship_propose)` 建；P6 的 `relationship_propose` 确认卡与 P5 朋友读模型接同一张表（onboarding 七题不含朋友；见 `docs/P6-functional-design.md` §4.2 / §5.3）。
 - **夜间触发不是定时器**：P2 只在 boot + 回合结束时用时间判定补跑/触发；P4.7 的 `day_rhythm·night` 已接管调用点（`WakeLoop` + boot `reconcile`），`NightlyOrganizer` 接口不动；`ticks` 轮转与侧账归 P4（已落）。
 - **抽检依赖快照**：`snapshots/` 30 天 / 200 份裁剪下当天快照一定在；若被手动删 → 计入 `snapshot_missing` 不失败整晚。判分本身用 Flash，失败按第 5 步失败走 `nightly(failed)`。
 - **`recall_fts` 不加列**：evidence / 状态靠回表推（`messages.role`、`facts.origin/status`），FTS 行不随状态删；孤儿行只增不减（除 delete/scrub），查询侧丢弃。

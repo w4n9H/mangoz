@@ -75,15 +75,15 @@ final class GrowthGateTests: XCTestCase {
         XCTAssertEqual(GrowthGate.validateEvidence([12, 21], events: baseEvents), .evidenceIsOwnWords(21))
     }
 
-    // MARK: - 2. 提案校验：style.note conf
+    // MARK: - 2. 提案校验：style_note conf
 
     func testStyleNoteObservedNeedsTwoDistinctUserMessages() {
         // 默认 conf = observed：只有 1 条 user_message → 拒
         XCTAssertNotNil(GrowthGate.validateProposal(
-            tool: "style.note", args: styleArgs(), evidence: [12], events: baseEvents
+            tool: "style_note", args: styleArgs(), evidence: [12], events: baseEvents
         ))
         if case .invalidArgs(let message)? = GrowthGate.validateProposal(
-            tool: "style.note", args: styleArgs(), evidence: [12], events: baseEvents
+            tool: "style_note", args: styleArgs(), evidence: [12], events: baseEvents
         ) {
             XCTAssertTrue(message.contains("单次对话不生效"), "实际：\(message)")
         } else {
@@ -91,25 +91,25 @@ final class GrowthGateTests: XCTestCase {
         }
         // 1 条 user_message + 1 条别的合法证据（非 user_message）仍不算「两次」
         XCTAssertNotNil(GrowthGate.validateProposal(
-            tool: "style.note", args: styleArgs(), evidence: [12, 13], events: baseEvents
+            tool: "style_note", args: styleArgs(), evidence: [12, 13], events: baseEvents
         ))
         // 2 条不同 user_message → 过
         XCTAssertNil(GrowthGate.validateProposal(
-            tool: "style.note", args: styleArgs(), evidence: [12, 19], events: baseEvents
+            tool: "style_note", args: styleArgs(), evidence: [12, 19], events: baseEvents
         ))
         // 同一 seq 重复两次不算两条
         XCTAssertNotNil(GrowthGate.validateProposal(
-            tool: "style.note", args: styleArgs(), evidence: [12, 12], events: baseEvents
+            tool: "style_note", args: styleArgs(), evidence: [12, 12], events: baseEvents
         ))
     }
 
     func testStyleNoteExplicitNeedsOnlyOneEvidence() {
         XCTAssertNil(GrowthGate.validateProposal(
-            tool: "style.note", args: styleArgs(conf: "explicit"), evidence: [12], events: baseEvents
+            tool: "style_note", args: styleArgs(conf: "explicit"), evidence: [12], events: baseEvents
         ))
         // 非法 conf 值
         XCTAssertNotNil(GrowthGate.validateProposal(
-            tool: "style.note", args: styleArgs(conf: "auto"), evidence: [12, 19], events: baseEvents
+            tool: "style_note", args: styleArgs(conf: "auto"), evidence: [12, 19], events: baseEvents
         ))
         // 写死的辅助读取
         XCTAssertEqual(GrowthGate.styleConf(args: styleArgs()), "observed")
@@ -117,7 +117,7 @@ final class GrowthGateTests: XCTestCase {
         XCTAssertNil(GrowthGate.styleConf(args: styleArgs(conf: "auto")))
     }
 
-    // MARK: - 3. 提案校验：user_model.propose origin / 工具与参数
+    // MARK: - 3. 提案校验：user_model_propose origin / 工具与参数
 
     func testUserModelOriginParsing() {
         let args: (JSONValue?) -> JSONValue = { origin in
@@ -125,11 +125,11 @@ final class GrowthGateTests: XCTestCase {
             if let origin { object["origin"] = origin }
             return .object(object)
         }
-        XCTAssertNil(GrowthGate.validateProposal(tool: "user_model.propose", args: args(nil), evidence: [12], events: baseEvents))
-        XCTAssertNil(GrowthGate.validateProposal(tool: "user_model.propose", args: args(.string("user_said")), evidence: [12], events: baseEvents))
-        XCTAssertNil(GrowthGate.validateProposal(tool: "user_model.propose", args: args(.string("inference")), evidence: [12], events: baseEvents))
-        XCTAssertNotNil(GrowthGate.validateProposal(tool: "user_model.propose", args: args(.string("guess")), evidence: [12], events: baseEvents))
-        XCTAssertNotNil(GrowthGate.validateProposal(tool: "user_model.propose", args: args(.int(1)), evidence: [12], events: baseEvents))
+        XCTAssertNil(GrowthGate.validateProposal(tool: "user_model_propose", args: args(nil), evidence: [12], events: baseEvents))
+        XCTAssertNil(GrowthGate.validateProposal(tool: "user_model_propose", args: args(.string("user_said")), evidence: [12], events: baseEvents))
+        XCTAssertNil(GrowthGate.validateProposal(tool: "user_model_propose", args: args(.string("inference")), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "user_model_propose", args: args(.string("guess")), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "user_model_propose", args: args(.int(1)), evidence: [12], events: baseEvents))
         XCTAssertEqual(GrowthGate.userModelOrigin(args: args(nil)), "user_said")
         XCTAssertEqual(GrowthGate.userModelOrigin(args: args(.string("inference"))), "inference")
         XCTAssertNil(GrowthGate.userModelOrigin(args: args(.string("guess"))))
@@ -138,22 +138,22 @@ final class GrowthGateTests: XCTestCase {
     func testValidateProposalToolArgsAndEvidence() {
         let args = styleArgs(conf: "explicit")
         // 不是可提案的修订工具
-        XCTAssertNotNil(GrowthGate.validateProposal(tool: "growth.freeze", args: .object(["frozen": .bool(true)]), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "growth_freeze", args: .object(["frozen": .bool(true)]), evidence: [12], events: baseEvents))
         XCTAssertNotNil(GrowthGate.validateProposal(tool: "unknown.tool", args: args, evidence: [12], events: baseEvents))
         XCTAssertNotNil(GrowthGate.validateProposal(tool: "approve", args: args, evidence: [12], events: baseEvents))
         // args 非空对象
-        XCTAssertNotNil(GrowthGate.validateProposal(tool: "style.note", args: .object([:]), evidence: [12], events: baseEvents))
-        XCTAssertNotNil(GrowthGate.validateProposal(tool: "style.note", args: .string("bad"), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "style_note", args: .object([:]), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "style_note", args: .string("bad"), evidence: [12], events: baseEvents))
         // 证据门先于工具差异
-        XCTAssertEqual(GrowthGate.validateProposal(tool: "prospective.add", args: .object(["title": .string("x")]), evidence: [], events: baseEvents), .noEvidence)
-        XCTAssertEqual(GrowthGate.validateProposal(tool: "relationship.propose", args: .object(["name": .string("x")]), evidence: [999], events: baseEvents), .evidenceNotFound(999))
-        XCTAssertEqual(GrowthGate.validateProposal(tool: "procedural.learn", args: .object(["name": .string("x")]), evidence: [21], events: baseEvents), .evidenceIsOwnWords(21))
+        XCTAssertEqual(GrowthGate.validateProposal(tool: "prospective_add", args: .object(["title": .string("x")]), evidence: [], events: baseEvents), .noEvidence)
+        XCTAssertEqual(GrowthGate.validateProposal(tool: "relationship_propose", args: .object(["name": .string("x")]), evidence: [999], events: baseEvents), .evidenceNotFound(999))
+        XCTAssertEqual(GrowthGate.validateProposal(tool: "procedural_learn", args: .object(["name": .string("x")]), evidence: [21], events: baseEvents), .evidenceIsOwnWords(21))
         // 无 conf / origin 特判的工具：合法证据即过
-        XCTAssertNil(GrowthGate.validateProposal(tool: "procedural.learn", args: .object(["name": .string("x")]), evidence: [12], events: baseEvents))
-        XCTAssertNil(GrowthGate.validateProposal(tool: "prospective.add", args: .object(["title": .string("x")]), evidence: [12], events: baseEvents))
-        XCTAssertNil(GrowthGate.validateProposal(tool: "relationship.propose", args: .object(["name": .string("x")]), evidence: [12], events: baseEvents))
+        XCTAssertNil(GrowthGate.validateProposal(tool: "procedural_learn", args: .object(["name": .string("x")]), evidence: [12], events: baseEvents))
+        XCTAssertNil(GrowthGate.validateProposal(tool: "prospective_add", args: .object(["title": .string("x")]), evidence: [12], events: baseEvents))
+        XCTAssertNil(GrowthGate.validateProposal(tool: "relationship_propose", args: .object(["name": .string("x")]), evidence: [12], events: baseEvents))
         XCTAssertEqual(GrowthGate.proposalToolNames.count, 6)
-        XCTAssertFalse(GrowthGate.proposalToolNames.contains("growth.freeze"))
+        XCTAssertFalse(GrowthGate.proposalToolNames.contains("growth_freeze"))
         XCTAssertEqual(GrowthGate.revisionToolNames.count, 6)
     }
 
@@ -161,21 +161,21 @@ final class GrowthGateTests: XCTestCase {
 
     func testFreezeGateBlocksAllSixRevisionTools() {
         let thawed = [event(1, "2026-12-21T09:00:00.000+08:00", .system)]
-        XCTAssertNil(GrowthGate.freezeError(events: thawed, tool: "style.note", args: styleArgs(conf: "explicit")))
+        XCTAssertNil(GrowthGate.freezeError(events: thawed, tool: "style_note", args: styleArgs(conf: "explicit")))
 
         let frozen = thawed + [
-            growthEvent(2, "2026-12-21T09:10:00.000+08:00", op: "freeze", tool: "growth.freeze"),
+            growthEvent(2, "2026-12-21T09:10:00.000+08:00", op: "freeze", tool: "growth_freeze"),
         ]
-        for tool in ["style.note", "procedural.learn", "question.ask", "prospective.add", "relationship.propose", "user_model.propose"] {
+        for tool in ["style_note", "procedural_learn", "question_ask", "prospective_add", "relationship_propose", "user_model_propose"] {
             XCTAssertEqual(GrowthGate.freezeError(events: frozen, tool: tool, args: .object([:])), .frozen, tool)
         }
         // 解冻后恢复
         let unfrozen = frozen + [
-            growthEvent(3, "2026-12-21T09:20:00.000+08:00", op: "unfreeze", tool: "growth.freeze"),
+            growthEvent(3, "2026-12-21T09:20:00.000+08:00", op: "unfreeze", tool: "growth_freeze"),
         ]
-        XCTAssertNil(GrowthGate.freezeError(events: unfrozen, tool: "style.note", args: styleArgs(conf: "explicit")))
+        XCTAssertNil(GrowthGate.freezeError(events: unfrozen, tool: "style_note", args: styleArgs(conf: "explicit")))
         // 多个 freeze/unfreeze 以 seq 最大者为准（乱序输入）
-        XCTAssertNil(GrowthGate.freezeError(events: unfrozen.reversed(), tool: "style.note", args: styleArgs(conf: "explicit")))
+        XCTAssertNil(GrowthGate.freezeError(events: unfrozen.reversed(), tool: "style_note", args: styleArgs(conf: "explicit")))
     }
 
     // MARK: - 5. 自动修订周预算
@@ -187,29 +187,29 @@ final class GrowthGateTests: XCTestCase {
         let now = date("2026-12-24T12:00:00.000+08:00") // 同周周四
 
         let events = [
-            growthEvent(1, monday, op: "apply", tool: "style.note"),
-            growthEvent(2, tuesday, op: "apply", tool: "procedural.learn"),
+            growthEvent(1, monday, op: "apply", tool: "style_note"),
+            growthEvent(2, tuesday, op: "apply", tool: "procedural_learn"),
             // 不计：非 apply / 非自动修订 / 别的工具
-            growthEvent(3, tuesday, op: "propose", tool: "style.note"),
-            growthEvent(4, tuesday, op: "reject", tool: "style.note"),
-            growthEvent(5, tuesday, op: "apply", tool: "user_model.propose"),
-            growthEvent(6, tuesday, op: "apply", tool: "relationship.propose"),
-            growthEvent(7, tuesday, op: "freeze", tool: "growth.freeze"),
+            growthEvent(3, tuesday, op: "propose", tool: "style_note"),
+            growthEvent(4, tuesday, op: "reject", tool: "style_note"),
+            growthEvent(5, tuesday, op: "apply", tool: "user_model_propose"),
+            growthEvent(6, tuesday, op: "apply", tool: "relationship_propose"),
+            growthEvent(7, tuesday, op: "freeze", tool: "growth_freeze"),
         ]
         XCTAssertEqual(GrowthGate.autoRevisionUsedThisWeek(events: events, now: now, timeZone: tz), 2)
         XCTAssertFalse(GrowthGate.autoRevisionOverBudget(events: events, now: now, timeZone: tz))
 
-        let third = events + [growthEvent(8, wednesday, op: "apply", tool: "procedural.learn")]
+        let third = events + [growthEvent(8, wednesday, op: "apply", tool: "procedural_learn")]
         XCTAssertEqual(GrowthGate.autoRevisionUsedThisWeek(events: third, now: now, timeZone: tz), 3)
         XCTAssertTrue(GrowthGate.autoRevisionOverBudget(events: third, now: now, timeZone: tz))
 
         // 跨周一 00:00 重置（下一周周日 23:59 仍计入下一周；本周日为上一周）
         let boundary = [
-            growthEvent(10, "2026-12-27T23:59:59.000+08:00", op: "apply", tool: "style.note"),
-            growthEvent(11, "2026-12-28T00:00:00.000+08:00", op: "apply", tool: "style.note"),
-            growthEvent(12, "2026-12-28T09:00:00.000+08:00", op: "apply", tool: "procedural.learn"),
-            growthEvent(13, "2026-12-28T09:30:00.000+08:00", op: "apply", tool: "style.note"),
-            growthEvent(14, "2026-12-20T23:59:00.000+08:00", op: "apply", tool: "style.note"),
+            growthEvent(10, "2026-12-27T23:59:59.000+08:00", op: "apply", tool: "style_note"),
+            growthEvent(11, "2026-12-28T00:00:00.000+08:00", op: "apply", tool: "style_note"),
+            growthEvent(12, "2026-12-28T09:00:00.000+08:00", op: "apply", tool: "procedural_learn"),
+            growthEvent(13, "2026-12-28T09:30:00.000+08:00", op: "apply", tool: "style_note"),
+            growthEvent(14, "2026-12-20T23:59:00.000+08:00", op: "apply", tool: "style_note"),
         ]
         XCTAssertEqual(GrowthGate.autoRevisionUsedThisWeek(events: boundary, now: now, timeZone: tz), 1)
         let nextWeek = date("2026-12-31T12:00:00.000+08:00")
@@ -218,7 +218,7 @@ final class GrowthGateTests: XCTestCase {
         // 无法解析 ts 的 growth 行忽略
         let bad = [
             LedgerEvent(seq: 20, ts: "nope", type: .growth, source: .assistant,
-                        payload: GrowthPayload(op: "apply", tool: "style.note").json),
+                        payload: GrowthPayload(op: "apply", tool: "style_note").json),
         ]
         XCTAssertEqual(GrowthGate.autoRevisionUsedThisWeek(events: bad, now: now, timeZone: tz), 0)
     }

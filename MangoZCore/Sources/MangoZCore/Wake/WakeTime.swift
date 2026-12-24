@@ -1,6 +1,6 @@
 import Foundation
 
-/// `wake.schedule` 的时间入参解析（P4 §6）：`after` 支持 `30m` / `2h` / `90s`（5 s–24 h，最小 1 min 生效）；
+/// `wake_schedule` 的时间入参解析（P4 §6）：`after` 支持 `30m` / `2h` / `90s`（5 s–24 h，最小 1 min 生效）；
 /// `at` 支持 ISO8601 或本地 `HH:MM`（下一次到来的该时刻）。
 public enum WakeTime {
     /// 解析 `after` 文本为秒；不合法 / 超范围返回 nil。

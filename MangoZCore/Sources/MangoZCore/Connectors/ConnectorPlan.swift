@@ -3,7 +3,7 @@ import CryptoKit
 
 /// P7.2 连接器计划纯函数：动态 effect / scope 检查 / 幂等键 / preview / 读回断言。
 public enum ConnectorPlan {
-    /// manifest 工具档位（未知工具 → nil）；`connector.call` 静态上限 `.external`，
+    /// manifest 工具档位（未知工具 → nil）；`connector_call` 静态上限 `.external`，
     /// 实际取「manifest 档位与静态上限的较严者」：read 仍 read、external 仍 external、irreversible 仍不可逆。
     public static func resolveEffect(manifest: ConnectorManifest, tool: String) -> Effect? {
         manifest.tool(tool)?.effect

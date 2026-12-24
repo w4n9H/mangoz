@@ -48,8 +48,8 @@ final class ToolPayloadTests: XCTestCase {
         XCTAssertEqual(ToolResultPayload(json: json), payload)
 
         let error = ToolResultPayload(
-            callID: "call_4", tool: "web.fetch", status: .error,
-            content: "读不出正文", summary: "web.fetch 失败", durationMS: 10,
+            callID: "call_4", tool: "web_fetch", status: .error,
+            content: "读不出正文", summary: "web_fetch 失败", durationMS: 10,
             errorKind: .toolFailed, message: "这个链接读不出正文"
         )
         XCTAssertEqual(error.json["error_kind"]?.stringValue, "tool_failed")

@@ -183,9 +183,10 @@ public enum ToolFeed {
     }
 
     static func title(
-        tool: String, args: JSONValue, summary rawSummary: String, message rawMessage: String?,
+        tool rawTool: String, args: JSONValue, summary rawSummary: String, message rawMessage: String?,
         status: ToolResultStatus, meta: JSONValue?, receiptID: String? = nil
     ) -> String {
+        let tool = ToolNames.canonical(rawTool)
         let summary = rawSummary.trimmingCharacters(in: .whitespacesAndNewlines)
         let message = rawMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // 出卡 / 拒绝 / 失败时没有正常摘要：优先用 summary（卡标题）或 message 一句话
@@ -196,42 +197,42 @@ public enum ToolFeed {
         // P6 §9.6：修订 / 技能工具的失败 / 冻结拦截行用 message（琥珀）
         if status == .error || status == .denied || status == .timeout, !message.isEmpty {
             switch tool {
-            case "style.note", "procedural.learn", "question.ask", "prospective.add",
-                 "relationship.propose", "user_model.propose", "growth.freeze", "skill.load":
+            case "style_note", "procedural_learn", "question_ask", "prospective_add",
+                 "relationship_propose", "user_model_propose", "growth_freeze", "skill_load":
                 return message
             default:
                 break
             }
         }
         switch tool {
-        case "style.note":
+        case "style_note":
             let trait = args.string("trait", default: args.string("note"))
             if !trait.isEmpty { return "记下默契：\(trait)" }
             return summary.isEmpty ? "记下默契" : summary
-        case "procedural.learn":
+        case "procedural_learn":
             let name = args.string("name")
             if !name.isEmpty { return "学到一个做法：\(name)" }
             return summary.isEmpty ? "学到一个做法" : summary
-        case "question.ask":
+        case "question_ask":
             if !summary.isEmpty { return summary }
             let question = args.string("question")
             return question.isEmpty ? tool : question
-        case "prospective.add":
+        case "prospective_add":
             let title = args.string("title")
             if !title.isEmpty { return "记住承诺：\(title)" }
             return summary.isEmpty ? "记住承诺" : summary
-        case "relationship.propose":
+        case "relationship_propose":
             let name = args.string("name")
             if !name.isEmpty { return "记住关系：\(name)" }
             return summary.isEmpty ? "记住关系" : summary
-        case "user_model.propose":
+        case "user_model_propose":
             let topic = args.string("topic")
             if !topic.isEmpty { return "记下关于你：\(topic)" }
             return summary.isEmpty ? "记下关于你" : summary
-        case "growth.freeze":
+        case "growth_freeze":
             if !summary.isEmpty { return summary }
             return args.bool("frozen") ? "冻结成长" : "解冻成长"
-        case "skill.load":
+        case "skill_load":
             let name = args.string("name")
             if !name.isEmpty { return "读了技能 \(name)" }
             return summary.isEmpty ? "读了技能" : summary
@@ -254,12 +255,12 @@ public enum ToolFeed {
         case "trash":
             let path = args.string("path")
             return joined("扔了 \(path)", summary.isEmpty ? nil : summary)
-        case "shell.run":
+        case "shell_run":
             let command = args.string("command")
             let stamp = summary == "exit 0" ? "" : summary
             return joined("跑了 \(command)", stamp.isEmpty ? nil : stamp)
         case "job":
-            // P7.6 合并后的后台任务工具（旧账本里的 job.start / job.status / job.cancel 仍走下面的分支）
+            // P7.6 合并后的后台任务工具（旧账本里的 job_start / job_status / job_cancel 仍走下面的分支）
             switch args.string("action") {
             case "start":
                 if !summary.isEmpty { return summary }
@@ -272,15 +273,15 @@ public enum ToolFeed {
                 if !summary.isEmpty { return summary }
                 return message.isEmpty ? "查了后台任务" : message
             }
-        case "job.start":
+        case "job_start":
             if !summary.isEmpty { return summary }
             let command = args.string("command")
             return command.isEmpty ? "起了后台任务" : "起了后台任务 · \(command)"
-        case "job.status", "job.cancel", "web.fetch", "ask",
-             "ledger.read", "narrative.recall", "narrative.project", "narrative.read", "pointer":
+        case "job_status", "job_cancel", "web_fetch", "ask",
+             "ledger_read", "narrative_recall", "narrative_project", "narrative_read", "pointer":
             if !summary.isEmpty { return summary }
             return message.isEmpty ? tool : message
-        case "web.search":
+        case "web_search":
             let query = args.string("query")
             return joined("搜了 \(query)", summary.isEmpty ? nil : summary)
         case "generate_image":
@@ -289,9 +290,9 @@ public enum ToolFeed {
             let height = meta?["height"]?.intValue.map(String.init) ?? ""
             if !width.isEmpty, !height.isEmpty { return "画好一张图 · \(width)×\(height)" }
             return "画好一张图"
-        case "connector.list":
+        case "connector_list":
             return "看了连接器"
-        case "connector.call":
+        case "connector_call":
             if status == .error || status == .denied || status == .timeout {
                 return message.isEmpty ? "连接器：调用失败" : "连接器：\(message)"
             }
@@ -310,7 +311,7 @@ public enum ToolFeed {
             case "mail": return "查了邮件"
             default: return summary.isEmpty ? "用了连接器" : summary
             }
-        case "connector.subscribe":
+        case "connector_subscribe":
             let connector = args.string("connector")
             let eventID = args.string("event")
             if let manifest = ConnectorManifests.manifest(id: connector),

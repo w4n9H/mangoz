@@ -156,7 +156,7 @@ final class CommitmentBoardTests: XCTestCase {
         XCTAssertEqual(cards["p_1"]?.sourceLabel, "来源 seq 1")
         XCTAssertEqual(cards["p_1"]?.createdSeq, 1)
         XCTAssertEqual(cards["p_1"]?.createdDay, "12-21")
-        XCTAssertEqual(cards["p_2"]?.sourceSeq, 10, "wake.schedule 新建的前瞻用 origin_seq 溯源")
+        XCTAssertEqual(cards["p_2"]?.sourceSeq, 10, "wake_schedule 新建的前瞻用 origin_seq 溯源")
         XCTAssertEqual(cards["p_2"]?.sourceLabel, "来源 seq 10")
         XCTAssertEqual(cards["p_2"]?.createdSeq, 2)
         XCTAssertEqual(cards["p_2"]?.createdDay, "12-20")

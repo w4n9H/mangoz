@@ -137,7 +137,7 @@ final class GrowthActionsTests: XCTestCase {
     private func seedAutoApplies(_ count: Int) async throws {
         for index in 0..<count {
             let event = try await writer.appendGrowth(
-                op: "apply", tool: "style.note", proposalID: "gp_seed\(index)",
+                op: "apply", tool: "style_note", proposalID: "gp_seed\(index)",
                 args: styleArgs(), evidence: [2], source: .assistant
             )
             try projector.apply(event)
@@ -159,7 +159,7 @@ final class GrowthActionsTests: XCTestCase {
 
     private func freezeDirect() async throws {
         let event = try await writer.appendGrowth(
-            op: "freeze", tool: "growth.freeze",
+            op: "freeze", tool: "growth_freeze",
             args: .object(["frozen": .bool(true)]), source: .user
         )
         try projector.apply(event)
@@ -186,7 +186,7 @@ final class GrowthActionsTests: XCTestCase {
         try await seedUsers()
 
         let result = try await actions.recordAuto(
-            tool: "style.note", args: styleArgs(), evidence: [2]
+            tool: "style_note", args: styleArgs(), evidence: [2]
         )
         XCTAssertTrue(result.proposalID.hasPrefix("gp_"))
         XCTAssertEqual(result.status, "accepted")
@@ -197,7 +197,7 @@ final class GrowthActionsTests: XCTestCase {
         XCTAssertEqual(logged.count, 2)
         XCTAssertEqual(logged.map { $0.payload.op }, ["propose", "apply"])
         for item in logged {
-            XCTAssertEqual(item.payload.tool, "style.note")
+            XCTAssertEqual(item.payload.tool, "style_note")
             XCTAssertEqual(item.payload.proposalID, result.proposalID)
             XCTAssertEqual(item.payload.evidence, [2])
             XCTAssertEqual(item.event.source, .assistant)
@@ -211,12 +211,12 @@ final class GrowthActionsTests: XCTestCase {
         try await seedUsers()
         // 默认 observed 且只有 1 条 user seq 证据 → 拒（零写入）
         await assertThrows(.invalidProposal(.invalidArgs("单次对话不生效：再观察一次，或等你明说"))) {
-            try await actions.recordAuto(tool: "style.note", args: self.styleArgs(conf: "observed"), evidence: [2])
+            try await actions.recordAuto(tool: "style_note", args: self.styleArgs(conf: "observed"), evidence: [2])
         }
         XCTAssertTrue(try growthEvents().isEmpty)
         // 两条 user 证据 → 生效
         let ok = try await actions.recordAuto(
-            tool: "style.note", args: styleArgs(conf: "observed"), evidence: [2, 3]
+            tool: "style_note", args: styleArgs(conf: "observed"), evidence: [2, 3]
         )
         XCTAssertTrue(ok.applied)
         XCTAssertEqual(ok.events.count, 2)
@@ -224,14 +224,14 @@ final class GrowthActionsTests: XCTestCase {
 
     func testRecordAutoRejectsNonAutoToolAndBadEvidence() async throws {
         try await seedUsers()
-        await assertThrows(.invalidProposal(.invalidArgs("不是自动修订工具：user_model.propose"))) {
-            try await actions.recordAuto(tool: "user_model.propose", args: self.userModelArgs(), evidence: [2])
+        await assertThrows(.invalidProposal(.invalidArgs("不是自动修订工具：user_model_propose"))) {
+            try await actions.recordAuto(tool: "user_model_propose", args: self.userModelArgs(), evidence: [2])
         }
         await assertThrows(.invalidProposal(.noEvidence)) {
-            try await actions.recordAuto(tool: "style.note", args: self.styleArgs(), evidence: [])
+            try await actions.recordAuto(tool: "style_note", args: self.styleArgs(), evidence: [])
         }
         await assertThrows(.invalidProposal(.evidenceNotFound(999))) {
-            try await actions.recordAuto(tool: "style.note", args: self.styleArgs(), evidence: [999])
+            try await actions.recordAuto(tool: "style_note", args: self.styleArgs(), evidence: [999])
         }
         XCTAssertTrue(try growthEvents().isEmpty, "校验失败不留半截事件")
         XCTAssertEqual(try factCount(), 0)
@@ -241,7 +241,7 @@ final class GrowthActionsTests: XCTestCase {
         try await seedUsers()
         try await freezeDirect()
         await assertThrows(.frozen) {
-            try await actions.recordAuto(tool: "style.note", args: self.styleArgs(), evidence: [2])
+            try await actions.recordAuto(tool: "style_note", args: self.styleArgs(), evidence: [2])
         }
         XCTAssertEqual(try growthEvents().filter { GrowthPayload(json: $0.event.payload).op != "freeze" }.count, 0)
     }
@@ -251,14 +251,14 @@ final class GrowthActionsTests: XCTestCase {
         try await seedAutoApplies(3)
 
         await assertThrows(.budgetExhausted) {
-            try await actions.recordAuto(tool: "style.note", args: self.styleArgs(), evidence: [2])
+            try await actions.recordAuto(tool: "style_note", args: self.styleArgs(), evidence: [2])
         }
         let logged = try growthEvents()
         let ops = logged.map { $0.payload.op }
         XCTAssertEqual(ops, ["apply", "apply", "apply", "propose", "reject"])
         let propose = logged[3].payload
         let reject = logged[4].payload
-        XCTAssertEqual(propose.tool, "style.note")
+        XCTAssertEqual(propose.tool, "style_note")
         XCTAssertEqual(reject.proposalID, propose.proposalID)
         XCTAssertEqual(reject.reason, "budget")
         let stored = try XCTUnwrap(try projector.growthProposal(id: propose.proposalID))
@@ -279,11 +279,11 @@ final class GrowthActionsTests: XCTestCase {
             clock: clock, idGen: IDGen(turn: { ids.nextTurn() }, entity: { ids.nextEntity($0) }),
             timeZone: tz, usageMeter: meter
         )
-        let first = try await gated.recordAuto(tool: "style.note", args: styleArgs(), evidence: [2])
+        let first = try await gated.recordAuto(tool: "style_note", args: styleArgs(), evidence: [2])
         XCTAssertTrue(first.applied)
 
         await assertThrows(.budgetExhausted) {
-            try await gated.recordAuto(tool: "style.note", args: self.styleArgs(), evidence: [2])
+            try await gated.recordAuto(tool: "style_note", args: self.styleArgs(), evidence: [2])
         }
         let logged = try growthEvents()
         XCTAssertEqual(logged.map { $0.payload.op }, ["propose", "apply", "propose", "reject"])
@@ -296,7 +296,7 @@ final class GrowthActionsTests: XCTestCase {
     func testRecordConfirmedProposalOnlyWritesProposed() async throws {
         try await seedUsers()
         let result = try await actions.recordConfirmedProposal(
-            tool: "user_model.propose", args: userModelArgs(), evidence: [2], callSeq: 7
+            tool: "user_model_propose", args: userModelArgs(), evidence: [2], callSeq: 7
         )
         XCTAssertEqual(result.proposalID, "gp_7")
         XCTAssertEqual(result.status, "proposed")
@@ -309,20 +309,20 @@ final class GrowthActionsTests: XCTestCase {
 
     func testRecordConfirmedProposalRejectsBadToolAndFrozen() async throws {
         try await seedUsers()
-        await assertThrows(.invalidProposal(.invalidArgs("不是确认型修订工具：style.note"))) {
+        await assertThrows(.invalidProposal(.invalidArgs("不是确认型修订工具：style_note"))) {
             try await actions.recordConfirmedProposal(
-                tool: "style.note", args: self.styleArgs(), evidence: [2], callSeq: 7
+                tool: "style_note", args: self.styleArgs(), evidence: [2], callSeq: 7
             )
         }
         await assertThrows(.invalidProposal(.invalidArgs("origin 只能是 user_said 或 inference"))) {
             try await actions.recordConfirmedProposal(
-                tool: "user_model.propose", args: self.userModelArgs(origin: "guess"), evidence: [2], callSeq: 8
+                tool: "user_model_propose", args: self.userModelArgs(origin: "guess"), evidence: [2], callSeq: 8
             )
         }
         try await freezeDirect()
         await assertThrows(.frozen) {
             try await actions.recordConfirmedProposal(
-                tool: "user_model.propose", args: self.userModelArgs(), evidence: [2], callSeq: 9
+                tool: "user_model_propose", args: self.userModelArgs(), evidence: [2], callSeq: 9
             )
         }
         XCTAssertNil(try projector.growthProposal(id: "gp_9"))
@@ -333,7 +333,7 @@ final class GrowthActionsTests: XCTestCase {
     func testApplyConfirmedAppliesProposalOnce() async throws {
         try await seedUsers()
         _ = try await actions.recordConfirmedProposal(
-            tool: "user_model.propose", args: userModelArgs(), evidence: [2], callSeq: 7
+            tool: "user_model_propose", args: userModelArgs(), evidence: [2], callSeq: 7
         )
         let applied = try await actions.applyConfirmed(proposalID: "gp_7", callSeq: 7)
         XCTAssertEqual(applied.status, "accepted")
@@ -354,7 +354,7 @@ final class GrowthActionsTests: XCTestCase {
     func testApplyConfirmedFrozenRejects() async throws {
         try await seedUsers()
         _ = try await actions.recordConfirmedProposal(
-            tool: "user_model.propose", args: userModelArgs(), evidence: [2], callSeq: 7
+            tool: "user_model_propose", args: userModelArgs(), evidence: [2], callSeq: 7
         )
         try await freezeDirect()
         await assertThrows(.frozen) {
@@ -368,7 +368,7 @@ final class GrowthActionsTests: XCTestCase {
         try await seedUsers()
         try await seedAutoApplies(3)
         try await seedProposal(
-            id: "gp_auto", tool: "style.note", args: styleArgs(conf: "explicit"), evidence: [2]
+            id: "gp_auto", tool: "style_note", args: styleArgs(conf: "explicit"), evidence: [2]
         )
         await assertThrows(.budgetExhausted) {
             try await actions.applyConfirmed(proposalID: "gp_auto")
@@ -382,7 +382,7 @@ final class GrowthActionsTests: XCTestCase {
 
     func testRejectProposalMapsExpiredAndIsIdempotent() async throws {
         try await seedUsers()
-        try await seedProposal(id: "gp_7", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_7", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
         let expired = try await actions.rejectProposal(proposalID: "gp_7", reason: "expired")
         XCTAssertEqual(expired.status, "expired")
         XCTAssertFalse(expired.applied)
@@ -397,7 +397,7 @@ final class GrowthActionsTests: XCTestCase {
         XCTAssertTrue(again.events.isEmpty)
         XCTAssertEqual(try growthEvents().count, countBefore, "已决定不重复写")
 
-        try await seedProposal(id: "gp_8", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_8", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
         let rejected = try await actions.rejectProposal(proposalID: "gp_8", reason: "user_rejected")
         XCTAssertEqual(rejected.status, "rejected")
         XCTAssertEqual(try projector.growthProposal(id: "gp_8")?.status, "rejected")
@@ -411,7 +411,7 @@ final class GrowthActionsTests: XCTestCase {
 
     func testDecideAcceptAndReject() async throws {
         try await seedUsers()
-        try await seedProposal(id: "gp_7", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_7", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
         let accepted = try await actions.decide(proposalID: "gp_7", accept: true)
         XCTAssertEqual(accepted.status, "accepted")
         XCTAssertTrue(accepted.applied)
@@ -423,7 +423,7 @@ final class GrowthActionsTests: XCTestCase {
             try await actions.decide(proposalID: "gp_7", accept: false)
         }
 
-        try await seedProposal(id: "gp_8", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_8", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
         let rejected = try await actions.decide(proposalID: "gp_8", accept: false)
         XCTAssertEqual(rejected.status, "rejected")
         XCTAssertFalse(rejected.applied)
@@ -442,11 +442,11 @@ final class GrowthActionsTests: XCTestCase {
     func testDecideRefusesWhileOpenApprovalCard() async throws {
         try await seedUsers()
         _ = try await actions.recordConfirmedProposal(
-            tool: "user_model.propose", args: userModelArgs(), evidence: [2], callSeq: 7
+            tool: "user_model_propose", args: userModelArgs(), evidence: [2], callSeq: 7
         )
         let approval = try await writer.appendApproval(
             ApprovalPayload(
-                id: "ap_7", callID: "call_7", callSeq: 7, tool: "user_model.propose",
+                id: "ap_7", callID: "call_7", callSeq: 7, tool: "user_model_propose",
                 preview: ApprovalPreview(title: "记下关于你", lines: ["咖啡"], effect: "写一条事实", note: ""),
                 status: .requested, expiresAt: "2026-12-21T10:30:00.000+08:00"
             )
@@ -462,7 +462,7 @@ final class GrowthActionsTests: XCTestCase {
 
     func testDecideAcceptRespectsFreezeAndBudget() async throws {
         try await seedUsers()
-        try await seedProposal(id: "gp_auto", tool: "style.note", args: styleArgs(conf: "explicit"), evidence: [2])
+        try await seedProposal(id: "gp_auto", tool: "style_note", args: styleArgs(conf: "explicit"), evidence: [2])
         try await seedAutoApplies(3)
         await assertThrows(.budgetExhausted) {
             try await actions.decide(proposalID: "gp_auto", accept: true)
@@ -470,7 +470,7 @@ final class GrowthActionsTests: XCTestCase {
         XCTAssertEqual(try growthEvents().last?.payload.reason, "budget")
         XCTAssertEqual(try projector.growthProposal(id: "gp_auto")?.status, "rejected")
 
-        try await seedProposal(id: "gp_9", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_9", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
         try await freezeDirect()
         await assertThrows(.frozen) {
             try await actions.decide(proposalID: "gp_9", accept: true)
@@ -487,7 +487,7 @@ final class GrowthActionsTests: XCTestCase {
         var logged = try growthEvents()
         XCTAssertEqual(logged.count, 1)
         XCTAssertEqual(logged[0].payload.op, "freeze")
-        XCTAssertEqual(logged[0].payload.tool, "growth.freeze")
+        XCTAssertEqual(logged[0].payload.tool, "growth_freeze")
         XCTAssertEqual(logged[0].payload.args, .object(["frozen": .bool(true)]))
         XCTAssertEqual(logged[0].payload.reason, "用户冻结")
         XCTAssertTrue(RevisionState.isFrozen(events: try reader.readAll()))
@@ -510,7 +510,7 @@ final class GrowthActionsTests: XCTestCase {
 
     func testSweepExpiredSixDaysNoOpThenSevenDaysExpiresOnce() async throws {
         try await seedUsers()
-        try await seedProposal(id: "gp_7", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_7", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
 
         // 6 天 23 小时：未满 7 天
         clock.advance(6 * 86_400 + 23 * 3_600)
@@ -538,9 +538,9 @@ final class GrowthActionsTests: XCTestCase {
 
     func testSweepExpiredLeavesDecidedProposals() async throws {
         try await seedUsers()
-        try await seedProposal(id: "gp_a", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
-        try await seedProposal(id: "gp_r", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
-        try await seedProposal(id: "gp_o", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_a", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_r", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_o", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
         _ = try await actions.decide(proposalID: "gp_a", accept: true)
         _ = try await actions.decide(proposalID: "gp_r", accept: false)
 
@@ -555,7 +555,7 @@ final class GrowthActionsTests: XCTestCase {
 
     func testSweepExpiredExplicitNowOverridesClock() async throws {
         try await seedUsers()
-        try await seedProposal(id: "gp_7", tool: "user_model.propose", args: userModelArgs(), evidence: [2])
+        try await seedProposal(id: "gp_7", tool: "user_model_propose", args: userModelArgs(), evidence: [2])
         let later = fixedDate.addingTimeInterval(7 * 86_400)
         let early = try await actions.sweepExpired(now: fixedDate)
         XCTAssertTrue(early.isEmpty)

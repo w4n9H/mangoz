@@ -167,6 +167,6 @@ final class JobToolsTests: XCTestCase {
         )
         XCTAssertEqual(status.status, .ok)
         XCTAssertTrue(status.content.contains("job-ok"), status.content)
-        XCTAssertTrue(status.modelContent.contains("<untrusted source=\"job.status\">"), status.modelContent)
+        XCTAssertTrue(status.modelContent.contains("<untrusted source=\"job_status\">"), status.modelContent)
     }
 }

@@ -538,7 +538,7 @@ struct SettingsLayerView: View {
                 Text(
                     model.deepSeekKeyConfigured
                         ? "已配 · 联网工具可用"
-                        : "未配 · 不会把 web.search / web.fetch 给\(model.selfProfile.pronoun)"
+                        : "未配 · 不会把 web_search / web_fetch 给\(model.selfProfile.pronoun)"
                 )
                 .font(ZTheme.mono(8.5, .medium))
                 .foregroundStyle(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)

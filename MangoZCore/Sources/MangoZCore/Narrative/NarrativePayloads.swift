@@ -179,7 +179,7 @@ public struct GrowthPayload: Equatable, Sendable {
 
     public init(json: JSONValue) {
         op = json.string("op")
-        tool = json.string("tool")
+        tool = ToolNames.canonical(json.string("tool"))
         proposalID = json.string("proposal_id")
         args = json["args"] ?? .object([:])
         evidence = json.int64Array("evidence")

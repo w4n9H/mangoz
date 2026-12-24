@@ -482,7 +482,7 @@ final class ToolLoopTests: XCTestCase {
                     text: "", finishReason: "tool_calls", usage: TokenUsage(prompt: 1, completion: 1),
                     toolCalls: [
                         Self.toolCall("c1", "read", .object(["path": .string("big.txt")])),
-                        Self.toolCall("c2", "shell.run", .object([
+                        Self.toolCall("c2", "shell_run", .object([
                             "command": .string("echo hi"), "cwd": .string(workPath),
                         ])),
                     ]
@@ -637,7 +637,7 @@ final class ToolLoopTests: XCTestCase {
         let systemOff = plain.requests[0].messages[0].content
         XCTAssertTrue(systemOff.contains("# 工具约定"))
         XCTAssertTrue(systemOff.contains("200 步"))
-        XCTAssertFalse(systemOff.contains("web.search"))
+        XCTAssertFalse(systemOff.contains("web_search"))
         XCTAssertEqual(off.ctxHash.isEmpty, false)
         let store = SnapshotStore(directory: AppPaths.snapshotsDirectory(root: base))
         let docOff = try XCTUnwrap(try store.read(hash: off.ctxHash))
@@ -651,8 +651,8 @@ final class ToolLoopTests: XCTestCase {
         let digestOn = ToolRegistry.digest(webEnabled: true, workspaceRoots: roots)
         XCTAssertEqual(keyed.requests[0].tools.count, 23, "用户回合带常驻 15 + 按需 8（连接器 2 + 修订 6）")
         let systemOn = keyed.requests[0].messages[0].content
-        XCTAssertTrue(systemOn.contains("web.search"))
-        XCTAssertTrue(systemOn.contains("web.fetch"))
+        XCTAssertTrue(systemOn.contains("web_search"))
+        XCTAssertTrue(systemOn.contains("web_fetch"))
         let docOn = try XCTUnwrap(try store.read(hash: on.ctxHash))
         XCTAssertEqual(docOn.toolsDigest, digestOn)
         XCTAssertNotEqual(digestOn, digestOff)

@@ -11,19 +11,19 @@
 必须同时成立：
 1. **七条路，没有第八条**：`user_message` / `connector_event` / `prospective_due` / `self_scheduled` / `heartbeat` / `day_rhythm·morning` / `day_rhythm·night` 之外，没有任何叫醒她的入口；`WakePath.allCases == 7`，调度器的触发分派是穷举 `switch`，不设 `default` 兜底 `[W §00]`。
 2. **醒 ≠ 开口**：醒来先过三道门（有事吗 / 能说吗 / 说得出处吗），三门是「与」；任何一门没过 = 沉默，只在侧账留一行，主账本不写 `wake` / `assistant_message`；只有全过才写 `assistant_message(kind: "proactive" | "brief")` `[W §03]`。
-3. **自定唤醒必须有主**：`wake.schedule` 必须挂在一条未完成的前瞻上——引用已有 open `prospective_id`（用户回合里也可顺手新建一条、同时写 `prospect(add)`，绑定当前 `user_message` seq），醒来回合里只允许指向同一 `prospective_id`、**不能新建**；无主 / 前瞻已关闭 → 工具错误拒绝；同日 ≤ 5 次、单目标 ≤ 3 次、退避 1× → 3× → 6×；第 6 次不直接受理，转审批确认卡等用户批准 `[W §02][W §04]`。
+3. **自定唤醒必须有主**：`wake_schedule` 必须挂在一条未完成的前瞻上——引用已有 open `prospective_id`（用户回合里也可顺手新建一条、同时写 `prospect(add)`，绑定当前 `user_message` seq），醒来回合里只允许指向同一 `prospective_id`、**不能新建**；无主 / 前瞻已关闭 → 工具错误拒绝；同日 ≤ 5 次、单目标 ≤ 3 次、退避 1× → 3× → 6×；第 6 次不直接受理，转审批确认卡等用户批准 `[W §02][W §04]`。
 4. **静默时段只看不说**：23:30–08:00 不写任何主动 `assistant_message`；到期前瞻的紧急提醒可走例外通道，最多 1 条、排到 08:00 后；合盖错过的到期前瞻必须补、错过的自定唤醒只追一次（先看 `expire_at`）、错过的心跳不补只做一次合并巡查 `[W §04][W §05]`。
 5. **主账只记后果**：每次醒来在侧账 `~/.mangoz/ledger/ticks.jsonl` 记一行（可丢、可轮转 7 天）；主账本只在有后果时写（`wake(schedule|fire|done|expired|result)` / `decision` / 工具 / `assistant_message` / `prospect`），沉默唤醒不写主账 `[W §05]`。
 6. **模拟时钟走 24h 门禁**：纯静默日 08:00–23:00 每 30 分钟一格 → 心跳侧账 31 行；主账主动开口 ≤ 3 条/天；静默时段 0 条主动开口；合法自定唤醒在 23:20 醒来一次；无主自唤醒被拒；第 6 次自定唤醒出审批卡 `[P0 §4 P4]`。
-7. **工具与投影**：`wake.schedule` 从 `planned("P4")` 点亮为 `enabled`（可调工具固定 17 项 / 配了 DeepSeek 后 19 项；常驻 20 项不变，`approve` 仍只是机制）；`wake` / `decision` 两事件类开始写入；投影升 **schema v4** 新增 `wakes` 表；删库重建 / 旧 v3 库迁移后逐表相等（GoldenTests）。
-8. **醒来只读**：所有非 `user_message` 的醒来回合只允许 `read` 档工具与 `wake.schedule`（只写「下一次何时醒」，不写工作区）；`write` / `external` / `irreversible` 一律在醒来回合拒绝（要动手必须等你回话或走审批卡）。
+7. **工具与投影**：`wake_schedule` 从 `planned("P4")` 点亮为 `enabled`（可调工具固定 17 项 / 配了 DeepSeek 后 19 项；常驻 20 项不变，`approve` 仍只是机制）；`wake` / `decision` 两事件类开始写入；投影升 **schema v4** 新增 `wakes` 表；删库重建 / 旧 v3 库迁移后逐表相等（GoldenTests）。
+8. **醒来只读**：所有非 `user_message` 的醒来回合只允许 `read` 档工具与 `wake_schedule`（只写「下一次何时醒」，不写工作区）；`write` / `external` / `irreversible` 一律在醒来回合拒绝（要动手必须等你回话或走审批卡）。
 9. **不乱说话**：主动开口必须带出处（`grounding.evidence_seqs` 非空且每条 seq 可在账本查到，来自本轮检查结果或已有账本）；无出处 / 含糊「好像在跑」→ 不过门 3，降级为沉默（侧账记原因），绝不写 `assistant_message`。
 
 ## 2. 范围
 
 **做**：
 - `MangoZCore`：`Wake/` 新增 `WakeTypes`（七路枚举 / 常量 / 触发与候选结构）、`WakeGate`（三道门纯函数）、`WakeSchedule`（时刻、静默时段、心跳格、退避与到期纯计算）、`TickLedger`（`ticks.jsonl` 侧账追加 / 轮转 / 容错）、`WakePayloads`（`wake` / `decision` 宽松编解码）、`WakeScheduler`（actor：boot 重建 / 触发合并 / 门禁 / 调起醒来回合 / 收尾）。
-- `WakeScheduler` 接七路：`wake.schedule` 工具执行体（含用户回合里新建前瞻 `prospect(add)` 的入口）；`prospective_due` 到期扫描；`heartbeat` 心跳巡查（可退避）；`day_rhythm·morning` 清晨简报；`day_rhythm·night` 接管 `NightlyOrganizer` 触发；`connector_event` 留标准注入入口（P4 用测试事件覆盖，真连接器 P7 接）；`user_message` 仍走现有 `AgentRuntime.send`，只做抢占 / 重置退避。
+- `WakeScheduler` 接七路：`wake_schedule` 工具执行体（含用户回合里新建前瞻 `prospect(add)` 的入口）；`prospective_due` 到期扫描；`heartbeat` 心跳巡查（可退避）；`day_rhythm·morning` 清晨简报；`day_rhythm·night` 接管 `NightlyOrganizer` 触发；`connector_event` 留标准注入入口（P4 用测试事件覆盖，真连接器 P7 接）；`user_message` 仍走现有 `AgentRuntime.send`，只做抢占 / 重置退避。
 - `AgentRuntime`：新增 `runWake` 醒来回合入口（不写 `user_message`；每轮层注入「你为什么醒 / 要检查什么 / 只读约束 / 开口规则」；支持 `speak` 与 `quiet` 两种出口；写 `wake` / 工具 / `assistant_message(kind)` / `grounding`）。
 - 投影：schema **v4** 新增 `wakes`（当前武装 / 已触发 / 完成 / 过期 / 取消）表；`Projector` 折 `wake` / `decision`；`EventSource` 追加 `self_scheduled` / `prospective_due` 两值（旧 9 值不变、旧行照常解码）；旧 v3 库迁移只 `CREATE TABLE wakes`。
 - 预算：`UsageMeter` 增加 `self_wake`（5/天）、`proactive_speak`（3/天）、`morning_brief`（1/天）、`urgent_reminder`（1/天）四项策略；启动时由 `AppSession` 从当日账本回填已用，重启不重置。
@@ -33,11 +33,11 @@
 **不做**（明确划界）：
 - **真连接器**（日历 / 邮件 / 文件监控适配器）→ P7；P4 只把 `connector_event` 路径、优先级、去重与注入接口备好，用测试事件验证。
 - **「今天」可取消列表 UI / 折叠事流 / 承诺卡** → P5（P4 只落 `wakes` 投影与 `cancel` 能力；P5.7 已接叙事层「今天」折叠事流与承诺卡展示，承诺收口 / 改期写 `wake(cancel)`）。
-- **7 个修订工具 / 提案预算 / 漂移探针** → P6（夜间整理仍只产 P2 已定的提案；`style.note` 等不因 P4 提前启用；设计已落盘 `docs/P6-functional-design.md` §5–§7）。
+- **7 个修订工具 / 提案预算 / 漂移探针** → P6（夜间整理仍只产 P2 已定的提案；`style_note` 等不因 P4 提前启用；设计已落盘 `docs/P6-functional-design.md` §5–§7）。
 - **系统通知 / 菜单栏角标 / 声音 / 点击气泡跳到对应行** → 不属 P4；主动消息只进 M / S（打开才看见）。
 - **专注模式 / 日历自动联动 / 自定义作息时间设置窗** → raw v0.3 以后；P4 固定默认值（心跳 08:00–23:00 / 30 min、静默 23:30–08:00、开口预算 3/天）。**P6 增量（`docs/P6-functional-design.md` §4.5 / Q13）**：onboarding 关系初始偏好（静默起止、主动档位 安静 1 / 适度 3 / 积极 5 次/天，默认仍 = P4 常量）经 `RelationPreferences` 进 `WakeSchedule` / `WakeGate` / `WakeScheduler`；未做 onboarding 的旧数据逐例保持 P4 行为，心跳与清晨固定节律时刻不变。
-- 巡检网页轮询、后台常驻进程（App 关闭期间不工作；重开补账按 §6）；`wake.schedule` 跨设备；`connector_event` 真推送。
-- 不做「自己调用 `wake.schedule` 把间隔设得更短」的绕过：退避与每日次数是服务端式硬约束，工具调用与定时器都过同一 `WakeGate` / `WakeLimits`。
+- 巡检网页轮询、后台常驻进程（App 关闭期间不工作；重开补账按 §6）；`wake_schedule` 跨设备；`connector_event` 真推送。
+- 不做「自己调用 `wake_schedule` 把间隔设得更短」的绕过：退避与每日次数是服务端式硬约束，工具调用与定时器都过同一 `WakeGate` / `WakeLimits`。
 
 ## 3. 工程骨架（增量）
 
@@ -59,12 +59,12 @@ MangoZCore/
     Runtime/AgentRuntime.swift        + runWake(_:)（不写 user_message；只读工具白名单；speak / quiet 出口；
                                        门 3 校验 evidence_seqs）
     Runtime/ContextAssembler.swift    build 增 wake: WakeInjection?，文本并入每轮层 `current`（稳定层 / 七块名不变）
-    Tools/ToolRegistry.swift          wake.schedule planned("P4") → enabled；schema P4 定稿（prospective_id? / title? /
+    Tools/ToolRegistry.swift          wake_schedule planned("P4") → enabled；schema P4 定稿（prospective_id? / title? /
                                       because / check / after / at / …）；conventions 补 P4 唤醒硬约束；
                                       可调 17 项（无 DeepSeek key）/ 19 项（有 key）
     Tools/UsageMeter.swift            + self_wake / proactive_speak / morning_brief / urgent_reminder 策略 +
                                       hydrate(kind:used:at:)（启动回填，重启不重置）
-    Tools/ApprovalCenter.swift        复用卡协议：第 6 次自定唤醒出一张 tool="wake.schedule" 的确认卡
+    Tools/ApprovalCenter.swift        复用卡协议：第 6 次自定唤醒出一张 tool="wake_schedule" 的确认卡
     Runtime/AppSession.swift          boot：开库追平后创建 WakeScheduler，注入 clock / meter / runtime
     Narrative/NightlySchedule.swift   保持纯函数；P4 起由 WakeScheduler.day_rhythm·night 调用（App 不再直接调）
   Tests/MangoZCoreTests/
@@ -89,7 +89,7 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 | 1 | `user_message` | 你，随时；直接打断其他等待 | `user` | P0 | 现有 `AgentRuntime.send` 正常一问一答 | **直接开口**（用户主动，不过门 1/2；只守出处纪律） | `user_message` → 现有链路；不写 `wake` |
 | 2 | `connector_event` | 连接器 / 系统（P7 接真适配器，P4 注入接口 + 测试事件） | `connector` | P1 | 先判相关度；不相关记一行走人；相关则检查并决定说不说 | 看门后决定 | `wake(fire)`（如进入检查 / 开口）+ 工具 + `assistant_message` |
 | 3 | `prospective_due` | 系统：未完成前瞻 `due_at <= now` | `prospective_due`（新增枚举值） | P1 | 把到期的事摆出来（`check`），确认该不该提醒 | 看门后决定 | `wake(fire)` + `prospect(remind)`（开口时）+ `assistant_message` 或 `decision` |
-| 4 | `self_scheduled` | 她自己 `wake.schedule` 定的时间到了 | `self_scheduled`（新增枚举值） | P2 | 带 `origin_seq`（schedule seq）醒来，执行 `check`，有结果说 / 没结果改期或放弃 | 看门后决定 | `wake(fire)` + 工具 +（`assistant_message` / `wake(result)` / `wake(expired)` / 再 `wake(schedule)`） |
+| 4 | `self_scheduled` | 她自己 `wake_schedule` 定的时间到了 | `self_scheduled`（新增枚举值） | P2 | 带 `origin_seq`（schedule seq）醒来，执行 `check`，有结果说 / 没结果改期或放弃 | 看门后决定 | `wake(fire)` + 工具 +（`assistant_message` / `wake(result)` / `wake(expired)` / 再 `wake(schedule)`） |
 | 5 | `heartbeat` | 系统：08:00–23:00 每 30 分钟（31 格） | `heartbeat` | P3 | 轻巡查：到期前瞻 / 漏掉的事件 / 说好今天问的；多数静默 | 看门后决定 · 多数静默 | 仅真有后果时写（`wake(fire)` + 开口 / 工具） |
 | 6 | `day_rhythm·morning` | 系统：08:00（跟作息；P4 固定） | `rhythm` | 节律 | 汇总今天：到期承诺、昨夜提案、待你确认的卡；有事才给、每天最多一份 | 看门后决定 · 有事才给 | `assistant_message(kind:"brief")` 或 `decision` / 无 |
 | 7 | `day_rhythm·night` | 系统：23:30 | `nightly`（`nightly` 事件沿用 `.nightly`） | 节律 | 跑 `NightlyOrganizer`（六步，幂等）；不打扰你 | **不开口** | 现有 `episode` / `growth` / `prospect(expire)` / `nightly` 等（不新增 `wake` 行） |
@@ -97,8 +97,8 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 - **优先级 = 抢占顺序**：`user_message` P0 最高：你发消息时，任何正在等待或排队的调度唤醒都让位；已在跑的醒来回合（只读检查）若尚未写主账后果则取消并保留触发（下次 tick 重评），已写 `wake(fire)` 的只做收尾；处理完你再说 `[W §00]`。同一时刻多个触发合并为**一次醒来**：按优先级取主触发，其余作为同一回合的候选清单（例如 08:00 心跳格与清晨简报合并成清晨一次）。
 - **起点与 23:30**：08:00 是清醒起点；23:00 最后一次心跳；23:30 静默起点兼夜间整理；23:30–08:00 之间任何到期 / 自定唤醒只允许只读检查且不开口（§5 门 2）。
 - **08:00 合并规则**：`heartbeat` 的 08:00 格与 `day_rhythm·morning` 同一刻 → 只醒一次，按清晨简报路径跑（心跳格不另记一行、不另调模型）；若当天清晨无事，仍算该格一次心跳、侧账记 `day_rhythm_morning / noop`。因此纯静默日侧账仍有 08:00–23:00 共 **31** 个格行（08:00 那行路径是清晨，其余 30 行 heartbeat）+ 23:30 夜间 1 行；午前至 23:00 合计 31 个清醒时段格，口径写进测试断言名以免歧义。
-- **connector 的 P4 边界**：只定义 `ConnectorEvent { id, kind, title, summary, payload, at, evidenceSeqs }` 与 `WakeScheduler.enqueueConnectorEvent(_:)`（P7 适配器调用）；P4 没有 `connector.*` 工具、不联网轮询、不注册连接器。去重键 = 连接器事件 `id`。
-- **user_message 不与主动预算冲突**：你发起的对话回复不消耗 `proactive_speak` 3 次/天，也不受静默时段 / 刚聊过 1h 限制（你说话时她当然能回）；但它会重置心跳退避、并让普通主动开口（心跳 / 清晨 / 周记等）在 1h 冷却内保持沉默；**用户或她约好的定时事（`wake.schedule` 自醒 / 到期前瞻承诺）例外，到点就开口、不被「刚聊过 1h」挡住**（静默时段 / userBusy / 每日主动预算仍照常判）。
+- **connector 的 P4 边界**：只定义 `ConnectorEvent { id, kind, title, summary, payload, at, evidenceSeqs }` 与 `WakeScheduler.enqueueConnectorEvent(_:)`（P7 适配器调用）；P4 没有 `connector_*` 工具、不联网轮询、不注册连接器。去重键 = 连接器事件 `id`。
+- **user_message 不与主动预算冲突**：你发起的对话回复不消耗 `proactive_speak` 3 次/天，也不受静默时段 / 刚聊过 1h 限制（你说话时她当然能回）；但它会重置心跳退避、并让普通主动开口（心跳 / 清晨 / 周记等）在 1h 冷却内保持沉默；**用户或她约好的定时事（`wake_schedule` 自醒 / 到期前瞻承诺）例外，到点就开口、不被「刚聊过 1h」挡住**（静默时段 / userBusy / 每日主动预算仍照常判）。
 - **`origin_seq`**：`wake(fire)` 的 `origin_seq` 指回触发源——`self_scheduled` → 该次 `wake(schedule)` 事件 seq；`prospective_due` → 前瞻创建 / 上次提醒 seq；`connector_event` → 注入事件对应记录 seq（P4 测试可空）；`heartbeat` / 清晨可空。`wake(schedule)` 自身 `origin_seq` 指向调用它的 `tool_call` seq（或批准卡 `approval` seq）。
 
 ## 5. 三道门与硬约束
@@ -149,22 +149,22 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 
 | 约束 | 值 | 拒绝 / 处置 |
 |---|---|---|
-| 无主不自唤醒 | `wake.schedule` 必须挂到一条未完成前瞻：引用 open `prospective_id`，或仅用户回合用 `title` 新建（`prospect(add)`，`source_seq = user_message.seq`）；醒来回合只能沿用同一 `prospective_id` | 无主 / 已关闭 → `prospective_not_open` / `no_owner`，不建 schedule、不写 `wake` 行（仍按 P3 记 `tool_call` / `tool_result(error)`）；无主唤醒在调度层不存在入口 |
-| 自定唤醒 / 天 | ≤ **5** 次（本地自然日；按已受理的 `wake(schedule)` 计数，用户批准的溢出也计入） | 第 6 次起**不直接受理**：生成审批确认卡（`tool:"wake.schedule"`、30 min TTL），批准后创建该次 schedule；拒绝 / 过期不建 |
+| 无主不自唤醒 | `wake_schedule` 必须挂到一条未完成前瞻：引用 open `prospective_id`，或仅用户回合用 `title` 新建（`prospect(add)`，`source_seq = user_message.seq`）；醒来回合只能沿用同一 `prospective_id` | 无主 / 已关闭 → `prospective_not_open` / `no_owner`，不建 schedule、不写 `wake` 行（仍按 P3 记 `tool_call` / `tool_result(error)`）；无主唤醒在调度层不存在入口 |
+| 自定唤醒 / 天 | ≤ **5** 次（本地自然日；按已受理的 `wake(schedule)` 计数，用户批准的溢出也计入） | 第 6 次起**不直接受理**：生成审批确认卡（`tool:"wake_schedule"`、30 min TTL），批准后创建该次 schedule；拒绝 / 过期不建 |
 | 单目标连续 | ≤ **3** 次（同一 `prospective_id` 连续自唤醒次数；目标 done / dropped / expired 后归零；已过 `expire_at` 作废的旧唤醒不算连续链、不占次数） | 第 4 次直接工具错误 `target_fires_exceeded`；不自动放宽、不出「宽松卡」；引用已过 `expire_at` 的 open 前瞻 / 同名复用 → `prospective_not_open`，要走新的 `title` |
 | 退避间隔 | 第 1 次 = 请求间隔（默认 30 min）；第 2 次 ≥ 3× 基准；第 3 次 ≥ 6× 基准（基准 = 该目标未过期连续链里首次成功 schedule 的请求间隔） | 请求更短 → **抬到最小允许间隔**并把实际 `due_at` / `backoff_clamped` 回给模型与工具结果；不能悄悄变短；已过 `expire_at` 的旧条不算第 2 次 |
 | `expire_at` | 默认 `now + 3h`；显式值必须 > `due_at` 且 ≤ `now + 24h` | 不合法 → 工具错误 `invalid_expire`；到 `expire_at` 仍 armed / 无结果 → `wake(expired)` + `prospect(expire)` |
 | 静默时段 | 23:30–08:00 只看不说；紧急到期例外最多 1 条 / 天，延到 08:00 | 见门 2；例外用 `urgent_reminder` 计数 |
 | 心跳退避 | 连续静默：30 min → 1 h → 2 h；用户一开口立刻回 30 min | 退避跳过模型巡查（该格仍记侧账 `noop(backoff)`），不影响到期 / 自定 / 连接器；状态仅内存 + 侧账尽力恢复，丢了最坏回到 30 min，不写主账 |
-| 醒来只读 | 非用户回合仅 `read` 档 + `wake.schedule` | 其它工具调用 → `tool_result(error, "醒来回合只读")`，不执行、不产生副作用 |
+| 醒来只读 | 非用户回合仅 `read` 档 + `wake_schedule` | 其它工具调用 → `tool_result(error, "醒来回合只读")`，不执行、不产生副作用 |
 
-## 6. 自定唤醒 `wake.schedule`（工具 + 调度）
+## 6. 自定唤醒 `wake_schedule`（工具 + 调度）
 
 `ToolRegistry` 已有目录项（P4 从 `planned("P4")` 点亮为 `enabled`，schema 在 P4 定稿——P3 只是目录占位）：
 - 必填：`because`（为什么醒，一句写给自己也给人看）、`check`（醒来检查什么）；
 - 二选一（都没有 → `tool_invalid_args`「无主」）：`prospective_id`（引用已有 open 前瞻）或 `title`（用户回合里新建一条前瞻；只允许用户回合，醒来回合传 `title` 直接拒 `no_owner`）；可再带 `due_at?`（默认 = 本次 `due_at`）与 `expire_at?`（默认 `now + 3h`）写进新前瞻；
 - `after` 与 `at` 二选一（都可缺省 = `after: "30m"`）；`expire_at?`、`max_fires?`（1…3，默认 3）、`on_ready?`（`speak` 默认 / `quiet`）。
-- **新建前瞻**：写 `prospect(op:"add", id:"p_…", kind:"promise", title, due_at, expire_at)`，`source_seq = 当前 user_message.seq`（谁的要求谁做主，不是她自己冒出来的）；紧接着写 `wake(schedule, prospective_id: 新 id)`。两步同一条调用链、同一 `turn`；任一步失败都不留 armed schedule。P2 §5 留下的 `prospect(add)` 写入者即此（`prospective.add` 修订工具仍是 P6 的自主提案入口，需确认卡，不在 P4；P6 设计稿 §5.3：确认卡批准后 `growth(apply)` 折 `prospect(add)`）。
+- **新建前瞻**：写 `prospect(op:"add", id:"p_…", kind:"promise", title, due_at, expire_at)`，`source_seq = 当前 user_message.seq`（谁的要求谁做主，不是她自己冒出来的）；紧接着写 `wake(schedule, prospective_id: 新 id)`。两步同一条调用链、同一 `turn`；任一步失败都不留 armed schedule。P2 §5 留下的 `prospect(add)` 写入者即此（`prospective_add` 修订工具仍是 P6 的自主提案入口，需确认卡，不在 P4；P6 设计稿 §5.3：确认卡批准后 `growth(apply)` 折 `prospect(add)`）。
 
 - **时间解析**：`after` 支持 `30m` / `2h` / `90s`（5 s–24 h，最小 1 min 生效）；`at` 支持 ISO8601 或本地 `HH:MM`（下一次到来的该时刻）；都缺省 = 30 min；同时给两个 → `tool_invalid_args`。请求 `due_at >= expire_at` 或超过 `now + 24h` → `invalid_expire` / `too_far`。
 - **受理顺序**：① 归属校验：`prospective_id` 存在且 open，或（仅用户回合）`title` 非空且可建新前瞻；醒来回合只允许 `prospective_id == 本次醒来的 prospective_id`（不产生无主新唤醒，也不改挂到别的目标）；② 同一前瞻同时只允许 1 条 `armed`——新建即把旧 `armed` 标 `wake(cancel, reason:"superseded")`；③ 单目标连续 ≤ 3（已 fire 次数 + 已受理的 arm 计入）；④ 每日 5 次预算（`UsageMeter.tryConsume("self_wake")`；第 6 次不消耗、出审批卡；批准后创建且计入当日溢出）；⑤ 退避抬升；⑥ 需要时先写 `prospect(add)`，再写主账 `wake(op:"schedule", id:"wk_…", prospective_id, because, check, due_at, expire_at, max_fires, on_ready, base_interval)` + 投影 `wakes`。
@@ -176,14 +176,14 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
      ```
      【你为什么醒】self_scheduled · 账本 seq <scheduleSeq>：30 分钟前你定了「看 CI 跑完没有」
      【这次要做的】check: <check>
-     【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake.schedule（同一 prospective_id）
+     【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule（同一 prospective_id）
      ```
   4. 出口三选一（工具结果决定）：
      - **有结果**：`on_ready == speak` → 过门 3 → `assistant_message(kind:"proactive")`，随后 `wake(op:"done", id, result:"…", evidence:[…])` + `prospect(op:"done", id)`（自动收口该前瞻）；`on_ready == quiet` → 不写 `assistant_message`，写 `wake(op:"done", result, evidence)` + `prospect(op:"done")`。
-     - **没结果但还要追**：模型再次调用 `wake.schedule`（同一 `prospective_id`）→ 上一行 `wake(row)` 标 `done`，新 `wake(schedule)` 生效（退避系数按该目标第 2 / 3 次抬到 3× / 6×）；若已到 `max_fires` / `expire_at` 边界则工具错误，模型应说放弃。
+     - **没结果但还要追**：模型再次调用 `wake_schedule`（同一 `prospective_id`）→ 上一行 `wake(row)` 标 `done`，新 `wake(schedule)` 生效（退避系数按该目标第 2 / 3 次抬到 3× / 6×）；若已到 `max_fires` / `expire_at` 边界则工具错误，模型应说放弃。
      - **没结果且放弃 / 到点**：若 `now >= expire_at`：`wake(op:"expired")` + `prospect(op:"expire")`；`on_ready == speak` 且过门 → 一条 `assistant_message(kind:"proactive")`「没赶上，不追了」（evidence = schedule / prospect seq）；否则只留侧账。若未过期但模型不再定，则 `wake(op:"done", result:"未追")`，前瞻保持 open 由心跳 / 到期路径接手。
   5. 若同一时刻你又发消息：你的回合优先；runWake 还没写 `wake(fire)` 就取消保留触发，下一 tick 重评；已写的按取消收尾，不写半条回复。
-- **第 6 次确认卡**：沿用 P3 `approval` 卡协议——该次工具调用落 `tool_call(wake.schedule)` + `tool_result(status:"pending_approval", approval:"appr_…")` + `approval(requested, tool:"wake.schedule", preview: {title: "第 6 次自定唤醒", lines: [前瞻 / 原因, 醒来时间, check]}, expires_at: now+30min)`，回合即停；**批准**走 `ApprovalCenter.approve` → `runApproved` 专用分支 `WakeScheduler.executeApprovedSchedule(approvalID:)`：按 `approvalID` 幂等（已有 schedule 不再建）、不重新受 5 次上限拦截，写 `wake(schedule, approved_overflow: true)` 并落一条 `tool_result(ok, receipt_id)`；**拒绝 / 过期** → 不建 schedule，写 `tool_result(error, "用户没批准")` / 超时默认拒。卡出现在 M，S 照旧「等你确认 · 去看」。
+- **第 6 次确认卡**：沿用 P3 `approval` 卡协议——该次工具调用落 `tool_call(wake_schedule)` + `tool_result(status:"pending_approval", approval:"appr_…")` + `approval(requested, tool:"wake_schedule", preview: {title: "第 6 次自定唤醒", lines: [前瞻 / 原因, 醒来时间, check]}, expires_at: now+30min)`，回合即停；**批准**走 `ApprovalCenter.approve` → `runApproved` 专用分支 `WakeScheduler.executeApprovedSchedule(approvalID:)`：按 `approvalID` 幂等（已有 schedule 不再建）、不重新受 5 次上限拦截，写 `wake(schedule, approved_overflow: true)` 并落一条 `tool_result(ok, receipt_id)`；**拒绝 / 过期** → 不建 schedule，写 `tool_result(error, "用户没批准")` / 超时默认拒。卡出现在 M，S 照旧「等你确认 · 去看」。
 - **过期 / 错过补账**：
   - App 关闭或合盖期间到点的 `self_scheduled`：重开后 `reconcileOnBoot` 逐条看 `expire_at`——未过期 → 只追一次（`due_at` 已过的按一次 fire 处理，不按次数补）；已过期 → 不执行检查，写 `wake(expired)` + `prospect(expire)`，若 `on_ready: speak` 且门 2/3 过 → 「没赶上，不追了」。
   - 错过的 `prospective_due`：**必须补**，按 `due_at` 升序逐个处理（各自过门 1/2，可合并为本轮一次开口）；错过的 `heartbeat`：不补，重开后只做**一次合并巡查**（把空窗内到期 / 未交付项合成一次），侧账补一行 `noop(catchup_merged)`；错过的 `connector_event` 保留队列一次重评；错过的 `day_rhythm·night`：仍按 `NightlySchedule.dueDay` 补跑一次（幂等，已有 `nightly(ok)` 不重跑）。
@@ -193,7 +193,7 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 ### 7.1 心跳（`heartbeat`）
 
 - 格点：本地 08:00–23:00，每 30 分钟，共 31 格（08:00 若与清晨合并见 §4）；每格必记侧账（`outcome` 至少 `noop`）。
-- 轻巡查内容（只读、低预算）：到期 / 逾期前瞻；`prospects` 里说好今天要问的；未交付的连接器事件；昨夜提案 / 挂卡；自己上次 `wake.schedule` 的 `check` 是否到点。先纯函数预筛，空则 `noop(empty)` 不调模型。
+- 轻巡查内容（只读、低预算）：到期 / 逾期前瞻；`prospects` 里说好今天要问的；未交付的连接器事件；昨夜提案 / 挂卡；自己上次 `wake_schedule` 的 `check` 是否到点。先纯函数预筛，空则 `noop(empty)` 不调模型。
 - 有事候选 → `heartbeat` 路由模型（P2b 设置窗 `routes.heartbeat`，默认 Flash/low）返回严格 JSON：
   `{"matter": true, "items": [{"ref_seq": 123, "why": "到期的承诺：交房租"}]}`；解析失败 / 超时 → 侧账 `noop(judge_failed)`（**不**重试、不猜、不写主账）；`matter == false` → `noop(no_matter)`。
 - 有事 → 同一格合并成一个醒来回合（`AgentRuntime.runWake`，chat 路由）检查并决定开口；一次心跳发现多项合成**一次开口或一次动作**，不逐条弹。开口后把对应候选标已交付（`prospect(remind)`、`connector` 去重表 / 账本）。
@@ -216,9 +216,9 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 
 | type | 何时写 | `source` | payload（全部只增不改、宽松解码） | 折到 |
 |---|---|---|---|---|
-| `wake` | `wake.schedule` 受理 / 触发 / 完成 / 过期 / 取消 / 静默结果 | 调度：`self_scheduled` / `prospective_due` / `connector` / `heartbeat` / `rhythm`；工具：`assistant` | `op: "schedule" \| "fire" \| "done" \| "cancel" \| "expired" \| "result"`, `id`, `prospective_id?`, `source?`, `because?`, `check?`, `due_at?`, `expire_at?`, `on_ready?`, `max_fires?`, `fires?`, `base_interval?`, `result?`, `evidence?: [seq]`, `approved_overflow?: Bool`, `reason?` | `wakes` 表（`result` 回填 `result` 列；`decision` 只进 `events`） |
+| `wake` | `wake_schedule` 受理 / 触发 / 完成 / 过期 / 取消 / 静默结果 | 调度：`self_scheduled` / `prospective_due` / `connector` / `heartbeat` / `rhythm`；工具：`assistant` | `op: "schedule" \| "fire" \| "done" \| "cancel" \| "expired" \| "result"`, `id`, `prospective_id?`, `source?`, `because?`, `check?`, `due_at?`, `expire_at?`, `on_ready?`, `max_fires?`, `fires?`, `base_interval?`, `result?`, `evidence?: [seq]`, `approved_overflow?: Bool`, `reason?` | `wakes` 表（`result` 回填 `result` 列；`decision` 只进 `events`） |
 | `decision` | 已进入醒来回合（已写 `wake(fire)`）后门没过，或门 2 拦下但需要审计的处置 | 同该路 | `gate: "matter" \| "can_speak" \| "evidence"`, `passed: Bool`, `reason: String`, `wake_id?`, `evidence?: [seq]`, `deferred_until?` | 只进 `events`（不建表；静默不入主账） |
-| `prospect` | P4 新增写入者：`wake.schedule` 新建 / 完成 / 丢弃 / 过期，`self_scheduled` 收尾，`prospective_due` 提醒；`prospect(add/done/dropped/remind/expire)` 沿用 P2 payload 不变 | `assistant` / `self_scheduled` / `prospective_due` / `nightly` | 同 P2 `ProspectPayload`（`op, id, kind?, title?, due_at?, expire_at?, note?`） | `prospects` 表（P2 折叠已实现；P4 起 `add/done/dropped/remind` 真正被写） |
+| `prospect` | P4 新增写入者：`wake_schedule` 新建 / 完成 / 丢弃 / 过期，`self_scheduled` 收尾，`prospective_due` 提醒；`prospect(add/done/dropped/remind/expire)` 沿用 P2 payload 不变 | `assistant` / `self_scheduled` / `prospective_due` / `nightly` | 同 P2 `ProspectPayload`（`op, id, kind?, title?, due_at?, expire_at?, note?`） | `prospects` 表（P2 折叠已实现；P4 起 `add/done/dropped/remind` 真正被写） |
 
 - **主账 / 侧账分界**：每次醒来（含静默）先写侧账 `TickLedger` 一行；主账只在出现后果时写。`wake(schedule)` 是工具后果（随 `tool_call` / `tool_result` 同链）；`wake(fire)` 表示真的开了醒来回合（后续必有工具 / 结果 / `decision` / 消息之一）；纯门 1 / 门 2 拦截不写主账。
 - `EventSource` 仅追加 `prospective_due` / `self_scheduled` 两个 raw 值（编码 `"prospective_due"` / `"self_scheduled"`）；旧 9 个值与旧行字节不变。
@@ -271,7 +271,7 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 ### 9.1 醒来回合（`AgentRuntime.runWake`）与 `user_message` 的区别
 
 - 不写 `user_message`；先写 `wake(fire)`（已在 `WakeScheduler`），由 `ContextAssembler.build` 以 `wake: WakeInjection` 组装：注入文本并入每轮层 `current`（`【你为什么醒】…` / `【这次要做的】…` / `【约束】只读…` / 门禁摘要），**不改稳定层**（prefix cache 命中保持）、**不改七块名**（`persona / tools / profile / recall / history / recent / current`），`context_snapshot` / 快照照常写（`ctx_hash` 进 `assistant_message`）；`user_message` 回合 `wake == nil`，字节与 P3 完全一致（旧快照 / 金测不变）。
-- 每步请求仍 `stream:true`，tools = 当前启用工具（17 / 19 项）但运行时按 `WakeGate` 只放行只读效果 + `wake.schedule`；模型若调 `write` / `external` / `irreversible` → `tool_result(error)`，不执行。仍然串行 / 只读并发 ≤ 4，墙钟 / 步数上限沿用 P3（200 步 / 10 min）；醒来回合不再出审批卡（`wake.schedule` 第 6 次例外：出卡并结束回合，等用户批准）。
+- 每步请求仍 `stream:true`，tools = 当前启用工具（17 / 19 项）但运行时按 `WakeGate` 只放行只读效果 + `wake_schedule`；模型若调 `write` / `external` / `irreversible` → `tool_result(error)`，不执行。仍然串行 / 只读并发 ≤ 4，墙钟 / 步数上限沿用 P3（200 步 / 10 min）；醒来回合不再出审批卡（`wake_schedule` 第 6 次例外：出卡并结束回合，等用户批准）。
 - 出口：`speak` → 校验门 3 → 写 `assistant_message(kind:"proactive"|"brief")`（`grounding` 带 evidence seq / tool seq）；`quiet` → 不写 `assistant_message`，结果文本交给 `WakeScheduler` 写 `wake(result)`；失败 / 取消 / 超时 → 不写半条回复，侧账 `silent(error)` / `decision`。
 - `on_ready: quiet` 的 `wake(result)` 在 M 不显示、不占预算、不计 `lastReply`；P5「今天」已按折叠事流展示。
 
@@ -289,7 +289,7 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 | P4.1 | 纯函数层：`WakeTypes`（七路 / 常量 / priority）、`WakeGate`（三门 + 预算快照）、`WakeSchedule`（心跳格、静默、1h、退避 1×→3×→6×、expire、合盖合并计划）；`WakeTableTests` / `WakeGateTests` / `WakeScheduleTests`（先红后绿） | ✅ 2026-12-21（`Wake/WakeTypes.swift` / `WakeGate.swift` / `WakeSchedule.swift`；24 例：表 4 / 门 10 / 节律 10） |
 | P4.2 | 侧账 `TickLedger`（追加 / 读 / 7 天轮转 / 坏行容忍 / 写失败不致命）+ `TickLedgerTests` | ✅ 2026-12-21（`Wake/TickLedger.swift` + `AppPaths.ticksFile`；7 例） |
 | P4.3 | 事件与投影 v4：`WakePayloads`、`EventSource` 追加值、`Schema` v4 `wakes`、`Projector` 折叠、`ProjectedWake` / `armedWakes`；`WakeProjectionTests` + Golden / v3 迁移 / 重建相等 | ✅ 2026-12-21（`Wake/WakePayloads.swift`、`Schema` v4、`Projector.applyWake/wakes/armedWakes`、`appendWake/appendDecision`；9 例 + `LedgerCodecTests`/`ProjectionTests` 同步 v4） |
-| P4.4 | `wake.schedule` 工具点亮：`ToolRegistry` enabled（17 / 19、conventions）、`WakeScheduling` 协议 + `WakeScheduler` handler、5 次/天 + 单目标 3 + 退避 + expire、第 6 次审批卡、`WakeToolTests` | ✅ 2026-12-21（`Wake/WakeTime.swift` / `WakeScheduler.scheduleWake`、`UsageMeter` P4 默认策略 + `record`/`hydrate`、`ToolExecutor` 接线 + 批准幂等、`ToolRegistry` 点亮 19 / 13；6 例 `WakeToolTests`） |
+| P4.4 | `wake_schedule` 工具点亮：`ToolRegistry` enabled（17 / 19、conventions）、`WakeScheduling` 协议 + `WakeScheduler` handler、5 次/天 + 单目标 3 + 退避 + expire、第 6 次审批卡、`WakeToolTests` | ✅ 2026-12-21（`Wake/WakeTime.swift` / `WakeScheduler.scheduleWake`、`UsageMeter` P4 默认策略 + `record`/`hydrate`、`ToolExecutor` 接线 + 批准幂等、`ToolRegistry` 点亮 19 / 13；6 例 `WakeToolTests`） |
 | P4.5 | 醒来回合：`AgentRuntime.runWake`（只读工具、speak / quiet、门 3 evidence、不写 user_message）、`ContextAssembler.wake` 注入、`WakeScheduler` 七路分派 + 门 1/2/3 接线 + 主动消息投影刷新；`WakeSchedulerTests` 主套件 | ✅ 2026-12-21（`Wake/WakeTurn.swift`、`ContextAssembler.build(wake:)`、`AgentRuntime.runWake` + loop 醒来模式 + 门 3、`ToolRunning.rejectWakeTool`、`WakeScheduler.tick/nextFireDate/七路穷举分派/self_scheduled/prospective_due/过期/让位`；10 例 `WakeSchedulerTests` + `ContextAssemblerTests` 扩展） |
 | P4.6 | 节律与补账：心跳预筛 / 判定 / 退避 / 31 格、清晨简报、夜间整理接管、合盖补账（due 必补 / self 只追一次 / heartbeat 合并 / connector 重评 / nightly 幂等补跑）、连接器注入接口；`WakeSchedulerTests` 24h 模拟套件 | ✅ 2026-12-21（`Wake/WakeJudge.swift`（`ConnectorEvent` / 判定协议 + `ModelWakeJudge` + `NightlyRunning`）；`WakeScheduler`：`nextFireDate` 加心跳格 / 23:30 夜间、`tick` 七路全接（心跳 08:00 与清晨合并 / 错过格合并 catch-up / 退避 `backoff` + 从 `ticks.jsonl` 恢复 + `noteUserActivity` 重置、清晨派生清单 + `isMorningBrief` 门 + `morning_brief` 预算 + 夜间 urgent ≤1 并入、夜间 23:30 + `NightlySchedule.dueDay` 补跑、连接器队列判定 / 去重 / 重试、门 2 延后内存节流、`reconcile` 合盖补账）；`WakeSchedulerTests` 新增 7 例 + `WakeJudgeTests` 3 例，旧 P4.5 用例按新节律行同步；457 cases +1 skipped） |
 | P4.7 | App 接线：`WakeLoop`、`AppModel` boot reconcile / noteUserActivity / pump、DEBUG 时钟偏移钩子、M / S 主动气泡验证；文档 README / P0 / P1 / P2 / P3 口径同步 + 手测清单；`./scripts/gate.sh` GREEN | ✅ 2026-12-21（`mangoz/WakeLoop.swift`：`AppClock`（DEBUG `MANGOZ_CLOCK_OFFSET`）+ `WakeLoop`（启动先 `reconcile`，按 `nextFireDate(after:)` 睡 ≤60 s / `MANGOZ_WAKE_TICK=1` 加速，tick 后回调刷新）；`AppModel`：创建共享 `UsageMeter`（boot 从主账回填当日 `self_wake` / `proactive_speak` / `morning_brief`）+ `ToolExecutor(wakeScheduler:)` + `AgentRuntime(runner)` + `WakeScheduler`（attach runner / `ModelWakeJudge` / `NightlyOrganizer`），boot 启动 `WakeLoop` 补账；`send` / `approve` 先 `yieldToUser` + `noteUserActivity` 回合结束 `releaseUserTurn`（`endUserTurn` + tick + pump），`reject` 记用户活动；夜间整理改由调度器 `.dayRhythmNight` + boot 补账（DEBUG `MANGOZ_RUN_NIGHTLY=1` 保留强制手测）；`pumpAfterWake` 有新事件时 `refreshFromProjection`（M 气泡 / S `lastReply` 随投影刷新）；`xcodebuild` warnings=0；文档 README / P2 / P3 口径同步） |
@@ -303,16 +303,16 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 - **`WakeScheduleTests`**：退避 1×→3×→6×（请求更短被抬到最小并标 clamped）；单目标第 4 次拒绝；默认 expire +3h / 显式生效 / `due_at >= expire_at` 拒绝 / >24h 拒绝；`after` / `at` / 缺省 30m / 同时给报错；静默跨午夜边界；合盖补账计划（到期必补按 due 排序 / 错过的自定只一次 / 心跳只合一次）。
 - **`TickLedgerTests`**：追加一行（字段 `kind/decision/why/ms/ledger_seq` 齐全）/ 读回同 ts；8 天前旧行被清、7 天内保留；>2 MB 裁最旧；坏行跳过不崩；目录不可写时 append 不抛到调用方；`ticks.jsonl` 删掉后主流程照常；开口 / 动手那次带 `ledger_seq` 与主账对得上、沉默行没有。
 - **`WakeProjectionTests`**：`schema v3 → v4` 迁移（空 `wakes`、旧行字节不变）；`wake(schedule/fire/done/expired/cancel/result)` 五列状态 / fires / result 正确；`decision` 只进 events 不建表；删库重建 == 逐步 apply（Golden 扩展）；v4 库拒绝旧代码打开（`schemaTooNew`）。
-- **`WakeToolTests`**：`wake.schedule` 受理写 schedule + fires_remaining / clamped；用户回合 `title` 新建前瞻（写 `prospect(add)`，`source_seq = user_message.seq`，再写 schedule）；`prospective_id` 与 `title` 都缺 / 同时给 → 错；醒来回合传 `title` 或 `prospective_id != 本次目标` → `no_owner` 且不写任何行；无主 / 已关闭前瞻 → `prospective_not_open` 且不写 `wake` 行；单目标 4 → `target_fires_exceeded`；第 6 次 → 出 `tool:"wake.schedule"` 审批卡（`tool_result(pending_approval)` + `approval(requested)`）、不建 schedule；批准 `runApproved` → 建一次（同 `approvalID` 幂等不重复）、拒绝 / 过期不建；工具在 `ToolRegistry` 为 enabled，可调 17 / 19 项、conventions 含 5 次 / 3 次 / 1×3×6×；旧 `ToolRegistry` / `WebToolsTests` 计数断言同步。
-- **`WakeSchedulerTests`**（核心）：**模拟时钟 24h 纯静默场景**——08:00–23:00 心跳格 31 行（08:00 清晨合并路径）、主账 0 主动开口、23:30 夜间处理且静默；**有事场景**——到期前瞻在 09:00 过三门 → 1 条 `proactive` + `prospect(remind)`、同一天 3 条后第 4 条被预算 deferred、23:30 后到期只读检查不开口且次日 08:00 最多 1 条 urgent；**自定 23:20**——schedule → 23:20 fire → 有结果开口 + done + prospect(done)，无结果再 `wake.schedule` 被抬到 3×、第三次后拒绝、过期 `wake(expired)` + `prospect(expire)` + on_ready quiet 只写 result；**门 3**——mock 模型给空 evidence → 无 `assistant_message`、侧账 silent、主账 `decision`；**只读**——醒来回合调 `write`/`shell.run` 写类 → 拒绝且无副作用；**合盖补账**——跨过 3 个心跳 + 1 个到期 + 1 个过期自定 → 心跳 1 行合并、到期补 1 次、过期自定只 expired / 不重复；**user 抢占**——自定触发中途用户发消息 → 用户回合先执行、未写后果的醒来被取消不落半条；**connector 注入**——同 id 二次忽略、不相关静默、相关开口。测试统一注入 `FixedClock` / 可变测试时钟（现有 `ApprovalTestClock` 风格）+ `UsageMeter` + 假 `ModelClient`（记录请求、断言每轮层注入文本、稳定层字节未变）。
+- **`WakeToolTests`**：`wake_schedule` 受理写 schedule + fires_remaining / clamped；用户回合 `title` 新建前瞻（写 `prospect(add)`，`source_seq = user_message.seq`，再写 schedule）；`prospective_id` 与 `title` 都缺 / 同时给 → 错；醒来回合传 `title` 或 `prospective_id != 本次目标` → `no_owner` 且不写任何行；无主 / 已关闭前瞻 → `prospective_not_open` 且不写 `wake` 行；单目标 4 → `target_fires_exceeded`；第 6 次 → 出 `tool:"wake_schedule"` 审批卡（`tool_result(pending_approval)` + `approval(requested)`）、不建 schedule；批准 `runApproved` → 建一次（同 `approvalID` 幂等不重复）、拒绝 / 过期不建；工具在 `ToolRegistry` 为 enabled，可调 17 / 19 项、conventions 含 5 次 / 3 次 / 1×3×6×；旧 `ToolRegistry` / `WebToolsTests` 计数断言同步。
+- **`WakeSchedulerTests`**（核心）：**模拟时钟 24h 纯静默场景**——08:00–23:00 心跳格 31 行（08:00 清晨合并路径）、主账 0 主动开口、23:30 夜间处理且静默；**有事场景**——到期前瞻在 09:00 过三门 → 1 条 `proactive` + `prospect(remind)`、同一天 3 条后第 4 条被预算 deferred、23:30 后到期只读检查不开口且次日 08:00 最多 1 条 urgent；**自定 23:20**——schedule → 23:20 fire → 有结果开口 + done + prospect(done)，无结果再 `wake_schedule` 被抬到 3×、第三次后拒绝、过期 `wake(expired)` + `prospect(expire)` + on_ready quiet 只写 result；**门 3**——mock 模型给空 evidence → 无 `assistant_message`、侧账 silent、主账 `decision`；**只读**——醒来回合调 `write`/`shell_run` 写类 → 拒绝且无副作用；**合盖补账**——跨过 3 个心跳 + 1 个到期 + 1 个过期自定 → 心跳 1 行合并、到期补 1 次、过期自定只 expired / 不重复；**user 抢占**——自定触发中途用户发消息 → 用户回合先执行、未写后果的醒来被取消不落半条；**connector 注入**——同 id 二次忽略、不相关静默、相关开口。测试统一注入 `FixedClock` / 可变测试时钟（现有 `ApprovalTestClock` 风格）+ `UsageMeter` + 假 `ModelClient`（记录请求、断言每轮层注入文本、稳定层字节未变）。
 - **`UsageMeterTests` 扩展**：四项新 policy 计数 / 日重置；`hydrate(kind:used:)` 启动回填后 `remaining` 正确；跨重启（新 meter + hydrate）预算不重置。
 - **`ContextAssemblerTests` 扩展**：`wake != nil` 时注入只进 `current` 块、七块名不变、`system` 稳定层与 `systemVersion` 不变；`wake == nil` 时 hash 与 P3 金测一致；`SnapshotStore` 正常写。
 
 **手测清单（P4 完成时逐项，用户点验）**：
 1. 正常发一句话 → 回复、M 气泡、历史滚底与 P3 一样，不因新增调度变慢 / 多出奇怪行；`ledger/ticks.jsonl` 不因用户消息多行。
-2. 发「盯着这个文件，1 分钟后自己醒来看一下变化」→ 她调用 `wake.schedule`，回你一句约好的时间；账本有 `wake(schedule)`，`wakes` 投影一条 armed；1 分钟后她醒（DEBUG 时钟偏移 / 短 after），M 出现 `wake(fire)` + 检查结果气泡或沉默；无结果时再次调用把间隔拉长（不能更短）。
+2. 发「盯着这个文件，1 分钟后自己醒来看一下变化」→ 她调用 `wake_schedule`，回你一句约好的时间；账本有 `wake(schedule)`，`wakes` 投影一条 armed；1 分钟后她醒（DEBUG 时钟偏移 / 短 after），M 出现 `wake(fire)` + 检查结果气泡或沉默；无结果时再次调用把间隔拉长（不能更短）。
 3. 同一目标连续定 4 次 → 第 4 次被拒；一天第 6 次 → M 出现审批卡「第 6 次自定唤醒」，批准后生效，拒绝则不建。
-4. `wake.schedule` 带不存在 / 已完成的前瞻 → 明确报错，不建闹钟。
+4. `wake_schedule` 带不存在 / 已完成的前瞻 → 明确报错，不建闹钟。
 5. 把时钟拨到 23:35（DEBUG `MANGOZ_CLOCK_OFFSET`）→ 到期 / 自定醒来只在侧账留一行、M 无主动气泡；拨过 08:00 → 最多一条合并提醒 / 清晨简报，不重复。
 6. 打开 M 一直看着时触发心跳：纯无事不发生任何气泡；把某个前瞻改到期 → 一条合并提醒，不逐条刷屏。
 7. 确认静默日侧账：`wc -l ticks.jsonl` 心跳格 31 行（含 08:00 清晨合并行；夜间 23:30 另 1 行，若启用）；主账无 `assistant_message(kind: proactive|brief)`，只有 `events` 里 `wake` / `nightly` 等后果行。
@@ -337,13 +337,13 @@ CREATE INDEX idx_wakes_due ON wakes(status, due_at);
 - **时区 / 跨午夜 / 夏令时**：静默、心跳格、预算都按注入 `TimeZone` 的本地日历算；测试固定时区与跨午夜边界；真实系统时区改变时下次 tick 按新时区重算（已过期的唤醒按过期处置，不重复）。
 - **重启失败恢复**：调度状态以主账 `wake` 事件 + `wakes` 投影为准；`ticks.jsonl` 只做展示与退避尽力恢复；投影落后走 P1 追平；删库重放不依赖侧账。
 - **醒来回合只读**：即使模型在醒来回合误判想写文件，也只拿到 `tool_result(error)`；所有真正写 / 外部动作仍需你的回话或审批卡（P3 闸门不变）。
-- **前瞻归属 / 收口**：P4 允许 `wake.schedule` 在**用户回合**顺手 `prospect(add)`（`source_seq` 绑当前 user_message），醒来回合只许沿用同一 `prospective_id`；`self_scheduled` 有结果后自动 `prospect(done)` 是 P4 的简化（P6 的修订工具 / 用户明确 done 之前先如此）；若你之后在 P6 / P5 改了前瞻状态，调度器以投影 `status == open` 为准（已关闭就不醒），至多留下一条 `wake` 行，不破坏账本（P5 主权收口 / 改期已按此取消 armed 唤醒）。
+- **前瞻归属 / 收口**：P4 允许 `wake_schedule` 在**用户回合**顺手 `prospect(add)`（`source_seq` 绑当前 user_message），醒来回合只许沿用同一 `prospective_id`；`self_scheduled` 有结果后自动 `prospect(done)` 是 P4 的简化（P6 的修订工具 / 用户明确 done 之前先如此）；若你之后在 P6 / P5 改了前瞻状态，调度器以投影 `status == open` 为准（已关闭就不醒），至多留下一条 `wake` 行，不破坏账本（P5 主权收口 / 改期已按此取消 armed 唤醒）。
 - **未做而留痕**：系统通知 / 角标 / 声音、P5「今天」展示与取消入口（P5.7 已接折叠事流展示与承诺收口）、P7 真连接器、v0.3 专注模式 / 日历联动均不在 P4；本文不承诺其行为。
 
-- **2026-12-22 修复（同名承诺重复）**：用户回合 `wake.schedule` 传 `title` 时，若已有同名 open 前瞻（典型：刚批准的 `prospective.add`）直接复用其 id 绑定并按它计单目标上限，不再新建第二条 `prospect(add)`；只有没有同名 open 前瞻才新建（`WakeToolTests.testScheduleWithTitleReusesExistingOpenSameTitleProspect` / `testScheduleWithTitleIgnoresClosedSameTitleProspect`）。
+- **2026-12-22 修复（同名承诺重复）**：用户回合 `wake_schedule` 传 `title` 时，若已有同名 open 前瞻（典型：刚批准的 `prospective_add`）直接复用其 id 绑定并按它计单目标上限，不再新建第二条 `prospect(add)`；只有没有同名 open 前瞻才新建（`WakeToolTests.testScheduleWithTitleReusesExistingOpenSameTitleProspect` / `testScheduleWithTitleIgnoresClosedSameTitleProspect`）。
 
-- **2026-12-22 修复（自醒 1 分钟后不触发）**：用户 15:13 让 `wake.schedule` 定 15:16 自醒（`wk_7ffa515e`·`p_492d1e6d`，15:14 回完话），15:16 没触发、15:18 承诺墙显示逾期。真因不是调度丢了：`WakeScheduler.tick` 看到 armed wake 且到点，但门 2 `WakeGate.canSpeak` 的 **1h 刚聊过冷却**（`WakeLimits.chatCooldown = 3600`，lastChat = 15:14 的助手回复）把它 deferred 到 16:14，而 `expire_at` 是 15:25，结果被过期；同样卡住所有「刚聊完就定的提醒 / 到期的承诺」。修法：`WakeGate.canSpeak` 加 `recentChatExempt: Bool = false`（默认 false，心跳 / 清晨 / 周记等仍受冷却）；`WakeScheduler` 的 `self_scheduled`（正常触发 + 过期补说）与 `prospective_due` 传 `recentChatExempt: true`——约好的定时事到点就说，静默时段 / userBusy / 每日预算照旧。测试：`WakeGateTests.testScheduledWakeBypassesRecentChatCooldownButNotQuietOrBudget`、`WakeSchedulerTests.testScheduledWakeIgnoresRecentChatButDefersWhileUserBusy`（原 recent chat 延后用例改为 userBusy 延后 + 10 分钟内仍触发）。门禁 `GATE GREEN`（868 cases，warnings=0）。
+- **2026-12-22 修复（自醒 1 分钟后不触发）**：用户 15:13 让 `wake_schedule` 定 15:16 自醒（`wk_7ffa515e`·`p_492d1e6d`，15:14 回完话），15:16 没触发、15:18 承诺墙显示逾期。真因不是调度丢了：`WakeScheduler.tick` 看到 armed wake 且到点，但门 2 `WakeGate.canSpeak` 的 **1h 刚聊过冷却**（`WakeLimits.chatCooldown = 3600`，lastChat = 15:14 的助手回复）把它 deferred 到 16:14，而 `expire_at` 是 15:25，结果被过期；同样卡住所有「刚聊完就定的提醒 / 到期的承诺」。修法：`WakeGate.canSpeak` 加 `recentChatExempt: Bool = false`（默认 false，心跳 / 清晨 / 周记等仍受冷却）；`WakeScheduler` 的 `self_scheduled`（正常触发 + 过期补说）与 `prospective_due` 传 `recentChatExempt: true`——约好的定时事到点就说，静默时段 / userBusy / 每日预算照旧。测试：`WakeGateTests.testScheduledWakeBypassesRecentChatCooldownButNotQuietOrBudget`、`WakeSchedulerTests.testScheduledWakeIgnoresRecentChatButDefersWhileUserBusy`（原 recent chat 延后用例改为 userBusy 延后 + 10 分钟内仍触发）。门禁 `GATE GREEN`（868 cases，warnings=0）。
 
-- **2026-12-22 修复（过期旧自醒把新的 1 分钟自醒抬到 5 分钟）**：用户 15:29 让 `wake.schedule` 定 1 分钟后的自醒（`at: 15:31`·`p_492d1e6d`），结果 `due_at` 被抬到 15:34:27（3× 基准 104 s → 312 s，`clamped: true`），回复说「同一件事连续自醒这是第二次所以拉到约 5 分钟」。不符合预期：该前瞻上一条 `wk_7ffa515e` 15:16 被旧口径的冷却挡住、15:25 已过 `expire_at`，从未真正触发却还挂着 armed（`tick` 在延后 snooze 未到时直接 `continue`、`nextFireDate` 只看未来 `due_at` 不看 `expire_at`，所以过了窗口也没收口成 expired，`prospects` 里 `p_492d1e6d` 还是 open），`scheduleWake` 按目标全部 `wakes.count`（含已过窗口的旧条）算成第 2 次，触发 3× 退避。修法：① `WakeScheduler.scheduleWake` 的连续链只算窗口未过 `expire_at` 的旧条（过期作废的不占单目标 3 次、不进退避基准；`fires_remaining` / `base_interval` 随之正确），并拒绝再把新自醒挂到已过 `expire_at` 的 open 前瞻（`prospective_not_open`），`title` 复用同名 open 前瞻时也跳过已过期的；② `nextFireDate` 给 armed 唤醒补 `expire_at` 候选、`tick` 不再因延后 snooze 跳过已过 `expire_at` 的唤醒，到点走 `wake(expired)` + `prospect(expire)` 收口（延后 / 预算 snooze 跨过窗口也按时过期）。测试：`WakeToolTests.testExpiredPreviousWakeResetsBackoffAndCount` / `testScheduleRejectsProspectPastExpireAndSkipsReuse`、`WakeSchedulerTests.testDeferredWakeStillExpiresAtWindowEnd`（均先红后绿）。
+- **2026-12-22 修复（过期旧自醒把新的 1 分钟自醒抬到 5 分钟）**：用户 15:29 让 `wake_schedule` 定 1 分钟后的自醒（`at: 15:31`·`p_492d1e6d`），结果 `due_at` 被抬到 15:34:27（3× 基准 104 s → 312 s，`clamped: true`），回复说「同一件事连续自醒这是第二次所以拉到约 5 分钟」。不符合预期：该前瞻上一条 `wk_7ffa515e` 15:16 被旧口径的冷却挡住、15:25 已过 `expire_at`，从未真正触发却还挂着 armed（`tick` 在延后 snooze 未到时直接 `continue`、`nextFireDate` 只看未来 `due_at` 不看 `expire_at`，所以过了窗口也没收口成 expired，`prospects` 里 `p_492d1e6d` 还是 open），`scheduleWake` 按目标全部 `wakes.count`（含已过窗口的旧条）算成第 2 次，触发 3× 退避。修法：① `WakeScheduler.scheduleWake` 的连续链只算窗口未过 `expire_at` 的旧条（过期作废的不占单目标 3 次、不进退避基准；`fires_remaining` / `base_interval` 随之正确），并拒绝再把新自醒挂到已过 `expire_at` 的 open 前瞻（`prospective_not_open`），`title` 复用同名 open 前瞻时也跳过已过期的；② `nextFireDate` 给 armed 唤醒补 `expire_at` 候选、`tick` 不再因延后 snooze 跳过已过 `expire_at` 的唤醒，到点走 `wake(expired)` + `prospect(expire)` 收口（延后 / 预算 snooze 跨过窗口也按时过期）。测试：`WakeToolTests.testExpiredPreviousWakeResetsBackoffAndCount` / `testScheduleRejectsProspectPastExpireAndSkipsReuse`、`WakeSchedulerTests.testDeferredWakeStillExpiresAtWindowEnd`（均先红后绿）。
 
 - **2026-12-23 修复（关屏 / 退应用几天后夜间整理漏跑）**：用户反馈晚上关屏或退出应用后夜间整理不触发。原因：① 应用关掉 / 系统睡眠期间进程不跑（只能下次打开补），而 `NightlySchedule.dueDay` 只认「当前候选日」（23:30 后今天、之前昨天），隔一天以上再打开、或次日 23:30 后才打开，更早的业务日就永远漏掉；② 关屏后 App 退后台可能被 App Nap 节流定时器，23:30 的 tick 迟迟不跑；③ 系统睡眠醒来后 `WakeLoop` 要等下一轮 ≤60 s 的 sleep 才 tick，没有立刻补账。修法：① `NightlySchedule` 新增 `dueDays(now:events:timeZone:maxDays:) -> [String]`（旧 → 新，候选最后一天仍是 23:30 后含今天、之前取昨天，再倒看 `backfillDays = 7` 天；已有 `nightly(ok/failed)` 或无业务事件的日跳过），旧 `dueDay` 改 `dueDays(maxDays: 1).last` 保持单日口径；`NightlyOrganizer` 新增 `runAllDue(now:)`（逐日 `run(day:force:false)` 补跑），`runIfDue` 返回最后一天结果，`WakeScheduler.tick` 夜间补跑判定改 `dueDays` 非空；② `WakeLoop` 持有 `ProcessInfo.beginActivity([.userInitiatedAllowingIdleSystemSleep])` 防 App Nap 冻住定时器（不阻止系统空闲睡眠 / 合盖），`stop()` 时 `endActivity`；③ `AppDelegate` 监听 `NSWorkspace.didWakeNotification` 与 `NSApplication.didBecomeActiveNotification` → `AppModel.reconcileAfterWake()` 立刻 `scheduler.reconcile(now:)` + 刷新投影。测试：`NightlyTests.testMissedOlderDayIsBackfilledOnNextOpen` / `testDueDaysListsMissedDaysOldestFirstWithinWindow`、`WakeSchedulerTests.testMissedOlderNightIsBackfilledOnNextTick`（先红后绿）。仍不承诺应用完全退出期间执行；退出期间等下次打开按 7 天窗口补齐，单日已 `failed` 的不自动重试。

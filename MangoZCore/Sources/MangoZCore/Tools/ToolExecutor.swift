@@ -183,7 +183,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         let started = clock.now()
         let key = deepSeekKeyProvider()
 
-        // ① 查名字：不在本轮可调工具里（未启用 / 按需 / 禁名 / 未配 key 时 web.*）→ 连 tool_call 都不写
+        // ① 查名字：不在本轮可调工具里（未启用 / 按需 / 禁名 / 未配 key 时 web_*）→ 连 tool_call 都不写
         let known = ToolRegistry.spec(named: tool) != nil
             && (key != nil || !ToolRegistry.webToolNames.contains(tool))
         guard known, let spec = ToolRegistry.spec(named: tool) else {
@@ -216,7 +216,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             )
         }
 
-        // ③ 定 effect（`shell.run` / `job` 由真实参数判）
+        // ③ 定 effect（`shell_run` / `job` 由真实参数判）
         let plan = planEffect(tool: tool, spec: spec, args: arguments)
 
         // 执行前先落 tool_call
@@ -235,9 +235,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 // ⑤ 按 effect 放行：`fullAccess` 复用批准后回放路径（`approved: true` + stage 2），
                 // 跳过写 / 删 / 命令 / 后台任务 / 生图 / 连接器两段确认 / 订阅 / 成长确认的出卡分支，
                 // 也不查 24h 拒绝记忆；参数校验、PathGate 硬边界、冻结门、计费记录照旧。
-                // `wake.schedule` 单独走自己的预算路径（未超限照常消费；超限时在 performWakeSchedule 内按已批准直接受理）。
+                // `wake_schedule` 单独走自己的预算路径（未超限照常消费；超限时在 performWakeSchedule 内按已批准直接受理）。
                 let fullAccess = allowsFullAccess()
-                let autoApproved = fullAccess && tool != "wake.schedule"
+                let autoApproved = fullAccess && tool != "wake_schedule"
                 let performed = try await perform(
                     tool: tool, spec: spec, args: arguments, effect: plan.effect,
                     plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key,
@@ -322,7 +322,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
         try projector.apply(call)
 
-        // P7.4：这张被批准的卡是第几段确认 / 幂等键（`connector.call` 两段确认与写幂等用）
+        // P7.4：这张被批准的卡是第几段确认 / 幂等键（`connector_call` 两段确认与写幂等用）
         let storedApproval = (try? await approvals.payload(id: approvalID)) ?? nil
         let approvalStage = storedApproval?.stage ?? 1
         let approvalIdem = storedApproval?.idem
@@ -379,7 +379,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     // MARK: - 醒来回合只读闸（P4.5）
 
-    /// 醒来回合里除 `read` 档与 `wake.schedule` 外的调用：不执行，仍落 `tool_call` + `tool_result(error)`。
+    /// 醒来回合里除 `read` 档与 `wake_schedule` 外的调用：不执行，仍落 `tool_call` + `tool_result(error)`。
     public func rejectWakeTool(
         callID: String,
         tool: String,
@@ -394,7 +394,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             effect: plan?.effect ?? .write, gate: plan?.gate ?? .confirm, turn: turn
         )
         try projector.apply(call)
-        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具和 wake.schedule"
+        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具和 wake_schedule"
         return try await record(
             callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
             outcome: ToolOutcome(status: .error, errorKind: .toolFailed, message: message)
@@ -456,7 +456,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     private func planEffect(tool: String, spec: ToolSpec, args: JSONValue) -> EffectPlan {
         switch tool {
-        case "shell.run":
+        case "shell_run":
             switch ShellClassifier.classify(args.string("command")) {
             case .read:
                 return EffectPlan(effect: .read, gate: .auto, shellVerdict: .read)
@@ -486,7 +486,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 // 非法 action：按只读处理，执行体返回参数错误
                 return EffectPlan(effect: .read, gate: .auto, shellVerdict: nil)
             }
-        case "connector.call":
+        case "connector_call":
             // P7.4：实际生效档位取 manifest 工具档位（未知工具按静态上限 external / confirm）
             let effect = args.optionalString("connector")
                 .flatMap { ConnectorManifests.manifest(id: $0) }
@@ -531,15 +531,15 @@ public final class ToolExecutor: ToolRunning, Sendable {
             }
         }
         switch tool {
-        case "style.note", "procedural.learn":
+        case "style_note", "procedural_learn":
             return try await performAutoRevision(
                 tool: tool, args: args, callID: callID, callSeq: callSeq, turn: turn
             )
-        case "question.ask":
+        case "question_ask":
             return try await performQuestionAsk(
                 args: args, callID: callID, callSeq: callSeq
             )
-        case "prospective.add", "relationship.propose", "user_model.propose":
+        case "prospective_add", "relationship_propose", "user_model_propose":
             return try await performConfirmRevision(
                 tool: tool, args: args, callID: callID, callSeq: callSeq,
                 approved: approved, approvalID: approvalID
@@ -556,7 +556,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return try await performEdit(args, callID: callID, callSeq: callSeq, approved: approved)
         case "trash":
             return await performTrash(args, callID: callID, callSeq: callSeq, approved: approved)
-        case "shell.run":
+        case "shell_run":
             return try await performShell(
                 args, spec: spec, effect: effect, plan: plan,
                 callID: callID, callSeq: callSeq, approved: approved
@@ -566,9 +566,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args, effect: effect, plan: plan,
                 callID: callID, callSeq: callSeq, approved: approved
             )
-        case "web.search":
+        case "web_search":
             return try await performWebSearch(args, key: key)
-        case "web.fetch":
+        case "web_fetch":
             return try await performWebFetch(args, key: key)
         case "ask":
             return await performAsk(args, callID: callID, callSeq: callSeq)
@@ -576,21 +576,21 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return await performGenerateImage(
                 args, callID: callID, callSeq: callSeq, approved: approved
             )
-        case "narrative.read":
+        case "narrative_read":
             return try await SelfTools.narrativeRead(args: args, projector: projector, clock: clock)
         case "pointer":
             return try await SelfTools.pointer(
                 args: args, projector: projector, gate: gate, clock: clock,
                 idGen: idGen, key: key, retry: webRetry
             )
-        case "wake.schedule":
+        case "wake_schedule":
             return await performWakeSchedule(
                 args, callID: callID, callSeq: callSeq, turn: turn,
                 approved: approved, approvalID: approvalID, approvalSeq: approvalSeq
             )
-        case "connector.list":
+        case "connector_list":
             return await performConnectorList()
-        case "connector.call":
+        case "connector_call":
             return await performConnectorCall(
                 args, callID: callID, callSeq: callSeq,
                 approved: approved, approvalID: approvalID,
@@ -601,7 +601,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
-    // MARK: - 唤醒工具 wake.schedule（P4.4）
+    // MARK: - 唤醒工具 wake_schedule（P4.4）
 
     private func performWakeSchedule(
         _ args: JSONValue,
@@ -647,13 +647,13 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 }
             }
             return await requestApproval(
-                callID: callID, callSeq: callSeq, tool: "wake.schedule",
+                callID: callID, callSeq: callSeq, tool: "wake_schedule",
                 args: args, preview: preview
             )
         }
     }
 
-    // MARK: - 连接器（P7.4 connector.list / connector.call）
+    // MARK: - 连接器（P7.4 connector_list / connector_call）
 
     private var capabilityStageLabel: String {
         capabilities.stage.rawValue.uppercased()
@@ -844,7 +844,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         // 未批准：出第一张卡（默认读写全部 scope，普通写预览卡，不再有单独申请写权限的升级卡）
         if !approved {
             return await requestApproval(
-                callID: callID, callSeq: callSeq, tool: "connector.call", args: args,
+                callID: callID, callSeq: callSeq, tool: "connector_call", args: args,
                 preview: preview, stage: 1, idem: ConnectorPlan.idempotencyKey(callSeq: callSeq)
             )
         }
@@ -861,7 +861,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 note: preview.note
             )
             return await requestApproval(
-                callID: callID, callSeq: callSeq, tool: "connector.call", args: args,
+                callID: callID, callSeq: callSeq, tool: "connector_call", args: args,
                 preview: second, stage: 2, idem: idem
             )
         }
@@ -1358,7 +1358,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
-    // MARK: - shell.run / job.*
+    // MARK: - shell_run / job_*
 
     private func performShell(
         _ args: JSONValue, spec: ToolSpec, effect: Effect, plan: EffectPlan,
@@ -1395,7 +1395,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case .write:
             guard approved else {
                 return await requestApproval(
-                    callID: callID, callSeq: callSeq, tool: "shell.run", args: args,
+                    callID: callID, callSeq: callSeq, tool: "shell_run", args: args,
                     preview: ApprovalPreview(
                         title: "跑命令 · 确认",
                         lines: [
@@ -1412,7 +1412,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case .irreversible:
             guard approved else {
                 return await requestApproval(
-                    callID: callID, callSeq: callSeq, tool: "shell.run", args: args,
+                    callID: callID, callSeq: callSeq, tool: "shell_run", args: args,
                     preview: ApprovalPreview(
                         title: "跑命令 · 不可逆",
                         lines: [
@@ -1582,7 +1582,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             status: .ok,
             content: JobRegistry.statusText(for: status),
             summary: status.map { "任务 \($0.state)" } ?? "任务不在了",
-            untrustedSource: "job.status"
+            untrustedSource: "job_status"
         )
     }
 
@@ -1641,15 +1641,15 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     private static func revisionAppliedSummary(tool: String, args: JSONValue) -> String {
         switch tool {
-        case "style.note":
+        case "style_note":
             return "记下一条默契：\(args.string("trait"))"
-        case "procedural.learn":
+        case "procedural_learn":
             return "学到一个做法：\(args.string("name"))"
-        case "prospective.add":
+        case "prospective_add":
             return "记住承诺：\(args.string("title"))"
-        case "relationship.propose":
+        case "relationship_propose":
             return "记住关系：\(args.string("name"))"
-        case "user_model.propose":
+        case "user_model_propose":
             return "记下关于你：\(args.string("topic"))"
         default:
             return tool
@@ -1668,7 +1668,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         tool: String, args: JSONValue, evidence: [Int64]
     ) -> ApprovalPreview {
         switch tool {
-        case "prospective.add":
+        case "prospective_add":
             let title = args.string("title")
             let due = Self.displayTime(args.string("due_at"))
             let expire = Self.displayTime(args.string("expire_at"))
@@ -1678,7 +1678,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 effect: "write",
                 note: "确认后不衰减、到期触发；30 分钟不点默认拒"
             )
-        case "relationship.propose":
+        case "relationship_propose":
             let name = args.string("name")
             let rel = args.string("rel")
             let rawPrivacy = args.string("privacy")
@@ -1689,7 +1689,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 effect: "write",
                 note: "确认后不衰减、到期触发；30 分钟不点默认拒"
             )
-        case "user_model.propose":
+        case "user_model_propose":
             let topic = args.string("topic")
             let statement = args.string("statement")
             let evidenceText = evidence.map { "seq \($0)" }.joined(separator: "、")
@@ -1706,14 +1706,14 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
-    /// 自动修订（`style.note` / `procedural.learn`）：校验 → 共用 3 条/ISO 周预算 → 写 `propose` + `apply`
+    /// 自动修订（`style_note` / `procedural_learn`）：校验 → 共用 3 条/ISO 周预算 → 写 `propose` + `apply`
     /// （超预算写 `propose` + `reject(reason:"budget")`，不生效）。
     private func performAutoRevision(
         tool: String, args: JSONValue, callID: String, callSeq: Int64, turn: String?
     ) async throws -> ToolOutcome {
         let events = try reader.readAll()
         let evidence: [Int64]
-        if tool == "style.note" {
+        if tool == "style_note" {
             evidence = args.int64Array("evidence")
         } else if let seq = Self.latestUserSeq(events) {
             evidence = [seq]
@@ -1754,7 +1754,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         return ToolOutcome(status: .ok, content: summary, summary: summary)
     }
 
-    /// `question.ask`：历史同题（含 `ask`）归一化去重 → 与 `ask` 共用 ≤2 次/天预算 →
+    /// `question_ask`：历史同题（含 `ask`）归一化去重 → 与 `ask` 共用 ≤2 次/天预算 →
     /// 落 `tool_result(pending_answer)` + `approval(requested, tool:"ask")`；不写 growth。
     private func performQuestionAsk(
         args: JSONValue, callID: String, callSeq: Int64
@@ -1792,7 +1792,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
     }
 
-    /// 确认型修订工具（`prospective.add` / `relationship.propose` / `user_model.propose`）：
+    /// 确认型修订工具（`prospective_add` / `relationship_propose` / `user_model_propose`）：
     /// 未批准 → 24h 拒绝记忆 → 校验证据 → 写 `growth(propose)` + 出确认卡；
     /// 批准后回放（`approved == true`）→ 写 `growth(apply)` + 回执（冻结门已在外层拦）。
     private func performConfirmRevision(
@@ -1814,7 +1814,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
         let events = try reader.readAll()
         let evidence: [Int64]
-        if tool == "user_model.propose" {
+        if tool == "user_model_propose" {
             evidence = args.int64Array("evidence")
         } else if let seq = Self.latestUserSeq(events) {
             evidence = [seq]
@@ -1845,14 +1845,14 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
     }
 
-    /// 完全访问模式下的确认型修订（`prospective.add` / `relationship.propose` / `user_model.propose`）：
+    /// 完全访问模式下的确认型修订（`prospective_add` / `relationship_propose` / `user_model_propose`）：
     /// 不走确认卡，仍先过证据 / 参数校验，再按当前 `callSeq` 落 `growth(propose)` + `growth(apply)`（来源 `.assistant`）。
     private func autoApplyConfirmRevision(
         tool: String, args: JSONValue, callSeq: Int64
     ) async throws -> ToolOutcome {
         let events = try reader.readAll()
         let evidence: [Int64]
-        if tool == "user_model.propose" {
+        if tool == "user_model_propose" {
             evidence = args.int64Array("evidence")
         } else if let seq = Self.latestUserSeq(events) {
             evidence = [seq]
@@ -1876,7 +1876,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
         try projector.apply(applyEvent)
         let summary = Self.revisionAppliedSummary(tool: tool, args: args)
-        if tool == "prospective.add" {
+        if tool == "prospective_add" {
             let prospectID = "p_\(applyEvent.seq)"
             return ToolOutcome(
                 status: .ok,
@@ -1906,8 +1906,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         )
         try projector.apply(applyEvent)
         let summary = Self.revisionAppliedSummary(tool: tool, args: args)
-        if tool == "prospective.add" {
-            // 落账即投影出 `p_<growth apply seq>`；回执带 id，模型随后 wake.schedule 用 prospective_id 绑定而不是再用 title 新建
+        if tool == "prospective_add" {
+            // 落账即投影出 `p_<growth apply seq>`；回执带 id，模型随后 wake_schedule 用 prospective_id 绑定而不是再用 title 新建
             let prospectID = "p_\(applyEvent.seq)"
             return ToolOutcome(
                 status: .ok,
@@ -2063,8 +2063,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
             if hits.isEmpty {
                 return ToolOutcome(
                     status: .ok,
-                    content: "没有搜到结果（换个关键词，或直接 web.fetch 给定链接）",
-                    summary: "没搜到", untrustedSource: "web.search"
+                    content: "没有搜到结果（换个关键词，或直接 web_fetch 给定链接）",
+                    summary: "没搜到", untrustedSource: "web_search"
                 )
             }
             let lines = hits.enumerated().map { index, hit -> String in
@@ -2083,7 +2083,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             }
             return ToolOutcome(
                 status: .ok, content: lines.joined(separator: "\n\n"),
-                summary: "搜到 \(hits.count) 条结果", untrustedSource: "web.search"
+                summary: "搜到 \(hits.count) 条结果", untrustedSource: "web_search"
             )
         } catch let error as WebToolError {
             return ToolOutcome(status: .error, errorKind: error.errorKind, message: error.message)
@@ -2117,7 +2117,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return ToolOutcome(
                 status: .ok, content: content,
                 summary: "读了《\(title)》\(page.markdown.count) 字",
-                untrustedSource: "web.fetch"
+                untrustedSource: "web_fetch"
             )
         } catch let error as WebToolError {
             return ToolOutcome(status: .error, errorKind: error.errorKind, message: error.message)

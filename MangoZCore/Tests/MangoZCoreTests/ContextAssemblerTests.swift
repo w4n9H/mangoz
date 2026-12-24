@@ -120,7 +120,7 @@ final class ContextAssemblerTests: XCTestCase {
         let now = date(year: 2026, month: 12, day: 18, hour: 9, minute: 31)
         let recent = [
             RecentToolResult(seq: 12, tool: "read", status: .ok, summary: "读了 3 行"),
-            RecentToolResult(seq: 14, tool: "web.fetch", status: .error, summary: "多行\n摘要  带空格"),
+            RecentToolResult(seq: 14, tool: "web_fetch", status: .error, summary: "多行\n摘要  带空格"),
         ]
         let cards = [
             OpenCardSummary(
@@ -132,7 +132,7 @@ final class ContextAssemblerTests: XCTestCase {
                 title: "移到回收站", expiresAt: "2026-12-18T09:00:00.000+08:00"
             ),
             OpenCardSummary(
-                id: "appr_3", tool: "shell.run", status: .rejected,
+                id: "appr_3", tool: "shell_run", status: .rejected,
                 title: "跑命令 · 确认", expiresAt: "2026-12-18T08:00:00.000+08:00"
             ),
         ]
@@ -144,25 +144,25 @@ final class ContextAssemblerTests: XCTestCase {
         XCTAssertEqual(ctx.recentBlock, """
         【最近的工具结果】
         - [seq 12 · read · ok] 读了 3 行
-        - [seq 14 · web.fetch · error] 多行 摘要  带空格
+        - [seq 14 · web_fetch · error] 多行 摘要  带空格
         """)
         XCTAssertEqual(ctx.cardsBlock, """
         【挂着的卡】
         - [挂起 · write · appr_1] 写文件 · 工作区外（等你确认，过期 2026-12-18 10:03）
         - [刚过期 · trash · appr_2] 移到回收站（没做成，别重复提）
-        - [被拒 · shell.run · appr_3] 跑命令 · 确认（24 小时内被拒，别换个说法再问）
+        - [被拒 · shell_run · appr_3] 跑命令 · 确认（24 小时内被拒，别换个说法再问）
         """)
         XCTAssertEqual(ctx.dynamic, """
         【此刻】2026-12-18 09:31 · 渠道 S
 
         【最近的工具结果】
         - [seq 12 · read · ok] 读了 3 行
-        - [seq 14 · web.fetch · error] 多行 摘要  带空格
+        - [seq 14 · web_fetch · error] 多行 摘要  带空格
 
         【挂着的卡】
         - [挂起 · write · appr_1] 写文件 · 工作区外（等你确认，过期 2026-12-18 10:03）
         - [刚过期 · trash · appr_2] 移到回收站（没做成，别重复提）
-        - [被拒 · shell.run · appr_3] 跑命令 · 确认（24 小时内被拒，别换个说法再问）
+        - [被拒 · shell_run · appr_3] 跑命令 · 确认（24 小时内被拒，别换个说法再问）
 
         【想起的事】
         - [seq 12 · 12-18 15:31 · 你说过] 我爱拿铁
@@ -388,7 +388,7 @@ final class ContextAssemblerTests: XCTestCase {
             "【此刻】2026-12-21 14:30 · 渠道 WAKE\n\n"
                 + "【你为什么醒】self_scheduled · 账本 seq 12：看 CI\n"
                 + "【这次要做的】check: CI 跑完没有\n"
-                + "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake.schedule（同一 prospective_id）\n"
+                + "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule（同一 prospective_id）\n"
                 + "【门禁】可开口；有结果且说得出处才说"
         )
         XCTAssertFalse(ctx.dynamic.contains("【用户说】"), "醒来回合不拼用户消息段")

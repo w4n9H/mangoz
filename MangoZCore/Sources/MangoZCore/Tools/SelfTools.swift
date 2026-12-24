@@ -2,10 +2,10 @@ import Foundation
 import MangoZKit
 import CryptoKit
 
-/// 读自己 2 项（`narrative.read` / `pointer`）的执行体。
+/// 读自己 2 项（`narrative_read` / `pointer`）的执行体。
 /// 只读叙事投影 / 账本投影；`pointer pin` 是只追加（记出处 + 内容 hash，不存内容）。
 enum SelfTools {
-    // MARK: - narrative.read（query → 召回检索；table → 列某张表）
+    // MARK: - narrative_read（query → 召回检索；table → 列某张表）
 
     static func narrativeRead(
         args: JSONValue, projector: Projector, clock: Clock
@@ -24,7 +24,7 @@ enum SelfTools {
         return try await narrativeRecall(args: args, projector: projector, clock: clock)
     }
 
-    // MARK: - narrative.recall
+    // MARK: - narrative_recall
 
     static func narrativeRecall(
         args: JSONValue, projector: Projector, clock: Clock
@@ -47,7 +47,7 @@ enum SelfTools {
         )
     }
 
-    // MARK: - narrative.project
+    // MARK: - narrative_project
 
     static func narrativeProject(args: JSONValue, projector: Projector) throws -> ToolOutcome {
         let table = args.string("table")

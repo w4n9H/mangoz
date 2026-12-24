@@ -69,7 +69,7 @@ private final class RevisionMockModel: ModelClient, @unchecked Sendable {
 }
 
 /// P6.3：6 个修订工具的 ToolExecutor 契约、确认卡批准回放、冻结门与预算。
-/// （P7.6 工具瘦身：`growth.freeze` / `skill.load` 已砍——冻结走设置「成长」页开关，技能无 UI 不做）
+/// （P7.6 工具瘦身：`growth_freeze` / `skill_load` 已砍——冻结走设置「成长」页开关，技能无 UI 不做）
 final class RevisionToolsTests: XCTestCase {
     private var base: URL!
     private var home: URL!
@@ -175,24 +175,24 @@ final class RevisionToolsTests: XCTestCase {
     // MARK: - 已砍工具（P7.6 工具瘦身）
 
     func testFrozenToolAndSkillLoadAreGone() async throws {
-        XCTAssertNil(ToolRegistry.spec(named: "growth.freeze"))
-        XCTAssertNil(ToolRegistry.spec(named: "skill.load"))
-        let freeze = try await execute("growth.freeze", .object(["frozen": .bool(true)]))
+        XCTAssertNil(ToolRegistry.spec(named: "growth_freeze"))
+        XCTAssertNil(ToolRegistry.spec(named: "skill_load"))
+        let freeze = try await execute("growth_freeze", .object(["frozen": .bool(true)]))
         XCTAssertEqual(freeze.status, .error)
-        XCTAssertEqual(freeze.message, "没有这个工具：growth.freeze")
-        let skill = try await execute("skill.load", .object(["name": .string("demo")]))
+        XCTAssertEqual(freeze.message, "没有这个工具：growth_freeze")
+        let skill = try await execute("skill_load", .object(["name": .string("demo")]))
         XCTAssertEqual(skill.status, .error)
-        XCTAssertEqual(skill.message, "没有这个工具：skill.load")
+        XCTAssertEqual(skill.message, "没有这个工具：skill_load")
         XCTAssertTrue(try growthEvents().isEmpty, "被砍工具不写 growth")
     }
 
-    // MARK: - style.note
+    // MARK: - style_note
 
     func testStyleNoteObservedNeedsTwoUserEvidenceAndWritesFact() async throws {
         let u1 = try await appendUser("以后回我短一点")
         let u2 = try await appendUser("对，简短就好")
         let single = try await execute(
-            "style.note", styleArgs(trait: "回复简短", note: "默认一两句", evidence: [u1.seq])
+            "style_note", styleArgs(trait: "回复简短", note: "默认一两句", evidence: [u1.seq])
         )
         XCTAssertEqual(single.status, .error)
         XCTAssertEqual(single.errorKind, .toolInvalidArgs)
@@ -200,14 +200,14 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertTrue(try growthEvents().isEmpty)
 
         let args = styleArgs(trait: "回复简短", note: "默认一两句", evidence: [u1.seq, u2.seq])
-        let ok = try await execute("style.note", args)
+        let ok = try await execute("style_note", args)
         XCTAssertEqual(ok.status, .ok, ok.message ?? "")
         XCTAssertEqual(ok.summary, "记下一条默契：回复简短")
         let all = try events()
         let callSeq = try XCTUnwrap(all.last(where: { $0.type == .toolCall })?.seq)
         let growths = try growthEvents()
         XCTAssertEqual(growths.map(\.payload.op), ["propose", "apply"])
-        XCTAssertEqual(growths[0].payload.tool, "style.note")
+        XCTAssertEqual(growths[0].payload.tool, "style_note")
         XCTAssertEqual(growths[0].payload.proposalID, "gp_\(callSeq)")
         XCTAssertEqual(growths[0].payload.args, args)
         XCTAssertEqual(growths[0].payload.evidence, [u1.seq, u2.seq])
@@ -240,14 +240,14 @@ final class RevisionToolsTests: XCTestCase {
         try projector.apply(assistant)
 
         let explicit = try await execute(
-            "style.note",
+            "style_note",
             styleArgs(trait: "简短", note: "短回复", evidence: [u1.seq], conf: "explicit")
         )
         XCTAssertEqual(explicit.status, .ok, explicit.message ?? "")
         XCTAssertEqual(try growthEvents().count, 2)
 
         let own = try await execute(
-            "style.note",
+            "style_note",
             styleArgs(trait: "自己", note: "自己的话", evidence: [assistant.seq], conf: "explicit")
         )
         XCTAssertEqual(own.status, .error)
@@ -255,7 +255,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertTrue(own.message?.contains("自己的话") ?? false, own.message ?? "")
 
         let missing = try await execute(
-            "style.note",
+            "style_note",
             styleArgs(trait: "孤儿", note: "孤儿证据", evidence: [9_999_999], conf: "explicit")
         )
         XCTAssertEqual(missing.status, .error)
@@ -263,7 +263,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertTrue(missing.message?.contains("不存在") ?? false, missing.message ?? "")
 
         let badConf = try await execute(
-            "style.note",
+            "style_note",
             styleArgs(trait: "坏", note: "坏 conf", evidence: [u1.seq], conf: "auto")
         )
         XCTAssertEqual(badConf.status, .error)
@@ -279,7 +279,7 @@ final class RevisionToolsTests: XCTestCase {
         let evidence = [u1.seq, u2.seq]
         for i in 1...3 {
             let result = try await execute(
-                "style.note",
+                "style_note",
                 styleArgs(trait: "习惯\(i)", note: "笔记\(i)", evidence: evidence, conf: "explicit")
             )
             XCTAssertEqual(result.status, .ok, result.message ?? "")
@@ -289,7 +289,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(growthBefore, 6)
 
         let fourthArgs = styleArgs(trait: "第四", note: "第四笔记", evidence: evidence, conf: "explicit")
-        let fourth = try await execute("style.note", fourthArgs)
+        let fourth = try await execute("style_note", fourthArgs)
         XCTAssertEqual(fourth.status, .error)
         XCTAssertEqual(fourth.errorKind, .budgetExceeded)
         XCTAssertEqual(fourth.message, "这周的自动修订用完了（最多 3 条 / ISO 周）")
@@ -299,14 +299,14 @@ final class RevisionToolsTests: XCTestCase {
         let propose = growths[growths.count - 2].payload
         let reject = growths[growths.count - 1].payload
         XCTAssertEqual(propose.op, "propose")
-        XCTAssertEqual(propose.tool, "style.note")
+        XCTAssertEqual(propose.tool, "style_note")
         XCTAssertEqual(propose.proposalID, "gp_\(callSeq4)")
         XCTAssertEqual(propose.args, fourthArgs)
         XCTAssertEqual(propose.evidence, evidence)
         XCTAssertEqual(reject.op, "reject")
         XCTAssertEqual(reject.reason, "budget")
         XCTAssertEqual(reject.proposalID, "gp_\(callSeq4)")
-        XCTAssertEqual(reject.tool, "style.note")
+        XCTAssertEqual(reject.tool, "style_note")
         XCTAssertEqual(reject.args, fourthArgs)
         XCTAssertEqual(reject.evidence, evidence)
         XCTAssertEqual(try projector.facts(about: "self").count, 3, "超预算零生效")
@@ -315,9 +315,9 @@ final class RevisionToolsTests: XCTestCase {
         let used = await meter.used("auto_revision")
         XCTAssertEqual(used, 3)
 
-        // procedural.learn 与 style.note 共用 3 条 / ISO 周
+        // procedural_learn 与 style_note 共用 3 条 / ISO 周
         let learn = try await execute(
-            "procedural.learn",
+            "procedural_learn",
             proceduralArgs(name: "做法", whenToUse: "需要时", steps: ["一", "二"])
         )
         XCTAssertEqual(learn.status, .error)
@@ -327,31 +327,31 @@ final class RevisionToolsTests: XCTestCase {
         let afterLearn = try growthEvents()
         XCTAssertEqual(afterLearn.last?.payload.op, "reject")
         XCTAssertEqual(afterLearn.last?.payload.reason, "budget")
-        XCTAssertEqual(afterLearn.last?.payload.tool, "procedural.learn")
+        XCTAssertEqual(afterLearn.last?.payload.tool, "procedural_learn")
 
         // 跨 ISO 周重置
         clock.advance(7 * 86_400)
         let nextWeek = try await execute(
-            "style.note",
+            "style_note",
             styleArgs(trait: "下周", note: "下周笔记", evidence: evidence, conf: "explicit")
         )
         XCTAssertEqual(nextWeek.status, .ok, nextWeek.message ?? "")
         XCTAssertEqual(try projector.facts(about: "self").count, 4)
     }
 
-    // MARK: - procedural.learn
+    // MARK: - procedural_learn
 
     func testProceduralLearnAutoEvidenceAndProcedureRow() async throws {
         let u = try await appendUser("以后查日志先看最后 100 行")
         let args = proceduralArgs(
             name: "查日志三步", whenToUse: "线上报错", steps: ["tail -100", "grep error", "看时间线"]
         )
-        let result = try await execute("procedural.learn", args)
+        let result = try await execute("procedural_learn", args)
         XCTAssertEqual(result.status, .ok, result.message ?? "")
         XCTAssertEqual(result.summary, "学到一个做法：查日志三步")
         let growths = try growthEvents()
         XCTAssertEqual(growths.map(\.payload.op), ["propose", "apply"])
-        XCTAssertEqual(growths[0].payload.tool, "procedural.learn")
+        XCTAssertEqual(growths[0].payload.tool, "procedural_learn")
         XCTAssertEqual(growths[0].payload.evidence, [u.seq])
         XCTAssertEqual(growths[0].payload.args, args)
         XCTAssertEqual(growths[1].payload.args, args)
@@ -365,23 +365,23 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(row.status, "active")
     }
 
-    // MARK: - question.ask
+    // MARK: - question_ask
 
     func testQuestionAskCreatesPendingAnswerCardLedgerAndDedup() async throws {
         let question = "你更喜欢猫还是狗？"
-        let result = try await execute("question.ask", questionArgs(question: question, options: ["猫", "狗"]))
+        let result = try await execute("question_ask", questionArgs(question: question, options: ["猫", "狗"]))
         XCTAssertEqual(result.status, .pendingAnswer, result.message ?? "")
         let askID = try XCTUnwrap(result.approvalID)
         XCTAssertTrue(askID.hasPrefix("ask_"))
         let all = try events()
         let call = try XCTUnwrap(all.first(where: { $0.type == .toolCall }))
         let callPayload = ToolCallPayload(json: call.payload)
-        XCTAssertEqual(callPayload.tool, "question.ask")
+        XCTAssertEqual(callPayload.tool, "question_ask")
         let toolResult = try XCTUnwrap(all.first(where: { $0.type == .toolResult }))
         let resultPayload = ToolResultPayload(json: toolResult.payload)
         XCTAssertEqual(resultPayload.status, .pendingAnswer)
         XCTAssertEqual(resultPayload.approval, askID)
-        XCTAssertEqual(resultPayload.tool, "question.ask")
+        XCTAssertEqual(resultPayload.tool, "question_ask")
         let approvalEvent = try XCTUnwrap(all.first(where: { $0.type == .approval }))
         let approvalPayload = ApprovalPayload(json: approvalEvent.payload)
         XCTAssertEqual(approvalPayload.id, askID)
@@ -396,7 +396,7 @@ final class RevisionToolsTests: XCTestCase {
         var rows = QuestionLedger.rows(events: try events())
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows[0].id, askID)
-        XCTAssertEqual(rows[0].tool, "question.ask")
+        XCTAssertEqual(rows[0].tool, "question_ask")
         XCTAssertEqual(rows[0].question, question)
         XCTAssertEqual(rows[0].options, ["猫", "狗"])
         XCTAssertEqual(rows[0].state, .pending)
@@ -417,13 +417,13 @@ final class RevisionToolsTests: XCTestCase {
 
         // 同题归一化去重（历史问过；跨天仍拒）
         let duplicate = try await execute(
-            "question.ask", questionArgs(question: "  你更喜欢猫还是狗？  ", options: ["A", "B"])
+            "question_ask", questionArgs(question: "  你更喜欢猫还是狗？  ", options: ["A", "B"])
         )
         XCTAssertEqual(duplicate.status, .error)
         XCTAssertEqual(duplicate.errorKind, .toolInvalidArgs)
         XCTAssertTrue(duplicate.message?.contains("问过了") ?? false, duplicate.message ?? "")
         clock.advance(24 * 3_600 + 60)
-        let nextDay = try await execute("question.ask", questionArgs(question: "你更喜欢猫还是狗？"))
+        let nextDay = try await execute("question_ask", questionArgs(question: "你更喜欢猫还是狗？"))
         XCTAssertEqual(nextDay.status, .error)
         XCTAssertTrue(nextDay.message?.contains("问过了") ?? false, nextDay.message ?? "")
         XCTAssertEqual(try projector.approvals().count, 1)
@@ -432,9 +432,9 @@ final class RevisionToolsTests: XCTestCase {
     func testQuestionAskSharesAskDailyBudget() async throws {
         let ask1 = try await execute("ask", questionArgs(question: "普通问题？"))
         XCTAssertEqual(ask1.status, .pendingAnswer)
-        let q2 = try await execute("question.ask", questionArgs(question: "修订问题？"))
+        let q2 = try await execute("question_ask", questionArgs(question: "修订问题？"))
         XCTAssertEqual(q2.status, .pendingAnswer)
-        let third = try await execute("question.ask", questionArgs(question: "第三个问题？"))
+        let third = try await execute("question_ask", questionArgs(question: "第三个问题？"))
         XCTAssertEqual(third.status, .error)
         XCTAssertEqual(third.errorKind, .budgetExceeded)
         XCTAssertEqual(third.message, "今天问询次数用完了（每天最多 2 次），先不问了")
@@ -448,21 +448,21 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(used, 2)
 
         clock.advance(24 * 3_600 + 60)
-        let nextDay = try await execute("question.ask", questionArgs(question: "新的一天问题？"))
+        let nextDay = try await execute("question_ask", questionArgs(question: "新的一天问题？"))
         XCTAssertEqual(nextDay.status, .pendingAnswer, nextDay.message ?? "")
     }
 
     func testQuestionAskDedupsAgainstEarlierAsk() async throws {
         let asked = try await execute("ask", questionArgs(question: "你 喜欢 猫 吗？"))
         XCTAssertEqual(asked.status, .pendingAnswer)
-        let duplicate = try await execute("question.ask", questionArgs(question: "你 喜欢   猫 吗？"))
+        let duplicate = try await execute("question_ask", questionArgs(question: "你 喜欢   猫 吗？"))
         XCTAssertEqual(duplicate.status, .error)
         XCTAssertEqual(duplicate.errorKind, .toolInvalidArgs)
         XCTAssertTrue(duplicate.message?.contains("问过了") ?? false, duplicate.message ?? "")
         XCTAssertEqual(try projector.approvals().count, 1)
     }
 
-    // MARK: - 确认工具：prospective.add
+    // MARK: - 确认工具：prospective_add
 
     func testProspectiveAddConfirmApproveAppliesProspectAndReceipt() async throws {
         let u = try await appendUser("周五提醒我交房租")
@@ -474,7 +474,7 @@ final class RevisionToolsTests: XCTestCase {
             "due_at": .string(due),
             "expire_at": .string(expire),
         ])
-        let result = try await execute("prospective.add", args)
+        let result = try await execute("prospective_add", args)
         XCTAssertEqual(result.status, .pendingApproval, result.message ?? "")
         let approvalID = try XCTUnwrap(result.approvalID)
         XCTAssertTrue(approvalID.hasPrefix("appr_"))
@@ -484,7 +484,7 @@ final class RevisionToolsTests: XCTestCase {
         let growths = try growthEvents()
         XCTAssertEqual(growths.count, 1)
         XCTAssertEqual(growths[0].payload.op, "propose")
-        XCTAssertEqual(growths[0].payload.tool, "prospective.add")
+        XCTAssertEqual(growths[0].payload.tool, "prospective_add")
         XCTAssertEqual(growths[0].payload.proposalID, "gp_\(callSeq)")
         XCTAssertEqual(growths[0].payload.args, args)
         XCTAssertEqual(growths[0].payload.evidence, [u.seq])
@@ -492,7 +492,7 @@ final class RevisionToolsTests: XCTestCase {
         let requested = try XCTUnwrap(all.first(where: { $0.type == .approval }))
         let payload = ApprovalPayload(json: requested.payload)
         XCTAssertEqual(payload.id, approvalID)
-        XCTAssertEqual(payload.tool, "prospective.add")
+        XCTAssertEqual(payload.tool, "prospective_add")
         XCTAssertEqual(payload.callSeq, callSeq)
         XCTAssertEqual(payload.status, .requested)
         XCTAssertEqual(payload.preview.title, "我想记住这个承诺：周五交房租")
@@ -510,7 +510,7 @@ final class RevisionToolsTests: XCTestCase {
         let approved = try await center.approve(approvalID)
         XCTAssertEqual(approved.status, "approved")
         let replay = try await executor.executeApproved(
-            approvalID: approvalID, callID: "c_approved", tool: "prospective.add",
+            approvalID: approvalID, callID: "c_approved", tool: "prospective_add",
             arguments: args, turn: nil, approvalSeq: approved.decidedSeq
         )
         XCTAssertEqual(replay.status, .ok, replay.message ?? "")
@@ -521,7 +521,7 @@ final class RevisionToolsTests: XCTestCase {
         }))
         let apply = GrowthPayload(json: applyEvent.payload)
         XCTAssertEqual(apply.proposalID, "gp_\(callSeq)")
-        XCTAssertEqual(apply.tool, "prospective.add")
+        XCTAssertEqual(apply.tool, "prospective_add")
         XCTAssertEqual(apply.args, args)
         XCTAssertEqual(apply.evidence, [u.seq])
         XCTAssertEqual(applyEvent.source, .user)
@@ -548,12 +548,12 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertTrue(executed)
     }
 
-    // MARK: - 确认工具：relationship.propose
+    // MARK: - 确认工具：relationship_propose
 
     func testRelationshipProposeApproveAndRejectWritesGrowthOnce() async throws {
         let u = try await appendUser("记住我朋友阿哲")
         let approveArgs: JSONValue = .object(["name": .string("阿哲"), "rel": .string("朋友")])
-        let pending = try await execute("relationship.propose", approveArgs)
+        let pending = try await execute("relationship_propose", approveArgs)
         XCTAssertEqual(pending.status, .pendingApproval, pending.message ?? "")
         XCTAssertEqual(pending.summary, "我想记下关系：阿哲")
         let pendingID = try XCTUnwrap(pending.approvalID)
@@ -568,7 +568,7 @@ final class RevisionToolsTests: XCTestCase {
 
         let approved = try await center.approve(pendingID)
         let replay = try await executor.executeApproved(
-            approvalID: pendingID, callID: "c_appr", tool: "relationship.propose",
+            approvalID: pendingID, callID: "c_appr", tool: "relationship_propose",
             arguments: approveArgs, turn: nil, approvalSeq: approved.decidedSeq
         )
         XCTAssertEqual(replay.status, .ok, replay.message ?? "")
@@ -578,7 +578,7 @@ final class RevisionToolsTests: XCTestCase {
         }))
         let apply = GrowthPayload(json: applyEvent.payload)
         XCTAssertEqual(apply.proposalID, "gp_\(firstCallSeq)")
-        XCTAssertEqual(apply.tool, "relationship.propose")
+        XCTAssertEqual(apply.tool, "relationship_propose")
         XCTAssertEqual(applyEvent.source, .user)
         let person = try XCTUnwrap(try projector.people().first)
         XCTAssertEqual(person.id, "p_\(applyEvent.seq)")
@@ -590,7 +590,7 @@ final class RevisionToolsTests: XCTestCase {
         let rejectArgs: JSONValue = .object([
             "name": .string("小周"), "rel": .string("同事"), "privacy": .string("private"),
         ])
-        let second = try await execute("relationship.propose", rejectArgs)
+        let second = try await execute("relationship_propose", rejectArgs)
         XCTAssertEqual(second.status, .pendingApproval, second.message ?? "")
         let rejectID = try XCTUnwrap(second.approvalID)
         let secondCallSeq = try XCTUnwrap(try events().last(where: { $0.type == .toolCall })?.seq)
@@ -599,7 +599,7 @@ final class RevisionToolsTests: XCTestCase {
         let rejectGrowths = try growthEvents().filter { $0.payload.op == "reject" }
         XCTAssertEqual(rejectGrowths.count, 1)
         XCTAssertEqual(rejectGrowths[0].payload.proposalID, "gp_\(secondCallSeq)")
-        XCTAssertEqual(rejectGrowths[0].payload.tool, "relationship.propose")
+        XCTAssertEqual(rejectGrowths[0].payload.tool, "relationship_propose")
         XCTAssertEqual(rejectGrowths[0].payload.reason, "user_rejected")
         XCTAssertEqual(rejectGrowths[0].payload.args, rejectArgs)
         XCTAssertEqual(rejectGrowths[0].payload.evidence, [u.seq])
@@ -610,7 +610,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(try growthEvents().filter { $0.payload.op == "reject" }.count, 1, "拒绝幂等")
     }
 
-    // MARK: - 确认工具：user_model.propose
+    // MARK: - 确认工具：user_model_propose
 
     func testUserModelProposeInferenceAndUserSaidWeights() async throws {
         let u = try await appendUser("我一般晚上写代码")
@@ -620,7 +620,7 @@ final class RevisionToolsTests: XCTestCase {
             "evidence": .array([.int(u.seq)]),
             "origin": .string("inference"),
         ])
-        let pending = try await execute("user_model.propose", inferenceArgs)
+        let pending = try await execute("user_model_propose", inferenceArgs)
         XCTAssertEqual(pending.status, .pendingApproval, pending.message ?? "")
         let approvalID = try XCTUnwrap(pending.approvalID)
         let requested = ApprovalPayload(json: try XCTUnwrap(try events().first(where: { $0.type == .approval })).payload)
@@ -629,7 +629,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertTrue(requested.preview.note.contains("推断不会自动升格"))
         let approved = try await center.approve(approvalID)
         let replay = try await executor.executeApproved(
-            approvalID: approvalID, callID: "c_inf", tool: "user_model.propose",
+            approvalID: approvalID, callID: "c_inf", tool: "user_model_propose",
             arguments: inferenceArgs, turn: nil, approvalSeq: approved.decidedSeq
         )
         XCTAssertEqual(replay.status, .ok, replay.message ?? "")
@@ -650,11 +650,11 @@ final class RevisionToolsTests: XCTestCase {
             "statement": .string("晚上写代码"),
             "evidence": .array([.int(u2.seq)]),
         ])
-        let second = try await execute("user_model.propose", saidArgs)
+        let second = try await execute("user_model_propose", saidArgs)
         let secondID = try XCTUnwrap(second.approvalID)
         let secondApproved = try await center.approve(secondID)
         let replay2 = try await executor.executeApproved(
-            approvalID: secondID, callID: "c_said", tool: "user_model.propose",
+            approvalID: secondID, callID: "c_said", tool: "user_model_propose",
             arguments: saidArgs, turn: nil, approvalSeq: secondApproved.decidedSeq
         )
         XCTAssertEqual(replay2.status, .ok, replay2.message ?? "")
@@ -672,7 +672,7 @@ final class RevisionToolsTests: XCTestCase {
         )
         try projector.apply(assistant)
         let growthBefore = try growthEvents().count
-        let ownEvidence = try await execute("user_model.propose", .object([
+        let ownEvidence = try await execute("user_model_propose", .object([
             "topic": .string("猜"),
             "statement": .string("瞎猜"),
             "evidence": .array([.int(assistant.seq)]),
@@ -683,7 +683,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(try growthEvents().count, growthBefore)
 
         // 非法 origin：schema enum 拒，零 growth
-        let badOrigin = try await execute("user_model.propose", .object([
+        let badOrigin = try await execute("user_model_propose", .object([
             "topic": .string("坏"),
             "statement": .string("坏 origin"),
             "evidence": .array([.int(u.seq)]),
@@ -699,14 +699,14 @@ final class RevisionToolsTests: XCTestCase {
     func testConfirmToolRejectMemoryBlocksSameArgsFor24hWithoutGrowth() async throws {
         _ = try await appendUser("周五提醒我交房租")
         let args: JSONValue = .object(["kind": .string("promise"), "title": .string("周五交房租")])
-        let first = try await execute("prospective.add", args)
+        let first = try await execute("prospective_add", args)
         XCTAssertEqual(first.status, .pendingApproval, first.message ?? "")
         let id = try XCTUnwrap(first.approvalID)
         _ = try await center.reject(id)
         let proposesBefore = try growthEvents().filter { $0.payload.op == "propose" }.count
         XCTAssertEqual(proposesBefore, 1)
 
-        let again = try await execute("prospective.add", args)
+        let again = try await execute("prospective_add", args)
         XCTAssertEqual(again.status, .denied)
         XCTAssertTrue(again.message?.contains("24 小时") ?? false, again.message ?? "")
         XCTAssertEqual(try growthEvents().filter { $0.payload.op == "propose" }.count, proposesBefore)
@@ -714,14 +714,14 @@ final class RevisionToolsTests: XCTestCase {
 
         // 不同参数可出卡
         let different = try await execute(
-            "prospective.add", .object(["kind": .string("promise"), "title": .string("周六交房租")])
+            "prospective_add", .object(["kind": .string("promise"), "title": .string("周六交房租")])
         )
         XCTAssertEqual(different.status, .pendingApproval, different.message ?? "")
         XCTAssertEqual(try growthEvents().filter { $0.payload.op == "propose" }.count, proposesBefore + 1)
 
         // 过 24h：同参数重新出卡
         clock.advance(24 * 3_600 + 1)
-        let fresh = try await execute("prospective.add", args)
+        let fresh = try await execute("prospective_add", args)
         XCTAssertEqual(fresh.status, .pendingApproval, fresh.message ?? "")
         XCTAssertEqual(try growthEvents().filter { $0.payload.op == "propose" }.count, proposesBefore + 2)
     }
@@ -731,7 +731,7 @@ final class RevisionToolsTests: XCTestCase {
     /// 直接写账本冻结 / 解冻事件（与设置「成长」页开关同路径：`GrowthActions.setFrozen`）。
     private func writeFreeze(_ frozen: Bool) async throws {
         let event = try await writer.appendGrowth(
-            op: frozen ? "freeze" : "unfreeze", tool: "growth.freeze",
+            op: frozen ? "freeze" : "unfreeze", tool: "growth_freeze",
             args: .object(["frozen": .bool(frozen)]), source: .user
         )
         try projector.apply(event)
@@ -744,19 +744,19 @@ final class RevisionToolsTests: XCTestCase {
         var growths = try growthEvents()
         XCTAssertEqual(growths.count, 1)
         XCTAssertEqual(growths[0].payload.op, "freeze")
-        XCTAssertEqual(growths[0].payload.tool, "growth.freeze")
+        XCTAssertEqual(growths[0].payload.tool, "growth_freeze")
         XCTAssertEqual(growths[0].payload.args, .object(["frozen": .bool(true)]))
         XCTAssertEqual(growths[0].payload.proposalID, "")
         XCTAssertEqual(growths[0].payload.evidence, [])
         XCTAssertTrue(try projector.growthProposals().isEmpty, "freeze 不插提案")
 
         let calls: [(String, JSONValue)] = [
-            ("style.note", styleArgs(trait: "短", note: "短回复", evidence: [u1.seq, u2.seq], conf: "explicit")),
-            ("procedural.learn", proceduralArgs(name: "做法", whenToUse: "需要时", steps: ["一"])),
-            ("question.ask", questionArgs(question: "冻着还能问吗？")),
-            ("prospective.add", .object(["kind": .string("promise"), "title": .string("冻着还能记吗")])),
-            ("relationship.propose", .object(["name": .string("冻"), "rel": .string("测试")])),
-            ("user_model.propose", .object([
+            ("style_note", styleArgs(trait: "短", note: "短回复", evidence: [u1.seq, u2.seq], conf: "explicit")),
+            ("procedural_learn", proceduralArgs(name: "做法", whenToUse: "需要时", steps: ["一"])),
+            ("question_ask", questionArgs(question: "冻着还能问吗？")),
+            ("prospective_add", .object(["kind": .string("promise"), "title": .string("冻着还能记吗")])),
+            ("relationship_propose", .object(["name": .string("冻"), "rel": .string("测试")])),
+            ("user_model_propose", .object([
                 "topic": .string("冻"), "statement": .string("冻结中"),
                 "evidence": .array([.int(u1.seq)]),
             ])),
@@ -780,7 +780,7 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(RevisionState.isFrozen(events: try events()), false)
 
         let style = try await execute(
-            "style.note",
+            "style_note",
             styleArgs(trait: "短", note: "短回复", evidence: [u1.seq, u2.seq], conf: "explicit")
         )
         XCTAssertEqual(style.status, .ok, style.message ?? "")
@@ -790,7 +790,7 @@ final class RevisionToolsTests: XCTestCase {
     func testApproveReplayWhileFrozenErrorsAndKeepsProposalProposed() async throws {
         _ = try await appendUser("周五提醒我交房租")
         let args: JSONValue = .object(["kind": .string("promise"), "title": .string("周五交房租")])
-        let pending = try await execute("prospective.add", args)
+        let pending = try await execute("prospective_add", args)
         XCTAssertEqual(pending.status, .pendingApproval)
         let approvalID = try XCTUnwrap(pending.approvalID)
         let requested = ApprovalPayload(json: try XCTUnwrap(try events().first(where: { $0.type == .approval })).payload)
@@ -800,7 +800,7 @@ final class RevisionToolsTests: XCTestCase {
         let approved = try await center.approve(approvalID)
         XCTAssertEqual(approved.status, "approved")
         let replay = try await executor.executeApproved(
-            approvalID: approvalID, callID: "c_appr_frozen", tool: "prospective.add",
+            approvalID: approvalID, callID: "c_appr_frozen", tool: "prospective_add",
             arguments: args, turn: nil, approvalSeq: approved.decidedSeq
         )
         XCTAssertEqual(replay.status, .error)
@@ -819,7 +819,7 @@ final class RevisionToolsTests: XCTestCase {
         let callArgs = styleArgs(trait: "短", note: "短回复", evidence: [setupUser.seq], conf: "explicit")
         let argsText = String(decoding: try JSONEncoder().encode(callArgs), as: UTF8.self)
         let freezeEvent = try await writer.appendGrowth(
-            op: "freeze", tool: "growth.freeze",
+            op: "freeze", tool: "growth_freeze",
             args: .object(["frozen": .bool(true)]), source: .assistant
         )
         try projector.apply(freezeEvent)
@@ -829,7 +829,7 @@ final class RevisionToolsTests: XCTestCase {
                 return ModelResponse(
                     text: "", finishReason: "tool_calls",
                     usage: TokenUsage(prompt: 10, completion: 5),
-                    toolCalls: [ModelToolCall(id: "m1", name: "style.note", arguments: argsText)]
+                    toolCalls: [ModelToolCall(id: "m1", name: "style_note", arguments: argsText)]
                 )
             }
             return ModelResponse(text: "好。", usage: TokenUsage(prompt: 20, completion: 4))
@@ -852,7 +852,7 @@ final class RevisionToolsTests: XCTestCase {
         }
         let all = try events()
         let reject = try XCTUnwrap(all.last(where: {
-            $0.type == .toolResult && ToolResultPayload(json: $0.payload).tool == "style.note"
+            $0.type == .toolResult && ToolResultPayload(json: $0.payload).tool == "style_note"
         }))
         let payload = ToolResultPayload(json: reject.payload)
         XCTAssertEqual(payload.status, .error)

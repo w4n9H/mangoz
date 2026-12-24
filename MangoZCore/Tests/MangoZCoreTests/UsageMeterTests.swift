@@ -83,7 +83,7 @@ final class UsageMeterTests: XCTestCase {
         let meter = UsageMeter()
         let policy = await meter.policy(for: "ask")
         XCTAssertEqual(policy, UsagePolicy(limit: 2, period: .day))
-        let unknown = await meter.policy(for: "wake.schedule")
+        let unknown = await meter.policy(for: "wake_schedule")
         XCTAssertNil(unknown, "未知 kind 不设默认上限")
     }
 

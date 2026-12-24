@@ -25,7 +25,7 @@ public struct UsagePolicy: Equatable, Sendable {
 public actor UsageMeter {
     public static let askDailyLimit = 2
     public static let askPolicy = UsagePolicy(limit: askDailyLimit, period: .day)
-    /// P6：自动修订周预算（`style.note` + `procedural.learn` 共用 3 条 / ISO 周）。
+    /// P6：自动修订周预算（`style_note` + `procedural_learn` 共用 3 条 / ISO 周）。
     public static let autoRevisionKind = "auto_revision"
     public static let autoRevisionPolicy = UsagePolicy(
         limit: GrowthGate.autoRevisionWeeklyLimit, period: .week

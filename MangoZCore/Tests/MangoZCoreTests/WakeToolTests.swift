@@ -2,7 +2,7 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// P4.4：`wake.schedule` 工具点亮（预算 / 单目标 3 / 退避 / expire / 第 6 次审批卡 / 批准幂等）。
+/// P4.4：`wake_schedule` 工具点亮（预算 / 单目标 3 / 退避 / expire / 第 6 次审批卡 / 批准幂等）。
 final class WakeToolTests: XCTestCase {
     private let tz = TimeZone(secondsFromGMT: 8 * 3600)!
     private var root: URL!
@@ -143,7 +143,7 @@ final class WakeToolTests: XCTestCase {
     }
 
     private func execute(_ args: JSONValue, turn: String = "t_0001", callID: String = "call_wake") async throws -> ToolExecution {
-        try await executor.execute(callID: callID, tool: "wake.schedule", arguments: args, turn: turn)
+        try await executor.execute(callID: callID, tool: "wake_schedule", arguments: args, turn: turn)
     }
 
     private func events() throws -> [LedgerEvent] {
@@ -171,10 +171,10 @@ final class WakeToolTests: XCTestCase {
     func testRegistryExposesWakeSchedule15And13() {
         XCTAssertEqual(ToolRegistry.requestNames(webEnabled: true).count, 15)
         XCTAssertEqual(ToolRegistry.requestNames(webEnabled: false).count, 13)
-        XCTAssertTrue(ToolRegistry.requestNames(webEnabled: false).contains("wake.schedule"))
+        XCTAssertTrue(ToolRegistry.requestNames(webEnabled: false).contains("wake_schedule"))
         XCTAssertTrue(ToolRegistry.requestNames(webEnabled: false).contains("job"))
-        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("skill.load"))
-        let spec = ToolRegistry.spec(named: "wake.schedule")
+        XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("skill_load"))
+        let spec = ToolRegistry.spec(named: "wake_schedule")
         XCTAssertEqual(spec?.effect, .write)
         XCTAssertEqual(spec?.gate, .auto)
         XCTAssertEqual(spec?.timeoutSeconds, 10)
@@ -184,7 +184,7 @@ final class WakeToolTests: XCTestCase {
         XCTAssertNotNil(properties?["prospective_id"])
         XCTAssertEqual(schema?["required"]?.arrayValue?.compactMap(\.stringValue), ["because", "check"])
         let conventions = ToolRegistry.conventions(webEnabled: true)
-        XCTAssertTrue(conventions.contains("wake.schedule"))
+        XCTAssertTrue(conventions.contains("wake_schedule"))
         XCTAssertTrue(conventions.contains("5 次/天"))
         XCTAssertTrue(conventions.contains("1×→3×→6×"))
     }
@@ -200,7 +200,7 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(all.map(\.type), [.userMessage, .toolCall, .prospect, .wake, .toolResult])
 
         let call = ToolCallPayload(json: all[1].payload)
-        XCTAssertEqual(call.tool, "wake.schedule")
+        XCTAssertEqual(call.tool, "wake_schedule")
         XCTAssertEqual(call.effect, .write)
 
         let prospect = ProspectPayload(json: all[2].payload)
@@ -252,7 +252,7 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(result.meta?["clamped"]?.boolValue, false)
     }
 
-    /// 同名 open 前瞻（例如刚批准 `prospective.add`）在用户回合用 `title` 排唤醒时直接复用，不再新建第二条。
+    /// 同名 open 前瞻（例如刚批准 `prospective_add`）在用户回合用 `title` 排唤醒时直接复用，不再新建第二条。
     func testScheduleWithTitleReusesExistingOpenSameTitleProspect() async throws {
         _ = try await appendUser("下午提醒我京东买一盒巧克力")
         try await appendOpenProspect(id: "p_buy_choc", title: "京东买一盒巧克力")
@@ -555,7 +555,7 @@ final class WakeToolTests: XCTestCase {
         // 卡上的 preview：第 6 次确认卡
         let approvalPayloads = try events().filter { $0.type == .approval }.map { ApprovalPayload(json: $0.payload) }
         let card = try XCTUnwrap(approvalPayloads.first { $0.id == approvalID })
-        XCTAssertEqual(card.tool, "wake.schedule")
+        XCTAssertEqual(card.tool, "wake_schedule")
         XCTAssertEqual(card.status, .requested)
         XCTAssertEqual(card.preview.title, "第 6 次自定唤醒")
         XCTAssertEqual(card.preview.lines.count, 3)
@@ -574,7 +574,7 @@ final class WakeToolTests: XCTestCase {
             $0.type == .approval && ApprovalPayload(json: $0.payload).id == approvalID
         }).seq
         let approvedExecution = try await executor.executeApproved(
-            approvalID: approvalID, callID: "f6_approved", tool: "wake.schedule",
+            approvalID: approvalID, callID: "f6_approved", tool: "wake_schedule",
             arguments: args6, turn: "t_0002", approvalSeq: approvalSeq
         )
         XCTAssertEqual(approvedExecution.status, .ok, "\(approvedExecution.message ?? "")")
@@ -599,7 +599,7 @@ final class WakeToolTests: XCTestCase {
 
         // 同一 approval 幂等：再执行不重复建
         let repeatExecution = try await executor.executeApproved(
-            approvalID: approvalID, callID: "f6_approved_again", tool: "wake.schedule",
+            approvalID: approvalID, callID: "f6_approved_again", tool: "wake_schedule",
             arguments: args6, turn: "t_0003", approvalSeq: approvalSeq
         )
         XCTAssertEqual(repeatExecution.status, .ok)

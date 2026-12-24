@@ -1,6 +1,6 @@
 import Foundation
 
-/// 提问台账一行（`question.ask` / `ask` 共用；从账本现读现拼，不缓存不写库）。
+/// 提问台账一行（`question_ask` / `ask` 共用；从账本现读现拼，不缓存不写库）。
 public struct QuestionLedgerRow: Equatable, Sendable {
     public enum State: String, Equatable, Sendable {
         case pending
@@ -17,7 +17,7 @@ public struct QuestionLedgerRow: Equatable, Sendable {
     }
 
     public var id: String
-    /// `ask`（P3 普通问询）或 `question.ask`（P6 修订工具）
+    /// `ask`（P3 普通问询）或 `question_ask`（P6 修订工具）
     public var tool: String
     public var question: String
     public var normalizedQuestion: String
@@ -58,7 +58,7 @@ public struct QuestionLedgerRow: Equatable, Sendable {
 public enum QuestionLedger {
     public static let dailyLimit = 2
     public static let askTool = "ask"
-    public static let questionAskTool = "question.ask"
+    public static let questionAskTool = "question_ask"
     public static let answerSummaryLength = 40
 
     /// 归一化：去首尾空白、连续空白合并为一个空格、小写（去重口径）。
@@ -81,7 +81,7 @@ public enum QuestionLedger {
         return askedQuestions(events: events).contains(normalized)
     }
 
-    /// 当天 `approval(tool:"ask", status=requested)` 事件数（含 `ask` 与 `question.ask`）。
+    /// 当天 `approval(tool:"ask", status=requested)` 事件数（含 `ask` 与 `question_ask`）。
     public static func askedTodayCount(
         events: [LedgerEvent], now: Date, timeZone: TimeZone = .current
     ) -> Int {

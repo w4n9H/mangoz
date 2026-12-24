@@ -38,7 +38,7 @@ private final class HangingModelClient: ModelClient, @unchecked Sendable {
     }
 }
 
-/// 第一步回一个 `shell.run` 工具调用（读类：`cat <fifo>` 会一直阻塞），第二步正常回话。
+/// 第一步回一个 `shell_run` 工具调用（读类：`cat <fifo>` 会一直阻塞），第二步正常回话。
 private final class ShellToolModelClient: ModelClient, @unchecked Sendable {
     private let lock = NSLock()
     private var _count = 0
@@ -62,7 +62,7 @@ private final class ShellToolModelClient: ModelClient, @unchecked Sendable {
         if index == 1 {
             return ModelResponse(
                 text: "", finishReason: "tool_calls", usage: TokenUsage(prompt: 1, completion: 1),
-                toolCalls: [ModelToolCall(id: "c1", name: "shell.run", arguments: arguments)]
+                toolCalls: [ModelToolCall(id: "c1", name: "shell_run", arguments: arguments)]
             )
         }
         return ModelResponse(text: "不该到这。", usage: TokenUsage(prompt: 1, completion: 1))
@@ -198,7 +198,7 @@ final class CancelTests: XCTestCase {
         XCTAssertEqual(events.map(\.type), [.userMessage, .contextSnapshot, .toolCall, .toolResult])
         let output = ToolResultPayload(json: events[3].payload)
         XCTAssertEqual(output.callID, "c1")
-        XCTAssertEqual(output.tool, "shell.run")
+        XCTAssertEqual(output.tool, "shell_run")
         XCTAssertEqual(output.status, .cancelled)
         XCTAssertEqual(output.errorKind, .cancelled)
         XCTAssertEqual(output.message, "已停止")

@@ -14,22 +14,22 @@ public enum GrowthGateError: Error, Equatable, Sendable {
 
 /// 统一证据门 / 提案校验 / 冻结门 / 自动修订周预算（纯函数，读账本事件）。
 public enum GrowthGate {
-    /// 6 个修订工具（与 `ToolRegistry` 自我修订组一致；`growth.freeze` 已砍，冻结走设置开关）。
+    /// 6 个修订工具（与 `ToolRegistry` 自我修订组一致；`growth_freeze` 已砍，冻结走设置开关）。
     public static let revisionToolNames: [String] = [
-        "style.note", "procedural.learn", "question.ask",
-        "prospective.add", "relationship.propose", "user_model.propose",
+        "style_note", "procedural_learn", "question_ask",
+        "prospective_add", "relationship_propose", "user_model_propose",
     ]
-    /// 会写 `growth(propose)` 的 6 个工具（不含 `growth.freeze`；`question.ask` 另走问询卡不落提案）。
+    /// 会写 `growth(propose)` 的 6 个工具（不含 `growth_freeze`；`question_ask` 另走问询卡不落提案）。
     public static let proposalToolNames: [String] = [
-        "style.note", "procedural.learn", "question.ask",
-        "prospective.add", "relationship.propose", "user_model.propose",
+        "style_note", "procedural_learn", "question_ask",
+        "prospective_add", "relationship_propose", "user_model_propose",
     ]
     /// 需确认卡的 3 个修订工具。
     public static let confirmToolNames: [String] = [
-        "prospective.add", "relationship.propose", "user_model.propose",
+        "prospective_add", "relationship_propose", "user_model_propose",
     ]
-    /// 自动修订周预算计数的工具（`style.note` + `procedural.learn` 合计）。
-    public static let autoRevisionToolNames: [String] = ["style.note", "procedural.learn"]
+    /// 自动修订周预算计数的工具（`style_note` + `procedural_learn` 合计）。
+    public static let autoRevisionToolNames: [String] = ["style_note", "procedural_learn"]
     /// 自动修订周预算上限：3 条 / ISO 周。
     public static let autoRevisionWeeklyLimit = 3
     /// 可用作证据的事件类型：原始来源 / 用户主权 / 工具回执。
@@ -57,23 +57,23 @@ public enum GrowthGate {
 
     // MARK: - 提案校验
 
-    /// `style.note` 的 `conf`：缺省 `observed`；非法值 nil。
+    /// `style_note` 的 `conf`：缺省 `observed`；非法值 nil。
     public static func styleConf(args: JSONValue) -> String? {
         guard let raw = args["conf"] else { return "observed" }
         guard let value = raw.stringValue, value == "observed" || value == "explicit" else { return nil }
         return value
     }
 
-    /// `user_model.propose` 的 `origin`：缺省 `user_said`；非法值 nil。
+    /// `user_model_propose` 的 `origin`：缺省 `user_said`；非法值 nil。
     public static func userModelOrigin(args: JSONValue) -> String? {
         guard let raw = args["origin"] else { return "user_said" }
         guard let value = raw.stringValue, value == "user_said" || value == "inference" else { return nil }
         return value
     }
 
-    /// 工具 ∈ 6 个可提案工具（不含 `growth.freeze`）；args 非空对象；证据过门；
-    /// `style.note` 另守「单次对话不生效」（observed 需 ≥2 条不同 `user_message` seq）；
-    /// `user_model.propose` 只认 `origin ∈ {user_said, inference}`。
+    /// 工具 ∈ 6 个可提案工具（不含 `growth_freeze`）；args 非空对象；证据过门；
+    /// `style_note` 另守「单次对话不生效」（observed 需 ≥2 条不同 `user_message` seq）；
+    /// `user_model_propose` 只认 `origin ∈ {user_said, inference}`。
     public static func validateProposal(
         tool: String, args: JSONValue, evidence: [Int64], events: [LedgerEvent]
     ) -> GrowthGateError? {
@@ -86,7 +86,7 @@ public enum GrowthGate {
         if let error = validateEvidence(evidence, events: events) { return error }
 
         switch tool {
-        case "style.note":
+        case "style_note":
             guard let conf = styleConf(args: args) else {
                 return .invalidArgs("conf 只能是 observed 或 explicit")
             }
@@ -100,7 +100,7 @@ public enum GrowthGate {
                     return .invalidArgs("单次对话不生效：再观察一次，或等你明说")
                 }
             }
-        case "user_model.propose":
+        case "user_model_propose":
             guard userModelOrigin(args: args) != nil else {
                 return .invalidArgs("origin 只能是 user_said 或 inference")
             }
@@ -122,7 +122,7 @@ public enum GrowthGate {
 
     // MARK: - 自动修订周预算
 
-    /// 当前 ISO 周内 `growth(apply, tool ∈ {style.note, procedural.learn})` 条数。
+    /// 当前 ISO 周内 `growth(apply, tool ∈ {style_note, procedural_learn})` 条数。
     public static func autoRevisionUsedThisWeek(
         events: [LedgerEvent], now: Date, timeZone: TimeZone = .current
     ) -> Int {

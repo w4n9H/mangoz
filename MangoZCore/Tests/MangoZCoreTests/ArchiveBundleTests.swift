@@ -43,7 +43,7 @@ final class ArchiveBundleTests: XCTestCase {
                 id: "ep_4", day: "2026-12-21", title: "打招呼", body: "她问好。", fromSeq: 2, toSeq: 3
             ).json),
             ev(5, .growth, .nightly, GrowthPayload(
-                op: "apply", tool: "relationship.propose", proposalID: "gp_5",
+                op: "apply", tool: "relationship_propose", proposalID: "gp_5",
                 args: .object(["name": .string("阿哲"), "rel": .string("朋友")]), evidence: [2]
             ).json),
             ev(6, .correction, .user, CorrectionPayload(
@@ -199,7 +199,7 @@ final class ArchiveBundleTests: XCTestCase {
             root: home1, options: ArchiveOptions(people: false, prospects: true, blobs: false),
             clock: FixedClock(fixedDate)
         )
-        XCTAssertEqual(report.stripped, 2, "relationship.propose + about p_ 的 correction")
+        XCTAssertEqual(report.stripped, 2, "relationship_propose + about p_ 的 correction")
         let lines = report.bundle.volumes[0].lines
         for index in [4, 5] { // seq 5 / seq 6
             let shell = try LedgerCodec.decodeLine(Data(lines[index].utf8))

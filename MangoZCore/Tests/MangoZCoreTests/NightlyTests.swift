@@ -146,7 +146,7 @@ final class NightlyTests: XCTestCase {
     /// 标准 mock：情景 / 提案 / 抽检可按需返回。
     private func standardHandler(
         episodes: String = #"{"episodes":[{"title":"聊拿铁","body":"她说爱喝拿铁。","from_seq":2,"to_seq":2}]}"#,
-        proposals: String = #"{"proposals":[{"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]}]}"#,
+        proposals: String = #"{"proposals":[{"tool":"user_model_propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]}]}"#,
         audit: String = #"{"items":[{"seq":2,"unsupported":0,"citations_ok":true}]}"#
     ) -> NightlyMockModel.Handler {
         { request in
@@ -243,10 +243,10 @@ final class NightlyTests: XCTestCase {
     func testProposalsTruncatedToThree() async throws {
         let four = """
         {"proposals":[
-          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
-          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[2]},
-          {"tool":"procedural.learn","args":{"name":"周报","when_to_use":"写周报","steps":["先结论"]},"evidence":[2]},
-          {"tool":"relationship.propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
+          {"tool":"user_model_propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
+          {"tool":"style_note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[2]},
+          {"tool":"procedural_learn","args":{"name":"周报","when_to_use":"写周报","steps":["先结论"]},"evidence":[2]},
+          {"tool":"relationship_propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
         ]}
         """
         let h = try harness(handler: standardHandler(proposals: four))
@@ -271,11 +271,11 @@ final class NightlyTests: XCTestCase {
     func testOwnWordsAndInvalidConfOriginProposalsDropped() async throws {
         let proposals = """
         {"proposals":[
-          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[3]},
-          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁","origin":"guess"},"evidence":[2]},
-          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"maybe"},"evidence":[2]},
-          {"tool":"prospective.add","args":{},"evidence":[2]},
-          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁","origin":"inference"},"evidence":[2]}
+          {"tool":"style_note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[3]},
+          {"tool":"user_model_propose","args":{"topic":"咖啡","statement":"爱喝拿铁","origin":"guess"},"evidence":[2]},
+          {"tool":"style_note","args":{"trait":"说话","note":"先结论","conf":"maybe"},"evidence":[2]},
+          {"tool":"prospective_add","args":{},"evidence":[2]},
+          {"tool":"user_model_propose","args":{"topic":"咖啡","statement":"爱喝拿铁","origin":"inference"},"evidence":[2]}
         ]}
         """
         let h = try harness(handler: standardHandler(proposals: proposals))
@@ -286,7 +286,7 @@ final class NightlyTests: XCTestCase {
         let written = ledger.filter { $0.type == .growth && GrowthPayload(json: $0.payload).op == "propose" }
         XCTAssertEqual(written.count, 1, "自己话 / 非法 conf / 非法 origin / 空参数都被丢")
         let payload = GrowthPayload(json: written[0].payload)
-        XCTAssertEqual(payload.tool, "user_model.propose")
+        XCTAssertEqual(payload.tool, "user_model_propose")
         XCTAssertEqual(payload.args["origin"]?.stringValue, "inference")
         XCTAssertEqual(NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload).proposals, 1)
     }
@@ -294,8 +294,8 @@ final class NightlyTests: XCTestCase {
     func testNightlyProposalsDecideAcceptAndReject() async throws {
         let proposals = """
         {"proposals":[
-          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
-          {"tool":"relationship.propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
+          {"tool":"user_model_propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
+          {"tool":"relationship_propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
         ]}
         """
         let h = try harness(handler: standardHandler(proposals: proposals))
@@ -312,8 +312,8 @@ final class NightlyTests: XCTestCase {
             idGen: IDGen(turn: { "t_0001" }, entity: { NightlyOrganizerTestsID.next(prefix: $0) }),
             timeZone: tz
         )
-        let acceptID = try XCTUnwrap(ids["user_model.propose"])
-        let rejectID = try XCTUnwrap(ids["relationship.propose"])
+        let acceptID = try XCTUnwrap(ids["user_model_propose"])
+        let rejectID = try XCTUnwrap(ids["relationship_propose"])
         let accepted = try await actions.decide(proposalID: acceptID, accept: true)
         XCTAssertEqual(accepted.status, "accepted")
         let rejected = try await actions.decide(proposalID: rejectID, accept: false)
@@ -329,8 +329,8 @@ final class NightlyTests: XCTestCase {
     func testNightlyFinishSweepsExpiredProposalsEvenFrozen() async throws {
         let proposals = """
         {"proposals":[
-          {"tool":"user_model.propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
-          {"tool":"relationship.propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
+          {"tool":"user_model_propose","args":{"topic":"咖啡","statement":"爱喝拿铁"},"evidence":[2]},
+          {"tool":"relationship_propose","args":{"name":"阿哲","rel":"朋友"},"evidence":[2]}
         ]}
         """
         let h = try harness(handler: standardHandler(proposals: proposals))
@@ -383,11 +383,11 @@ final class NightlyTests: XCTestCase {
     func testInvalidOrOrphanEvidenceProposalsDropped() async throws {
         let proposals = """
         {"proposals":[
-          {"tool":"user_model.propose","args":{"topic":"无证据","statement":"x"}},
-          {"tool":"user_model.propose","args":{"topic":"孤儿","statement":"y"},"evidence":[999]},
-          {"tool":"question.ask","args":{"question":"?"},"evidence":[2]},
-          {"tool":"user_model.propose","args":{},"evidence":[2]},
-          {"tool":"style.note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[2]}
+          {"tool":"user_model_propose","args":{"topic":"无证据","statement":"x"}},
+          {"tool":"user_model_propose","args":{"topic":"孤儿","statement":"y"},"evidence":[999]},
+          {"tool":"question_ask","args":{"question":"?"},"evidence":[2]},
+          {"tool":"user_model_propose","args":{},"evidence":[2]},
+          {"tool":"style_note","args":{"trait":"说话","note":"先结论","conf":"explicit"},"evidence":[2]}
         ]}
         """
         let h = try harness(handler: standardHandler(proposals: proposals))
@@ -397,7 +397,7 @@ final class NightlyTests: XCTestCase {
         let ledger = try h.reader.readAll()
         let written = ledger.filter { $0.type == .growth && GrowthPayload(json: $0.payload).op == "propose" }
         XCTAssertEqual(written.count, 1)
-        XCTAssertEqual(GrowthPayload(json: written[0].payload).tool, "style.note")
+        XCTAssertEqual(GrowthPayload(json: written[0].payload).tool, "style_note")
         XCTAssertEqual(GrowthPayload(json: written[0].payload).evidence, [2])
         XCTAssertEqual(NightlyPayload(json: try XCTUnwrap(ledger.last { $0.type == .nightly }).payload).proposals, 1)
     }

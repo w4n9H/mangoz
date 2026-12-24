@@ -48,6 +48,31 @@ public enum AppPaths {
         cacheDirectory(root: root).appending(path: "speech", directoryHint: .isDirectory)
     }
 
+    /// `~/.mangoz/worktrees/<repo_slug>/<task_id>`：任务 worktree 根（P8）。
+    public static func worktreesRoot(root: URL) -> URL {
+        root.appending(path: "worktrees", directoryHint: .isDirectory)
+    }
+
+    /// `~/.mangoz/workbench/`：工作台运行期目录（不存会话 / transcript，P8）。
+    public static func workbenchDirectory(root: URL) -> URL {
+        root.appending(path: "workbench", directoryHint: .isDirectory)
+    }
+
+    /// `workbench/tmp/`：任务专属临时目录的父目录（每任务 `<task_id>` 作 shell 的 TMPDIR）。
+    public static func workbenchTmpDirectory(root: URL) -> URL {
+        workbenchDirectory(root: root).appending(path: "tmp", directoryHint: .isDirectory)
+    }
+
+    /// `workbench/sandbox/`：任务 Seatbelt profile 目录（`<task_id>.sb`）。
+    public static func workbenchSandboxDirectory(root: URL) -> URL {
+        workbenchDirectory(root: root).appending(path: "sandbox", directoryHint: .isDirectory)
+    }
+
+    /// `workbench/run/`：运行期标记目录（预留：运行中任务标记）。
+    public static func workbenchRunDirectory(root: URL) -> URL {
+        workbenchDirectory(root: root).appending(path: "run", directoryHint: .isDirectory)
+    }
+
     public static func lockFile(root: URL) -> URL {
         root.appending(path: ".lock")
     }

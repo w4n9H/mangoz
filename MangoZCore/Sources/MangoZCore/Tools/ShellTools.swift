@@ -1,6 +1,6 @@
 import Foundation
 
-/// `shell.run` 的 effect 判定结果（`P3 §5.4`）。
+/// `shell_run` 的 effect 判定结果（`P3 §5.4`）。
 ///
 /// 四档：只读白名单 → `read` 自动；不可逆模式 → `irreversible` 双确认；
 /// `sudo` → 直接 denied；其余一律 `write` 确认（默认 deny 的姿态：不认识的命令从不自动）。
@@ -221,17 +221,30 @@ public struct ShellResult: Equatable, Sendable {
     public var stderr: String
     public var timedOut: Bool
     public var truncated: Bool
+    /// P8：被 `shouldCancel` 主动取消（杀进程组）；与超时区分
+    public var cancelled: Bool
 
-    public init(exitCode: Int32, stdout: String, stderr: String, timedOut: Bool, truncated: Bool = false) {
+    public init(
+        exitCode: Int32,
+        stdout: String,
+        stderr: String,
+        timedOut: Bool,
+        truncated: Bool = false,
+        cancelled: Bool = false
+    ) {
         self.exitCode = exitCode
         self.stdout = stdout
         self.stderr = stderr
         self.timedOut = timedOut
         self.truncated = truncated
+        self.cancelled = cancelled
     }
 }
 
-/// 跑一条命令（`/bin/zsh -lc`），独立进程组，超时杀整组；输出上限截断。
+/// 跑一条命令（默认 `/bin/zsh -lc`），独立进程组，超时 / 取消杀整组（SIGTERM → 5 s → SIGKILL）；输出上限截断。
+///
+/// P8：`spawnPrefix` 非空时用它作可执行文件与前置参数（例如 `["/usr/bin/sandbox-exec", "-f", profile]`，
+/// 随后仍接 `/bin/zsh -lc <command>`）；`shouldCancel` 每 5 ms 轮询一次，命中即杀整组。
 public enum ShellRunner {
     public static func run(
         command: String,
@@ -239,7 +252,9 @@ public enum ShellRunner {
         timeout: TimeInterval,
         maxOutputBytes: Int = 65_536,
         environment: [String: String]? = nil,
-        onSpawn: (@Sendable (pid_t) -> Void)? = nil
+        onSpawn: (@Sendable (pid_t) -> Void)? = nil,
+        spawnPrefix: [String] = [],
+        shouldCancel: (@Sendable () -> Bool)? = nil
     ) -> ShellResult {
         var outPipe: [Int32] = [-1, -1]
         var errPipe: [Int32] = [-1, -1]
@@ -265,7 +280,10 @@ public enum ShellRunner {
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP))
         posix_spawnattr_setpgroup(&attr, 0)
 
-        let argvStrings = ["/bin/zsh", "-lc", command]
+        let executablePath = spawnPrefix.first ?? "/bin/zsh"
+        let argvStrings = spawnPrefix.isEmpty
+            ? ["/bin/zsh", "-lc", command]
+            : spawnPrefix + ["/bin/zsh", "-lc", command]
         var argv: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) } + [nil]
         defer { argv.forEach { if let pointer = $0 { free(pointer) } } }
         let envStrings = (environment ?? ProcessInfo.processInfo.environment).map { "\($0.key)=\($0.value)" }
@@ -275,7 +293,7 @@ public enum ShellRunner {
         var pid: pid_t = 0
         let rc: Int32 = argv.withUnsafeBufferPointer { argvBuf in
             envp.withUnsafeBufferPointer { envBuf in
-                posix_spawn(&pid, "/bin/zsh", &actions, &attr, argvBuf.baseAddress, envBuf.baseAddress)
+                posix_spawn(&pid, executablePath, &actions, &attr, argvBuf.baseAddress, envBuf.baseAddress)
             }
         }
         close(outPipe[1])
@@ -307,14 +325,14 @@ public enum ShellRunner {
         var status: Int32 = 0
         let deadline = Date().addingTimeInterval(timeout)
         var timedOut = false
+        var cancelled = false
         while true {
             let waited = waitpid(pid, &status, WNOHANG)
             if waited == pid || waited < 0 { break }
-            if Date() >= deadline {
-                timedOut = true
-                kill(-pid, SIGKILL)
-                kill(pid, SIGKILL)
-                _ = waitpid(pid, &status, 0)
+            let cancelHit = shouldCancel?() == true
+            if cancelHit || Date() >= deadline {
+                if cancelHit { cancelled = true } else { timedOut = true }
+                Self.terminateGroup(pid: pid, status: &status)
                 break
             }
             usleep(5_000)
@@ -326,11 +344,26 @@ public enum ShellRunner {
         let truncated = outData.count > maxOutputBytes || errData.count > maxOutputBytes
         let stdout = String(decoding: outData.prefix(maxOutputBytes), as: UTF8.self)
         let stderr = String(decoding: errData.prefix(maxOutputBytes), as: UTF8.self)
-        let exitCode: Int32 = timedOut ? 124 : Self.exitCode(from: status)
+        let exitCode: Int32 = timedOut ? 124 : (cancelled ? 130 : Self.exitCode(from: status))
         return ShellResult(
             exitCode: exitCode, stdout: stdout, stderr: stderr,
-            timedOut: timedOut, truncated: truncated
+            timedOut: timedOut, truncated: truncated, cancelled: cancelled
         )
+    }
+
+    /// 杀整组：SIGTERM → 最多 5 s 等退出 → SIGKILL（P8 §6 进程边界）。
+    private static func terminateGroup(pid: pid_t, status: inout Int32) {
+        kill(-pid, SIGTERM)
+        kill(pid, SIGTERM)
+        let gracefulDeadline = Date().addingTimeInterval(5)
+        while Date() < gracefulDeadline {
+            let waited = waitpid(pid, &status, WNOHANG)
+            if waited == pid || waited < 0 { return }
+            usleep(10_000)
+        }
+        kill(-pid, SIGKILL)
+        kill(pid, SIGKILL)
+        _ = waitpid(pid, &status, 0)
     }
 
     private static func exitCode(from status: Int32) -> Int32 {

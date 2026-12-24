@@ -104,7 +104,7 @@ public struct KeychainStore: Sendable {
     }
 }
 
-/// DeepSeek API key 的唯一来源（可选，仅用于 `web.search` / `web.fetch`）：
+/// DeepSeek API key 的唯一来源（可选，仅用于 `web_search` / `web_fetch`）：
 /// 与 MiniMax key 共用一条钥匙串条目（`KeychainVault`：service `app.mangoz.vault` / account `v1`，
 /// 逻辑键 `deepseek`）；不共用 MangoY 的 `cn.mangoy.secrets`。key 不进账本 / 快照 / 日志。
 public enum DeepSeekKeychain {

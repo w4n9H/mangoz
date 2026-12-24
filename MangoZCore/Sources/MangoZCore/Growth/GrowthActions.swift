@@ -75,7 +75,7 @@ public actor GrowthActions {
         self.usageMeter = usageMeter
     }
 
-    // MARK: - 自动修订（style.note / procedural.learn）
+    // MARK: - 自动修订（style_note / procedural_learn）
 
     /// 自动工具：冻结 / 证据 / 周预算校验 → 成功写 `propose` + `apply`；
     /// 超预算写 `propose` + `reject(reason:"budget")` 并抛 `.budgetExhausted`（零生效）。
@@ -309,7 +309,7 @@ public actor GrowthActions {
 
     // MARK: - 冻结 / 解冻
 
-    /// 状态翻转才写一条 `growth(freeze|unfreeze, tool:"growth.freeze", args:{frozen})`；同状态返回 false。
+    /// 状态翻转才写一条 `growth(freeze|unfreeze, tool:"growth_freeze", args:{frozen})`；同状态返回 false。
     @discardableResult
     public func setFrozen(
         _ frozen: Bool,
@@ -320,7 +320,7 @@ public actor GrowthActions {
         guard RevisionState.isFrozen(events: events) != frozen else { return false }
         let event = try await writer.appendGrowth(
             op: frozen ? "freeze" : "unfreeze",
-            tool: "growth.freeze",
+            tool: "growth_freeze",
             args: .object(["frozen": .bool(frozen)]),
             reason: reason,
             source: source

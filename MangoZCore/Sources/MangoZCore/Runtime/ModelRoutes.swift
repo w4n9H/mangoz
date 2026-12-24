@@ -31,36 +31,49 @@ public struct ModelRoute: Equatable, Sendable {
     public var isValid: Bool { validate() }
 }
 
-/// 三场景路由（P2b）：`chat` / `nightly` / `heartbeat` 各自 `{model, thinking}`，互不影响。
-/// 持久化走账本 `system(op:"config", key:"models", value:…)`，投影折到 `meta.models`；读不到/坏值回落默认。
+/// 四场景路由（P2b 三场景 + P8 工作台 worker）：`chat` / `nightly` / `heartbeat` / `worker` 各自 `{model, thinking}`，互不影响。
+/// 持久化走账本 `system(op:"config", key:"models", value:…)`，投影折到 `meta.models`；读不到/坏值回落默认
+/// （旧 `meta.models` 缺 `worker` 时该场景回落默认，不丢已配置的三场景）。
 public struct ModelRoutes: Equatable, Sendable {
     public enum Scene: String, CaseIterable, Sendable {
-        case chat, nightly, heartbeat
+        case chat, nightly, heartbeat, worker
 
         public var displayName: String {
             switch self {
             case .chat: return "对话"
             case .nightly: return "夜间整理"
             case .heartbeat: return "心跳判定"
+            case .worker: return "工作台"
             }
         }
     }
 
+    /// 工作台 worker 的默认路由（P8 v3.0：DeepSeek-Flash / 低；便宜、可关思考）。
+    public static let defaultWorkerRoute = ModelRoute(model: "DeepSeek-Flash", thinking: .low)
+
     public var chat: ModelRoute
     public var nightly: ModelRoute
     public var heartbeat: ModelRoute
+    public var worker: ModelRoute
 
-    public init(chat: ModelRoute, nightly: ModelRoute, heartbeat: ModelRoute) {
+    public init(
+        chat: ModelRoute,
+        nightly: ModelRoute,
+        heartbeat: ModelRoute,
+        worker: ModelRoute = ModelRoutes.defaultWorkerRoute
+    ) {
         self.chat = chat
         self.nightly = nightly
         self.heartbeat = heartbeat
+        self.worker = worker
     }
 
-    /// 默认：对话 M4/medium、夜间整理 DeepSeek-Flash/low、心跳 M3.1-Flash/low（§4）。
+    /// 默认：对话 M4/medium、夜间整理 DeepSeek-Flash/low、心跳 M3.1-Flash/low、工作台 worker DeepSeek-Flash/low（§4）。
     public static let defaults = ModelRoutes(
         chat: ModelRoute(model: "MiniMax-M4", thinking: .medium),
         nightly: ModelRoute(model: "DeepSeek-Flash", thinking: .low),
-        heartbeat: ModelRoute(model: "MiniMax-M3.1-Flash", thinking: .low)
+        heartbeat: ModelRoute(model: "MiniMax-M3.1-Flash", thinking: .low),
+        worker: defaultWorkerRoute
     )
 
     public subscript(scene: Scene) -> ModelRoute {
@@ -69,6 +82,7 @@ public struct ModelRoutes: Equatable, Sendable {
             case .chat: return chat
             case .nightly: return nightly
             case .heartbeat: return heartbeat
+            case .worker: return worker
             }
         }
         set {
@@ -76,12 +90,13 @@ public struct ModelRoutes: Equatable, Sendable {
             case .chat: chat = newValue
             case .nightly: nightly = newValue
             case .heartbeat: heartbeat = newValue
+            case .worker: worker = newValue
             }
         }
     }
 
     public func validate() -> Bool {
-        chat.validate() && nightly.validate() && heartbeat.validate()
+        chat.validate() && nightly.validate() && heartbeat.validate() && worker.validate()
     }
 
     public var isValid: Bool { validate() }
@@ -91,6 +106,7 @@ public struct ModelRoutes: Equatable, Sendable {
             "chat": chat.json,
             "nightly": nightly.json,
             "heartbeat": heartbeat.json,
+            "worker": worker.json,
         ])
     }
 
@@ -107,7 +123,9 @@ public struct ModelRoutes: Equatable, Sendable {
         guard let chat = json["chat"].flatMap(ModelRoute.init(json:)),
               let nightly = json["nightly"].flatMap(ModelRoute.init(json:)),
               let heartbeat = json["heartbeat"].flatMap(ModelRoute.init(json:)) else { return nil }
-        self.init(chat: chat, nightly: nightly, heartbeat: heartbeat)
+        // P8 v3.1：worker 是新增第四场景；旧 `meta.models` 没有它 → 该场景回落默认，不丢三场景配置
+        let worker = json["worker"].flatMap(ModelRoute.init(json:)) ?? ModelRoutes.defaultWorkerRoute
+        self.init(chat: chat, nightly: nightly, heartbeat: heartbeat, worker: worker)
     }
 
     /// 从 `meta.models` 文本读；缺 / 坏 / 不合法 → 默认。

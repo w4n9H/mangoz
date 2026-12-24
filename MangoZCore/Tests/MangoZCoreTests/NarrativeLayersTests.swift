@@ -67,7 +67,7 @@ final class NarrativeLayersTests: XCTestCase {
         LedgerEvent(
             seq: seq, ts: at ?? day(3, 0), type: .growth, source: .nightly,
             payload: GrowthPayload(
-                op: "apply", tool: "procedural.learn", proposalID: "gp_\(seq)",
+                op: "apply", tool: "procedural_learn", proposalID: "gp_\(seq)",
                 args: .object([
                     "name": .string(name),
                     "when_to_use": .string(whenToUse),

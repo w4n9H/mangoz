@@ -90,20 +90,27 @@ final class ModelRoutesTests: XCTestCase {
         XCTAssertEqual(routes.chat, ModelRoute(model: "MiniMax-M4", thinking: .medium))
         XCTAssertEqual(routes.nightly, ModelRoute(model: "DeepSeek-Flash", thinking: .low))
         XCTAssertEqual(routes.heartbeat, ModelRoute(model: "MiniMax-M3.1-Flash", thinking: .low))
+        XCTAssertEqual(routes.worker, ModelRoute(model: "DeepSeek-Flash", thinking: .low))
+        XCTAssertEqual(routes.worker, ModelRoutes.defaultWorkerRoute)
         XCTAssertTrue(routes.validate())
     }
 
     func testScenesAndSubscript() {
-        XCTAssertEqual(ModelRoutes.Scene.allCases, [.chat, .nightly, .heartbeat])
+        XCTAssertEqual(ModelRoutes.Scene.allCases, [.chat, .nightly, .heartbeat, .worker])
         XCTAssertEqual(ModelRoutes.Scene.chat.displayName, "对话")
         XCTAssertEqual(ModelRoutes.Scene.nightly.displayName, "夜间整理")
         XCTAssertEqual(ModelRoutes.Scene.heartbeat.displayName, "心跳判定")
+        XCTAssertEqual(ModelRoutes.Scene.worker.displayName, "工作台")
 
         var routes = ModelRoutes.defaults
         routes[.nightly] = ModelRoute(model: "MiniMax-M4", thinking: .high)
         XCTAssertEqual(routes.nightly, ModelRoute(model: "MiniMax-M4", thinking: .high))
         XCTAssertEqual(routes.chat, ModelRoutes.defaults.chat, "改一个场景不影响别的")
         XCTAssertEqual(routes.heartbeat, ModelRoutes.defaults.heartbeat)
+        XCTAssertEqual(routes.worker, ModelRoutes.defaults.worker)
+        routes[.worker] = ModelRoute(model: "MiniMax-M4", thinking: .medium)
+        XCTAssertEqual(routes.worker, ModelRoute(model: "MiniMax-M4", thinking: .medium))
+        XCTAssertEqual(routes.chat, ModelRoutes.defaults.chat)
     }
 
     func testJSONRoundTripAndCanonicalText() throws {
@@ -115,6 +122,33 @@ final class ModelRoutesTests: XCTestCase {
         XCTAssertEqual(routes.canonicalText, decoded.canonicalText)
         XCTAssertTrue(routes.canonicalText.hasPrefix(#"{"chat":{"model":"DeepSeek-Flash","thinking":"off"}"#))
         XCTAssertTrue(routes.canonicalText.contains(#""heartbeat":{"model":"MiniMax-M3.1-Flash","thinking":"low"}"#))
+        XCTAssertTrue(routes.canonicalText.contains(#""worker":{"model":"DeepSeek-Flash","thinking":"low"}"#))
+    }
+
+    func testLegacyMetaWithoutWorkerFallsBackToDefaultWorker() throws {
+        let legacy = JSONValue.object([
+            "chat": ModelRoute(model: "MiniMax-M4", thinking: .high).json,
+            "nightly": ModelRoutes.defaults.nightly.json,
+            "heartbeat": ModelRoutes.defaults.heartbeat.json,
+        ])
+        let routes = try XCTUnwrap(ModelRoutes(json: legacy))
+        XCTAssertEqual(routes.chat, ModelRoute(model: "MiniMax-M4", thinking: .high))
+        XCTAssertEqual(routes.worker, ModelRoutes.defaultWorkerRoute, "旧库缺 worker → 回落默认，不丢三场景配置")
+        XCTAssertTrue(routes.validate())
+
+        // worker 字段存在但坏了 → 也回落默认
+        var badWorker = legacy.objectValue ?? [:]
+        badWorker["worker"] = .object(["model": .string("MiniMax-M4"), "thinking": .string("bogus")])
+        let lenient = try XCTUnwrap(ModelRoutes(json: .object(badWorker)))
+        XCTAssertEqual(lenient.worker, ModelRoutes.defaultWorkerRoute)
+        XCTAssertEqual(lenient.chat, ModelRoute(model: "MiniMax-M4", thinking: .high))
+
+        // worker 是目录外模型 → validate 判不合法（load 回落默认）
+        var badModel = legacy.objectValue ?? [:]
+        badModel["worker"] = ModelRoute(model: "MiniMax-M3", thinking: .low).json
+        let invalid = try XCTUnwrap(ModelRoutes(json: .object(badModel)))
+        XCTAssertFalse(invalid.validate())
+        XCTAssertEqual(ModelRoutes.load(metaValue: String(decoding: try JSONEncoder().encode(invalid.json), as: UTF8.self)), .defaults)
     }
 
     func testValidateRejectsUnknownModelAndUnsupportedThinking() {

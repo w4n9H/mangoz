@@ -2,7 +2,7 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// P7.6：读自己 2 项（`narrative.read` / `pointer`）。
+/// P7.6：读自己 2 项（`narrative_read` / `pointer`）。
 final class SelfToolsTests: XCTestCase {
     private var base: URL!
     private var home: URL!
@@ -50,13 +50,13 @@ final class SelfToolsTests: XCTestCase {
         try projector.apply(event)
     }
 
-    // MARK: - narrative.read（query → 回忆检索；table → 列某张表）
+    // MARK: - narrative_read（query → 回忆检索；table → 列某张表）
 
     func testNarrativeReadQueryFindsProjectedMemoryWithSeq() async throws {
         let user = try await writer.appendUserMessage(text: "我爱拿铁", channel: "m", turn: "t_0001")
         try appendAndApply(user)
 
-        let execution = try await execute("narrative.read", .object(["query": .string("拿铁")]))
+        let execution = try await execute("narrative_read", .object(["query": .string("拿铁")]))
         XCTAssertEqual(execution.status, .ok)
         XCTAssertTrue(execution.content.contains("seq 1"), execution.content)
         XCTAssertTrue(execution.content.contains("我爱拿铁"), execution.content)
@@ -64,7 +64,7 @@ final class SelfToolsTests: XCTestCase {
         XCTAssertTrue(execution.content.contains("证据"), execution.content)
         XCTAssertTrue(execution.summary.contains("想起"), execution.summary)
 
-        let miss = try await execute("narrative.read", .object(["query": .string("zzzz-not-there")]), callID: "c2")
+        let miss = try await execute("narrative_read", .object(["query": .string("zzzz-not-there")]), callID: "c2")
         XCTAssertEqual(miss.status, .ok)
         XCTAssertTrue(miss.content.contains("没有想起"), miss.content)
     }
@@ -81,57 +81,57 @@ final class SelfToolsTests: XCTestCase {
         )
         try appendAndApply(prospect)
         let relationship = try await writer.appendGrowth(
-            op: "apply", tool: "relationship.propose", proposalID: "gp_1",
+            op: "apply", tool: "relationship_propose", proposalID: "gp_1",
             args: .object([
                 "name": .string("小林"), "rel": .string("朋友"), "privacy": .string("normal"),
             ]), evidence: [user.seq]
         )
         try appendAndApply(relationship)
 
-        let facts = try await execute("narrative.read", .object(["table": .string("facts")]), callID: "c1")
+        let facts = try await execute("narrative_read", .object(["table": .string("facts")]), callID: "c1")
         XCTAssertEqual(facts.status, .ok)
         XCTAssertTrue(facts.content.contains("爱喝拿铁"), facts.content)
         XCTAssertTrue(facts.content.contains("饮品"), facts.content)
         XCTAssertTrue(facts.content.contains("about=self"), facts.content)
         XCTAssertTrue(facts.summary.contains("facts：1 条"), facts.summary)
 
-        let filtered = try await execute("narrative.read", .object([
+        let filtered = try await execute("narrative_read", .object([
             "table": .string("facts"), "query": .string("拿铁"),
         ]), callID: "c2")
         XCTAssertTrue(filtered.content.contains("爱喝拿铁"), filtered.content)
-        let notFound = try await execute("narrative.read", .object([
+        let notFound = try await execute("narrative_read", .object([
             "table": .string("facts"), "query": .string("根本没有"),
         ]), callID: "c3")
         XCTAssertEqual(notFound.status, .ok)
         XCTAssertTrue(notFound.content.contains("没有记录"), notFound.content)
 
-        let people = try await execute("narrative.read", .object(["table": .string("people")]), callID: "c4")
+        let people = try await execute("narrative_read", .object(["table": .string("people")]), callID: "c4")
         XCTAssertTrue(people.content.contains("小林"), people.content)
         XCTAssertTrue(people.content.contains("朋友"), people.content)
 
-        let prospects = try await execute("narrative.read", .object(["table": .string("prospects")]), callID: "c5")
+        let prospects = try await execute("narrative_read", .object(["table": .string("prospects")]), callID: "c5")
         XCTAssertTrue(prospects.content.contains("周末还书"), prospects.content)
         XCTAssertTrue(prospects.content.contains("open"), prospects.content)
 
-        let episodes = try await execute("narrative.read", .object(["table": .string("episodes")]), callID: "c6")
+        let episodes = try await execute("narrative_read", .object(["table": .string("episodes")]), callID: "c6")
         XCTAssertEqual(episodes.status, .ok)
         XCTAssertTrue(episodes.content.contains("没有记录"), episodes.content)
 
         // 非法表名：schema enum 拦截 → tool_invalid_args（不落到空表）
-        let unknown = try await execute("narrative.read", .object(["table": .string("nope")]), callID: "c7")
+        let unknown = try await execute("narrative_read", .object(["table": .string("nope")]), callID: "c7")
         XCTAssertEqual(unknown.status, .error)
         XCTAssertEqual(unknown.errorKind, .toolInvalidArgs)
         XCTAssertTrue(unknown.message?.contains("table") ?? false, unknown.message ?? "")
     }
 
     func testNarrativeReadRejectsMissingQueryAndTable() async throws {
-        let empty = try await execute("narrative.read", .object([:]))
+        let empty = try await execute("narrative_read", .object([:]))
         XCTAssertEqual(empty.status, .error)
         XCTAssertEqual(empty.errorKind, .toolInvalidArgs)
         XCTAssertTrue(empty.message?.contains("query") ?? false, empty.message ?? "")
         XCTAssertTrue(empty.message?.contains("table") ?? false, empty.message ?? "")
 
-        let blank = try await execute("narrative.read", .object([
+        let blank = try await execute("narrative_read", .object([
             "query": .string("   "), "table": .string(""),
         ]), callID: "c2")
         XCTAssertEqual(blank.status, .error)
@@ -254,7 +254,7 @@ final class SelfToolsTests: XCTestCase {
         let row = LedgerEvent(
             seq: 999, ts: Timestamp.string(from: fixedDate), type: .toolResult, source: .tool,
             payload: ToolResultPayload(
-                callID: "c_conn", tool: "connector.call", status: .ok, content: "{}",
+                callID: "c_conn", tool: "connector_call", status: .ok, content: "{}",
                 pointer: stored
             ).json
         )

@@ -1,6 +1,6 @@
 # MangoZ 研发总纲（P0：方向、决策与阶段顺序）
 
-> 状态：草案 v1.3 · 2026-12-19（v1：语音与图片入 v1，见 D10 / P2a；v1.2：图片生成作第 33 个工具 `generate_image` 进 P3（Q7 改口），tools 口径照 P3 草案 §4；**v1.3（2026-12-19）：`web.search` / `web.fetch` 改走 DeepSeek 独立 Search & Fetch API（第二把可选 key，设置窗录入；未配则请求 `tools` 不含这两个工具；对话 / 生图 / 语音仍 MiniMax 主线不动），见 Q8 / D4 / D8 / §7**）；**v1.4（2026-12-19）：P3.4 拍板手写 loop 步数上限由 12 改为默认 200（`AgentRuntime.defaultMaxSteps`，可配；绕圈 3 次 / 10 分钟墙钟照旧），D4 / 风险表同步**）；**v1.5（2026-12-21）：P6 设计草案落盘（`docs/P6-functional-design.md` v1.0，待开工 P6.1–P6.7，待拍板 Q1–Q15）；D3 关系初始（L2）改落缓变层 `Narrative.profile` 的 `## 关系初始`（不改稳定层 / `system_version`）；D5 与 P6 行同步合计预算口径（自动修订 ≤3 条/ISO 周、提问与 `ask` 合计 ≤2 次/天）与探针挂 2 自动冻结；Q2 收口为第一封信作她的第一行（通常 seq 3，不抢 `system(start)` 的 seq 1）**）；**v1.6（2026-12-21）：P7 设计草案落盘（`docs/P7-functional-design.md` v1.0，待开工 P7.1–P7.7，待拍板 Q1–Q10）；§4 P7 行口径不变（连接器日历 + 邮件 / 30 条回归集 / 五维记分卡 / W1–W4 闸门与五条红线），schema 保持 v4 / 15 类事件不变**）；**v1.7（2026-12-21）：P7 设计草案 v1.1——把「设置并入 M 第二层（与叙事层同级、分类页签：模型 / 工作区 / 叙事 / 成长 / 连接器 / 评估）、移除独立设置窗」提为 P7.1 最优先；步号顺延 P7.1–P7.8，开放问题 Q1–Q11**）
+> 状态：草案 v1.3 · 2026-12-19（v1：语音与图片入 v1，见 D10 / P2a；v1.2：图片生成作第 33 个工具 `generate_image` 进 P3（Q7 改口），tools 口径照 P3 草案 §4；**v1.3（2026-12-19）：`web_search` / `web_fetch` 改走 DeepSeek 独立 Search & Fetch API（第二把可选 key，设置窗录入；未配则请求 `tools` 不含这两个工具；对话 / 生图 / 语音仍 MiniMax 主线不动），见 Q8 / D4 / D8 / §7**）；**v1.4（2026-12-19）：P3.4 拍板手写 loop 步数上限由 12 改为默认 200（`AgentRuntime.defaultMaxSteps`，可配；绕圈 3 次 / 10 分钟墙钟照旧），D4 / 风险表同步**）；**v1.5（2026-12-21）：P6 设计草案落盘（`docs/P6-functional-design.md` v1.0，待开工 P6.1–P6.7，待拍板 Q1–Q15）；D3 关系初始（L2）改落缓变层 `Narrative.profile` 的 `## 关系初始`（不改稳定层 / `system_version`）；D5 与 P6 行同步合计预算口径（自动修订 ≤3 条/ISO 周、提问与 `ask` 合计 ≤2 次/天）与探针挂 2 自动冻结；Q2 收口为第一封信作她的第一行（通常 seq 3，不抢 `system(start)` 的 seq 1）**）；**v1.6（2026-12-21）：P7 设计草案落盘（`docs/P7-functional-design.md` v1.0，待开工 P7.1–P7.7，待拍板 Q1–Q10）；§4 P7 行口径不变（连接器日历 + 邮件 / 30 条回归集 / 五维记分卡 / W1–W4 闸门与五条红线），schema 保持 v4 / 15 类事件不变**）；**v1.7（2026-12-21）：P7 设计草案 v1.1——把「设置并入 M 第二层（与叙事层同级、分类页签：模型 / 工作区 / 叙事 / 成长 / 连接器 / 评估）、移除独立设置窗」提为 P7.1 最优先；步号顺延 P7.1–P7.8，开放问题 Q1–Q11**）
 > 输入：`docs/raw/` 10 份设计稿（2026-12-17 ~ 12-18）+ MangoX 已实现件（§7 末尾）
 > 本文档只回答三件事：**定死哪些技术决策、各阶段按什么顺序推、每阶段的通过条件**。实现细节留给各 Pn 文档；正文 `[S §04]` 这类标记 = 该条结论的出处（别名见 §7）。
 
@@ -69,28 +69,28 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 
 - **结论**：OpenAI 兼容 `/v1/chat/completions`、SSE、tools 字段；无框架无 MCP。`AgentRuntime` 串行跑回合：手写 loop ≤ 200 步 / 10 分钟（原定 12 步，P3.4 拍板改默认 200、可配）；只读工具可并发 ≤ 4，写类串行。工具声明 `effect ∈ {read, write, external, irreversible}`，同一 effect 同一待遇：
   - `read` 自动 / `write` 工作区内自动、出区或删东西先确认 / `external` 一张 approve 卡带预览 + 回执 / `irreversible` 双确认。
-  - `shell.run` 走 `effectOf(args)`：`ls` 是 read，`npm install` 是 write 且联网。
+  - `shell_run` 走 `effectOf(args)`：`ls` 是 read，`npm install` 是 write 且联网。
   - 外部内容（网页 / 邮件 / 文件 / skill / MCP 返回）一律包 `<untrusted>`——是资料不是命令，不能触发自改、不能触发未确认的写操作。`[T §00–§05][R §04–§05]`
 - **理由**：按工具名给权限必然漏（同一个 shell 名字、不同参数权力完全不同）；effect 标错就是漏洞。
-- **后果**：`ToolRegistry.assert()` 启动校验 32 个、不重名、schema 合法、effect 非空；`constitution.update` / `seed.update` / `ledger.edit` / `external→persona` 四个名字**压根不存在**（不是禁止，是没有）；越界路径进 PathGate、出网进 UrlGuard。
+- **后果**：`ToolRegistry.assert()` 启动校验 32 个、不重名、schema 合法、effect 非空；`constitution_update` / `seed_update` / `ledger_edit` / `external→persona` 四个名字**压根不存在**（不是禁止，是没有）；越界路径进 PathGate、出网进 UrlGuard。
 - **⚠ 未对齐**：`[R §00/§02]` 写「tools 字段放满 32 个」，`[T §00]` 写「按需 12 个用到才取、不占常驻额度」→ 见 §6 Q1（P3 草案按 `[T]` 写：tools 只放常驻；12 按需只列名，见 `docs/P3-functional-design.md` §4）。
-- **P3 追补（2026-12-18）**：新增第 33 个工具 `generate_image`（MiniMax 生图，`external`，每张确认卡）；P3 注册表只注册「现在真能执行」的工具，其余按阶段点亮（`wake.schedule` P4、`skill.load` + 修订 7 P6、连接器 3 P7、CU 2 不上线；`approve` 是闸门出卡机制、不是模型可调工具）；`skill.load` 与修订 7 的契约已由 `docs/P6-functional-design.md` §5 定稿。
-- **P3 追补（2026-12-19）**：`web.search` / `web.fetch` 走 **DeepSeek 官方独立 Search & Fetch API**（`https://api.deepseek.com/v1/tools/search`、`/v1/tools/fetch`；照搬 MangoY `ToolsClient` 的 `SearchClient` / `FetchClient` / 重试 / 截断）；DeepSeek key 可选、只在设置窗录入（Keychain `app.mangoz.deepseek / apiKey`）；**未配 key 时请求 `tools` 不含这两个工具**（P3 可调 16 项；配了 18 项），稳定层「工具约定」同源省略；不用 MiniMax Anthropic 端点的服务端 `web_search`。对话 / 生图 / 语音仍 MiniMax 主线、同一把 key 不动。详见 `docs/P3-functional-design.md` §4 / §10 / §13.5。
-- **P7.6 追补（2026-12-24 工具瘦身）**：工具目录 33 → 24（常驻 16 = 可调 15 + `approve` 机制 1；按需 8 = 连接器 2 + 修订 6）：砍 `screen.capture` / `screen.act` / `connector.subscribe` / `ledger.read` / `growth.freeze` / `skill.load`；`job.start/status/cancel` 合为 `job(action:)`；`narrative.recall/project` 合为 `narrative.read`。修订工具 7 → 6（冻结 / 解冻在设置「成长」页开关，账本事件工具名仍 `growth.freeze`）；`web.*` 条件启用后请求工具 15（配 key）/ 13（未配）；用户回合 steady 23 / 21、W1 15 / 13、W2·W3 17 / 15。现行口径见 `docs/P3-functional-design.md` §4。
+- **P3 追补（2026-12-18）**：新增第 33 个工具 `generate_image`（MiniMax 生图，`external`，每张确认卡）；P3 注册表只注册「现在真能执行」的工具，其余按阶段点亮（`wake_schedule` P4、`skill_load` + 修订 7 P6、连接器 3 P7、CU 2 不上线；`approve` 是闸门出卡机制、不是模型可调工具）；`skill_load` 与修订 7 的契约已由 `docs/P6-functional-design.md` §5 定稿。
+- **P3 追补（2026-12-19）**：`web_search` / `web_fetch` 走 **DeepSeek 官方独立 Search & Fetch API**（`https://api.deepseek.com/v1/tools/search`、`/v1/tools/fetch`；照搬 MangoY `ToolsClient` 的 `SearchClient` / `FetchClient` / 重试 / 截断）；DeepSeek key 可选、只在设置窗录入（Keychain `app.mangoz.deepseek / apiKey`）；**未配 key 时请求 `tools` 不含这两个工具**（P3 可调 16 项；配了 18 项），稳定层「工具约定」同源省略；不用 MiniMax Anthropic 端点的服务端 `web_search`。对话 / 生图 / 语音仍 MiniMax 主线、同一把 key 不动。详见 `docs/P3-functional-design.md` §4 / §10 / §13.5。
+- **P7.6 追补（2026-12-24 工具瘦身）**：工具目录 33 → 24（常驻 16 = 可调 15 + `approve` 机制 1；按需 8 = 连接器 2 + 修订 6）：砍 `screen_capture` / `screen_act` / `connector_subscribe` / `ledger_read` / `growth_freeze` / `skill_load`；`job_start/status/cancel` 合为 `job(action:)`；`narrative_recall/project` 合为 `narrative_read`。修订工具 7 → 6（冻结 / 解冻在设置「成长」页开关，账本事件工具名仍 `growth_freeze`）；`web_*` 条件启用后请求工具 15（配 key）/ 13（未配）；用户回合 steady 23 / 21、W1 15 / 13、W2·W3 17 / 15。现行口径见 `docs/P3-functional-design.md` §4。
 
 ### D5 · 人格四层 + 自我叙事六层；成长只走 6 个修订工具（P7.6 瘦身后；P0 初稿 7 个）
 
 - **结论**：
   - 人格：L0 宪法（9 条，不可改；第 9 条「说人话：窄窗聊天，不是写文档」）/ L1 出厂人格（名字、底色、说话（像发消息、默认一两句）、脾气、禁语；不可改）/ L2 关系初始（onboarding 7 题，可跳过，随时可改）/ L3 成长层（只能走修订工具）。L0 / L1 是带版本的只读 spec 文件，启动校验 sha256，对不上不启动。`[P §00–§04]`
   - 叙事六层：用户模型 `facts(about='self')`、情景 `messages + episodes`、程序 `procedures`、前瞻 `prospects`、工作（只在内存，回合结束丢）、原始档案 `ledger-*.jsonl`。每条投影带 `source_type / source_ref(seq) / observed_at`；`inference` 权重 0.4 且标注、永不自动升格；**她自己说过的话不算证据**。`[M §00][N §05]`
-  - 修订工具 6 个（P7.6 瘦身后；原 7 个含 `growth.freeze`，已砍——冻结走设置「成长」页开关，账本事件工具名保留）：自动——`style.note`（必带 evidence）、`procedural.learn`（两者合计 ≤ 3 条 / ISO 周）、`question.ask`（与 `ask` 合计 ≤ 2 次 / 天）；需你确认——`prospective.add`、`relationship.propose`、`user_model.propose`。夜间整理每晚最多 3 条提案、每条 ≥ 1 个 evidence seq。`[P §04][M §05]`（契约与预算口径见 `docs/P6-functional-design.md` §5–§6）
+  - 修订工具 6 个（P7.6 瘦身后；原 7 个含 `growth_freeze`，已砍——冻结走设置「成长」页开关，账本事件工具名保留）：自动——`style_note`（必带 evidence）、`procedural_learn`（两者合计 ≤ 3 条 / ISO 周）、`question_ask`（与 `ask` 合计 ≤ 2 次 / 天）；需你确认——`prospective_add`、`relationship_propose`、`user_model_propose`。夜间整理每晚最多 3 条提案、每条 ≥ 1 个 evidence seq。`[P §04][M §05]`（契约与预算口径见 `docs/P6-functional-design.md` §5–§6）
   - 遗忘三档：降权（`weight = 0.3`）/ 失效（`status = 'expired'`）/ 硬删（scrub）。承诺不衰减、到期才触发；5 条漂移探针每周跑，挂 2 个 → 自动冻结成长（可随时解冻；`docs/P6-functional-design.md` §7）。`[M §06][P §05]`
 - **理由**：她可以变，但改的是带出处的记录，不是 prompt 原文；每一步落账、可审、可回滚。
 
 ### D6 · 只有七条唤醒路径、三道门；醒 ≠ 开口；审批生来异步
 
 - **结论**：七条路、没有第八条：`user_message`（直接开口、随时打断）/ `connector_event` / `prospective_due` / `self_scheduled` / `heartbeat`（08:00–23:00 每 30 分钟，31 次）/ `day_rhythm·morning`（08:00，有事才给、每天最多一份）/ `day_rhythm·night`（23:30 夜间整理，不开口）。醒来先过三道门：**有事吗 / 能说吗（静默 23:30–08:00、刚聊过 1h、预算）/ 说得出处吗**；全过才开口，不过只在侧账留一行。`[W §00–§04]`
-- 自定唤醒 `wake.schedule` 必须挂在一个未完成的 `prospective_id` 上（无主驳回）；≤ 5 次/天、单目标 ≤ 3 次、退避 1×→3×→6×、过期放弃。`[W §02][W §04]`
+- 自定唤醒 `wake_schedule` 必须挂在一个未完成的 `prospective_id` 上（无主驳回）；≤ 5 次/天、单目标 ≤ 3 次、退避 1×→3×→6×、过期放弃。`[W §02][W §04]`
 - `approve` / `ask` 立刻回 pending 结束本回合；审批 30 分钟过期默认拒；**批准 = 新一次醒来**（新回合按 `origin_seq` 执行，幂等只做一次）。`[R §06][T §03]`
 - **理由**：MangoY 的 30 秒看门狗掐死长等待是反例——模型请求寿命 ≠ 审批寿命；醒来是常态，开口要理由。
 - **后果**：五个计时器各管各（流空闲 60s / 请求 300s / 单工具 30s / 审批 30min / 回合 10min·200 步）；取消 = 真的没发生（每个 `await` 后检查，不写 `done`、不写半条回复）；合盖补账：心跳不补、到期前瞻必补、错过的自定唤醒只追一次。`[R §07][W §05]`
@@ -107,7 +107,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 - **理由**：贵活与便宜活分开——心跳一天 31 次，省下一个量级，随时可把某条线改回 M4。
 - **后果**：流错 / 429 / 5xx 退避 1s→2s→4s 最多 2 次；参数错不重试，把校验错误回给模型改一次；视频 v1 不接；语音与图片走 D10。baseURL 沿用 MangoX `https://api.minimaxi.com/v1`（Q3）。
 - **P2b 追加（2026-12-18）**：路由改成按场景可在设置窗切（`chat` / `nightly` / `heartbeat`），每场景选模型 + 思考强度；模型目录 = MiniMax 官方同一端点、同一把 key 下的三只（`M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`，后者是 MiniMax 官方部署，不是独立 DeepSeek API、不加 key）；默认值沿用本条的贵 / 便宜切分（对话 M4、心跳 M3.1-Flash、夜间 DeepSeek-Flash-1214）；不自动降级。详见 `docs/P2b-functional-design.md`。
-- **P3 追补（2026-12-19）**：对话 / 生图 / 语音的模型接口与 key **不切 DeepSeek**（主线仍 MiniMax）；仅联网两工具 `web.search` / `web.fetch` 走 DeepSeek 独立 Search & Fetch API（第二把可选 key `app.mangoz.deepseek / apiKey`，见 Q8 / D4）。
+- **P3 追补（2026-12-19）**：对话 / 生图 / 语音的模型接口与 key **不切 DeepSeek**（主线仍 MiniMax）；仅联网两工具 `web_search` / `web_fetch` 走 DeepSeek 独立 Search & Fetch API（第二把可选 key `app.mangoz.deepseek / apiKey`，见 Q8 / D4）。
 
 ### D9 · 工程纪律（沿用 MangoY P0 D8；raw 未写，本文补）
 
@@ -135,7 +135,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | **P2** | 叙事与装配：六层投影 + 召回 + 夜间整理 | 她「记得你爱拿铁（seq 1536）」、每条带 seq；删投影一键重建；persona spec（宪法 + seed）落成只读文件 | 召回单测（两字词 bigram 命中）；GroundingTests（无源断言 0、inference 不升格、自己的话不算证据）；夜间整理幂等（同 day 不重跑）；重建逐表相等 |
 | **P2a** | **P2 的输入补丁（D10）**：语音输入 + 图片理解 | M 里对麦克风说一句 → 字落进草稿；贴一张报错截图她读得懂 | 识别成功即删录音 / 失败保留 / 只填草稿不发送（纯函数测）；图片落 blob sha256、账本只存引用、删 blob 显示「缺 blob」不崩；无设备 / 拒权限 / 空文本各有文案 |
 | **P2b** | **P2 的输出补丁（D8 追加）**：按场景切模型 + 思考强度（设置窗；MiniMax 官方三只 `M4` / `DeepSeek-Flash-1214` / `M3.1-Flash`） | 设置窗每个场景（对话 / 夜间整理 / 心跳）各选一只模型、一档思考；换对话模型不影响她记得的东西 | 配置事件折 `meta.models` 且重建一致；三只同端点同一把 MiniMax key；不支持的思考档不出现；快照记 model / thinking / params，`reasoning_content` 不落账；不自动降级 |
-| **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图）+ `web.search` / `web.fetch` 走 DeepSeek 独立 API（可选 key，未配不发这两个 tools） | 让她查文件、跑只读命令；写先出卡、批准才做、留回执；说「画一张…」出确认卡（带单价）、批准后出图；配了 DeepSeek key 能搜网页、读网页正文 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复）；生图（两档请求体 / 两套错误体 / 不重试 / 落 blob 不留 base64）；WebToolsTests（DeepSeek 请求形状 / 未配 key 时 tools 16 项不含 web / 配了 18 项） |
+| **P3** | 工具与闸门：20 常驻 + 7 修订 + 四档 effect + 异步卡 + 第 33 个工具 `generate_image`（MiniMax 生图）+ `web_search` / `web_fetch` 走 DeepSeek 独立 API（可选 key，未配不发这两个 tools） | 让她查文件、跑只读命令；写先出卡、批准才做、留回执；说「画一张…」出确认卡（带单价）、批准后出图；配了 DeepSeek key 能搜网页、读网页正文 | GateTests（越界路径 denied 且盘上无副作用）；ApprovalTests（31 分钟 → 过期默认拒；61 秒流空闲 → 重试）；CancelTests（取消后账本无 done / 半条回复）；生图（两档请求体 / 两套错误体 / 不重试 / 落 blob 不留 base64）；WebToolsTests（DeepSeek 请求形状 / 未配 key 时 tools 16 项不含 web / 配了 18 项） |
 | **P4** | 唤醒与节律：WakeScheduler + 三道门 | 23:20 她自己醒来看 CI；白天有事才说；侧账一天 31 行 | 七条路全覆盖 + 负例（无主自唤醒被拒、第 6 次转确认卡）；模拟时钟走 24h：ticks 31 行、主账开口 ≤ 3、静默时段 0 开口 |
 | **P5** | 回看与关系层：折叠事流 / 承诺卡 / 朋友抽屉 / 状态页 / 主权 | 「今天」往下滚就是过去、点开回到 seq；承诺挂墙上；导出包带得走 | 折叠不改账（展开 = seq 原文）；scrub 单测（追加 forget + 重写卷换壳 + 清 FTS / snapshots，seq 空号保留）；导出 → 导回 roundtrip 一致；8 个状态页文案走查 |
 | **P6** | 成长与人格：onboarding + 7 修订工具 + 预算冻结 + 漂移探针 | 首启 7 题建关系（Day 1；全可跳过、随时可改）；她通过提案长出新习惯、你点头才生效（`docs/P6-functional-design.md` §1 十条验收） | 冻结后自动修订 / 夜间提案全停（假模型可验）；无 evidence 提案写不进；注册表 assert 无第 8 个修订入口；5 条探针各自能红、挂 2 自动冻结；7 天过期扫描 |
@@ -186,7 +186,7 @@ raw 里的 `v0.x` 是**设计稿版本**（已拍板 v0.2：人格宪法 / 唤�
 | Q5 | 工程门禁沿用 MangoY P0 D8（`swift test` + `xcodebuild` + 手测，新断言先造红）？ | 直接沿用，加 `GoldenTests` | 全程 |
 | Q6 | raw 各文档末尾「还没定的」：全部先按推荐值落 v1 再调？ | 是（分卷按 64 MB、快照默认开、导出默认不带 blobs、SQLite 薄封装、周记走周一单条、月报热力先不做、朋友圈按人聚合、朋友卡确认后建档、按时间段折叠、抽检探针 + 你点有用 / 多嘴）——改哪个升 v0.3 | 各阶段 |
 | Q7 | 图片**生成**（MangoX `MiniMaxImage` 现成，双接口 `/v1/images/generations` 与 `/v1/image_generation`）要不要进 v1？ | **已拍板（2026-12-18 改口）**：进 P3，作第 33 个工具 `generate_image`——`external`、每张确认卡带预览与单价、档位归设置窗（默认最快 `fast` ¥0.025/张；最好 `best` H3 ¥0.143/张）、不自动重试、图落 `blobs/`（base64 不进上下文）；见 `docs/P3-functional-design.md` §8 | P3 |
-| Q8 | 联网能力：MiniMax 只有 Anthropic 端点的服务端 `web_search`、没有网页抓取；要不要换源？ | **已拍板（2026-12-19）**：只把 `web.search` / `web.fetch` 走 **DeepSeek 官方独立 Search & Fetch API**（`/v1/tools/search`、`/v1/tools/fetch`）；第二把可选 key 在设置窗录入（Keychain `app.mangoz.deepseek / apiKey`）；**未配 key 则请求 `tools` 不带这两个工具**（16 项；配了 18 项）；对话 / 生图 / 语音仍 MiniMax 主线不动；见 `docs/P3-functional-design.md` §4 / §10 / §13.5 | P3 |
+| Q8 | 联网能力：MiniMax 只有 Anthropic 端点的服务端 `web_search`、没有网页抓取；要不要换源？ | **已拍板（2026-12-19）**：只把 `web_search` / `web_fetch` 走 **DeepSeek 官方独立 Search & Fetch API**（`/v1/tools/search`、`/v1/tools/fetch`）；第二把可选 key 在设置窗录入（Keychain `app.mangoz.deepseek / apiKey`）；**未配 key 则请求 `tools` 不带这两个工具**（16 项；配了 18 项）；对话 / 生图 / 语音仍 MiniMax 主线不动；见 `docs/P3-functional-design.md` §4 / §10 / §13.5 | P3 |
 
 ---
 

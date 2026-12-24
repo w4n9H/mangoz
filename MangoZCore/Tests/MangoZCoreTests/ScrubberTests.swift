@@ -67,7 +67,7 @@ final class ScrubberTests: XCTestCase {
                         ).json),
             LedgerEvent(seq: 9, ts: ts(8), type: .growth, source: .nightly,
                         payload: GrowthPayload(
-                            op: "apply", tool: "procedural.learn", proposalID: "gp_9",
+                            op: "apply", tool: "procedural_learn", proposalID: "gp_9",
                             args: .object(["name": .string("订票"), "when_to_use": .string("出行"),
                                            "steps": .array([.string("看时间")])]),
                             evidence: [2]

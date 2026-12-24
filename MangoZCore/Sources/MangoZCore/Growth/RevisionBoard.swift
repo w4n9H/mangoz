@@ -90,29 +90,31 @@ public struct RevisionBoard: Equatable, Sendable {
         self.acceptanceRate = acceptanceRate
     }
 
-    public static func label(for tool: String) -> String {
-        switch tool {
-        case "style.note": "风格"
-        case "procedural.learn": "程序"
-        case "prospective.add": "承诺"
-        case "relationship.propose": "关系"
-        case "user_model.propose": "用户模型"
+    public static func label(for rawTool: String) -> String {
+        let tool = ToolNames.canonical(rawTool)
+        return switch tool {
+        case "style_note": "风格"
+        case "procedural_learn": "程序"
+        case "prospective_add": "承诺"
+        case "relationship_propose": "关系"
+        case "user_model_propose": "用户模型"
         default: tool
         }
     }
 
-    public static func summary(tool: String, args: JSONValue) -> String {
+    public static func summary(tool rawTool: String, args: JSONValue) -> String {
+        let tool = ToolNames.canonical(rawTool)
         switch tool {
-        case "style.note":
+        case "style_note":
             let trait = args.string("trait", default: args.string("note"))
             return "记下一条默契：\(trait)"
-        case "procedural.learn":
+        case "procedural_learn":
             return "学到一个做法：\(args.string("name"))"
-        case "prospective.add":
+        case "prospective_add":
             return "记住承诺：\(args.string("title"))"
-        case "relationship.propose":
+        case "relationship_propose":
             return "记住关系：\(args.string("name"))"
-        case "user_model.propose":
+        case "user_model_propose":
             return "记下关于你：\(args.string("topic"))"
         default:
             return tool

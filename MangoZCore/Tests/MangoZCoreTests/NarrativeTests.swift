@@ -71,11 +71,11 @@ final class NarrativeTests: XCTestCase {
         events.append(LedgerEvent(seq: 8, ts: ts(4), type: .prospect, source: .tool, payload: ProspectPayload(op: "done", id: "p_done").json))
         // people / procedures 通过 growth(apply)
         events.append(LedgerEvent(seq: 9, ts: ts(5), type: .growth, source: .nightly, payload: GrowthPayload(
-            op: "apply", tool: "relationship.propose", proposalID: "gp_1",
+            op: "apply", tool: "relationship_propose", proposalID: "gp_1",
             args: .object(["name": .string("阿哲"), "rel": .string("朋友")]), evidence: [2]
         ).json))
         events.append(LedgerEvent(seq: 10, ts: ts(6), type: .growth, source: .nightly, payload: GrowthPayload(
-            op: "apply", tool: "procedural.learn", proposalID: "gp_2",
+            op: "apply", tool: "procedural_learn", proposalID: "gp_2",
             args: .object(["name": .string("周报"), "when_to_use": .string("写周报"), "steps": .array([.string("先结论")])]),
             evidence: [2]
         ).json))

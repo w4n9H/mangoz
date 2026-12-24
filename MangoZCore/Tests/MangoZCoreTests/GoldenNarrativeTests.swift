@@ -50,58 +50,58 @@ final class GoldenNarrativeTests: XCTestCase {
         events.append(event(5, .episode, .nightly, EpisodePayload(
             id: "ep_0001", day: "2026-12-18", title: "聊拿铁", body: "她说爱喝拿铁。", fromSeq: 2, toSeq: 4
         ).json))
-        // user_model.propose → apply
-        events.append(event(6, .growth, .nightly, propose("user_model.propose", "gp_0001",
+        // user_model_propose → apply
+        events.append(event(6, .growth, .nightly, propose("user_model_propose", "gp_0001",
                                                           userGraph("咖啡", "爱喝拿铁"), [2])))
         events.append(event(7, .growth, .nightly, GrowthPayload(
-            op: "apply", tool: "user_model.propose", proposalID: "gp_0001",
+            op: "apply", tool: "user_model_propose", proposalID: "gp_0001",
             args: userGraph("咖啡", "爱喝拿铁"), evidence: [2]
         ).json))
-        // style.note → apply
+        // style_note → apply
         let styleArgs: JSONValue = .object(["trait": .string("说话"), "note": .string("先结论")])
-        events.append(event(8, .growth, .nightly, propose("style.note", "gp_0002", styleArgs, [2])))
+        events.append(event(8, .growth, .nightly, propose("style_note", "gp_0002", styleArgs, [2])))
         events.append(event(9, .growth, .nightly, GrowthPayload(
-            op: "apply", tool: "style.note", proposalID: "gp_0002", args: styleArgs, evidence: [2]
+            op: "apply", tool: "style_note", proposalID: "gp_0002", args: styleArgs, evidence: [2]
         ).json))
-        // procedural.learn → apply
+        // procedural_learn → apply
         let procArgs: JSONValue = .object([
             "name": .string("周报"), "when_to_use": .string("写周报"),
             "steps": .array([.string("先结论"), .string("再明细")]),
         ])
-        events.append(event(10, .growth, .nightly, propose("procedural.learn", "gp_0003", procArgs, [2])))
+        events.append(event(10, .growth, .nightly, propose("procedural_learn", "gp_0003", procArgs, [2])))
         events.append(event(11, .growth, .nightly, GrowthPayload(
-            op: "apply", tool: "procedural.learn", proposalID: "gp_0003", args: procArgs, evidence: [2]
+            op: "apply", tool: "procedural_learn", proposalID: "gp_0003", args: procArgs, evidence: [2]
         ).json))
-        // prospective.add → apply
+        // prospective_add → apply
         let prospectArgs: JSONValue = .object([
             "kind": .string("promise"), "title": .string("给妈妈回电话"),
             "due_at": .string("2026-12-20T10:00:00.000+08:00"),
             "expire_at": .string("2026-12-25T00:00:00.000+08:00"),
         ])
-        events.append(event(12, .growth, .nightly, propose("prospective.add", "gp_0004", prospectArgs, [2])))
+        events.append(event(12, .growth, .nightly, propose("prospective_add", "gp_0004", prospectArgs, [2])))
         events.append(event(13, .growth, .nightly, GrowthPayload(
-            op: "apply", tool: "prospective.add", proposalID: "gp_0004", args: prospectArgs, evidence: [2]
+            op: "apply", tool: "prospective_add", proposalID: "gp_0004", args: prospectArgs, evidence: [2]
         ).json))
-        // relationship.propose → apply
+        // relationship_propose → apply
         let relArgs: JSONValue = .object(["name": .string("阿哲"), "rel": .string("朋友")])
-        events.append(event(14, .growth, .nightly, propose("relationship.propose", "gp_0005", relArgs, [2])))
+        events.append(event(14, .growth, .nightly, propose("relationship_propose", "gp_0005", relArgs, [2])))
         events.append(event(15, .growth, .nightly, GrowthPayload(
-            op: "apply", tool: "relationship.propose", proposalID: "gp_0005", args: relArgs, evidence: [2]
+            op: "apply", tool: "relationship_propose", proposalID: "gp_0005", args: relArgs, evidence: [2]
         ).json))
-        // question.ask apply（不折表）
+        // question_ask apply（不折表）
         let askArgs: JSONValue = .object(["question": .string("你几点睡？")])
-        events.append(event(16, .growth, .nightly, propose("question.ask", "gp_0006", askArgs, [2])))
+        events.append(event(16, .growth, .nightly, propose("question_ask", "gp_0006", askArgs, [2])))
         events.append(event(17, .growth, .nightly, GrowthPayload(
-            op: "apply", tool: "question.ask", proposalID: "gp_0006", args: askArgs, evidence: [2]
+            op: "apply", tool: "question_ask", proposalID: "gp_0006", args: askArgs, evidence: [2]
         ).json))
         // reject expired / rejected
-        events.append(event(18, .growth, .nightly, propose("style.note", "gp_0007", styleArgs, [2])))
+        events.append(event(18, .growth, .nightly, propose("style_note", "gp_0007", styleArgs, [2])))
         events.append(event(19, .growth, .nightly, GrowthPayload(
-            op: "reject", tool: "style.note", proposalID: "gp_0007", reason: "expired"
+            op: "reject", tool: "style_note", proposalID: "gp_0007", reason: "expired"
         ).json))
-        events.append(event(20, .growth, .nightly, propose("style.note", "gp_0008", styleArgs, [2])))
+        events.append(event(20, .growth, .nightly, propose("style_note", "gp_0008", styleArgs, [2])))
         events.append(event(21, .growth, .nightly, GrowthPayload(
-            op: "reject", tool: "style.note", proposalID: "gp_0008", reason: "no"
+            op: "reject", tool: "style_note", proposalID: "gp_0008", reason: "no"
         ).json))
         events.append(event(22, .growth, .user, GrowthPayload(op: "freeze").json))
         events.append(event(23, .growth, .user, GrowthPayload(op: "unfreeze").json))
@@ -134,7 +134,7 @@ final class GoldenNarrativeTests: XCTestCase {
             due: ["p_0002"]
         ).json))
         events.append(event(35, .system, .system, SystemPayload(op: "stop").json))
-        events.append(event(36, .growth, .nightly, propose("style.note", "gp_0009", styleArgs, [2])))
+        events.append(event(36, .growth, .nightly, propose("style_note", "gp_0009", styleArgs, [2])))
         return events
     }
 
@@ -170,7 +170,7 @@ final class GoldenNarrativeTests: XCTestCase {
         let facts = try projector.readLocked { box in
             try box.rows("SELECT id, about, topic, statement, origin, status, weight, source_seq FROM facts ORDER BY id;")
         }
-        // f_7 user_model.propose / f_9 style.note（被 demote 到 0.3）/ f_29 / f_30 correction 链
+        // f_7 user_model_propose / f_9 style_note（被 demote 到 0.3）/ f_29 / f_30 correction 链
         XCTAssertEqual(facts.compactMap { $0[0].stringValue }, ["f_29", "f_30", "f_7", "f_9"])
         let byID = Dictionary(uniqueKeysWithValues: facts.map { ($0[0].stringValue ?? "", $0) })
         XCTAssertEqual(byID["f_7"]?[3].stringValue, "爱喝拿铁")
@@ -265,7 +265,7 @@ final class GoldenNarrativeTests: XCTestCase {
         _ = try await writer.appendAssistantMessage(text: "记住了。", ctxHash: "h1", usage: nil, turn: "t_0001")
         _ = try await writer.appendEpisode(id: "ep_0001", day: "2026-12-18", title: "聊拿铁", body: "爱喝拿铁", fromSeq: 2, toSeq: 3)
         _ = try await writer.appendGrowth(
-            op: "propose", tool: "user_model.propose", proposalID: "gp_0001",
+            op: "propose", tool: "user_model_propose", proposalID: "gp_0001",
             args: .object(["topic": .string("咖啡"), "statement": .string("爱喝拿铁")]), evidence: [2]
         )
         _ = try await writer.appendProspect(op: "add", id: "p_0001", kind: "promise", title: "回电话", source: .tool)
@@ -363,40 +363,40 @@ final class GoldenNarrativeTests: XCTestCase {
             ])
         ).json))
         events.append(event(5, .growth, .assistant, GrowthPayload(
-            op: "propose", tool: "style.note", proposalID: "gp_5", args: styleArgs, evidence: [2]
+            op: "propose", tool: "style_note", proposalID: "gp_5", args: styleArgs, evidence: [2]
         ).json))
         events.append(event(6, .growth, .assistant, GrowthPayload(
-            op: "apply", tool: "style.note", proposalID: "gp_5", args: styleArgs, evidence: [2]
+            op: "apply", tool: "style_note", proposalID: "gp_5", args: styleArgs, evidence: [2]
         ).json))
         events.append(event(7, .growth, .assistant, GrowthPayload(
-            op: "propose", tool: "prospective.add", proposalID: "gp_7", args: prospectArgs, evidence: [2]
+            op: "propose", tool: "prospective_add", proposalID: "gp_7", args: prospectArgs, evidence: [2]
         ).json))
         events.append(event(8, .growth, .user, GrowthPayload(
-            op: "apply", tool: "prospective.add", proposalID: "gp_7", args: prospectArgs, evidence: [2]
+            op: "apply", tool: "prospective_add", proposalID: "gp_7", args: prospectArgs, evidence: [2]
         ).json))
         events.append(event(9, .growth, .assistant, GrowthPayload(
-            op: "propose", tool: "relationship.propose", proposalID: "gp_9", args: relArgs, evidence: [2]
+            op: "propose", tool: "relationship_propose", proposalID: "gp_9", args: relArgs, evidence: [2]
         ).json))
         events.append(event(10, .growth, .user, GrowthPayload(
-            op: "apply", tool: "relationship.propose", proposalID: "gp_9", args: relArgs, evidence: [2]
+            op: "apply", tool: "relationship_propose", proposalID: "gp_9", args: relArgs, evidence: [2]
         ).json))
         events.append(event(11, .growth, .assistant, GrowthPayload(
-            op: "propose", tool: "user_model.propose", proposalID: "gp_11", args: modelArgs, evidence: [2]
+            op: "propose", tool: "user_model_propose", proposalID: "gp_11", args: modelArgs, evidence: [2]
         ).json))
         events.append(event(12, .growth, .user, GrowthPayload(
-            op: "apply", tool: "user_model.propose", proposalID: "gp_11", args: modelArgs, evidence: [2]
+            op: "apply", tool: "user_model_propose", proposalID: "gp_11", args: modelArgs, evidence: [2]
         ).json))
         events.append(event(13, .growth, .assistant, GrowthPayload(
-            op: "propose", tool: "style.note", proposalID: "gp_13", args: styleArgs, evidence: [2]
+            op: "propose", tool: "style_note", proposalID: "gp_13", args: styleArgs, evidence: [2]
         ).json))
         events.append(event(14, .growth, .system, GrowthPayload(
-            op: "reject", tool: "style.note", proposalID: "gp_13", reason: "expired"
+            op: "reject", tool: "style_note", proposalID: "gp_13", reason: "expired"
         ).json))
         events.append(event(15, .growth, .user, GrowthPayload(
-            op: "freeze", tool: "growth.freeze"
+            op: "freeze", tool: "growth_freeze"
         ).json))
         events.append(event(16, .growth, .user, GrowthPayload(
-            op: "unfreeze", tool: "growth.freeze"
+            op: "unfreeze", tool: "growth_freeze"
         ).json))
         events.append(event(17, .system, .system, SystemPayload(
             op: "drift", detail: "", key: "probe", value: report.json
@@ -456,10 +456,10 @@ final class GoldenNarrativeTests: XCTestCase {
         XCTAssertEqual(byID["gp_13"]?.status, "expired")
         XCTAssertEqual(byID["gp_13"]?.decidedSeq, 14)
         XCTAssertEqual(byID["gp_13"]?.evidence, [2])
-        XCTAssertEqual(byID["gp_13"]?.tool, "style.note")
+        XCTAssertEqual(byID["gp_13"]?.tool, "style_note")
         XCTAssertEqual(try replay.growthProposals(), proposals)
 
-        // 投影效果：f_6 style.note user_said 1.0 / f_12 inference 0.4；p_8 承诺；p_10 人物
+        // 投影效果：f_6 style_note user_said 1.0 / f_12 inference 0.4；p_8 承诺；p_10 人物
         let styleFact = try XCTUnwrap(incremental.fact(id: "f_6"))
         XCTAssertEqual(styleFact.origin, "user_said")
         XCTAssertEqual(styleFact.weight, 1.0, accuracy: 0.0001)

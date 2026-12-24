@@ -1,6 +1,6 @@
 import Foundation
 
-/// 后台任务读模型（`job.status` 的内容，P3 §5.1）：只活在进程内，重启即失联。
+/// 后台任务读模型（`job_status` 的内容，P3 §5.1）：只活在进程内，重启即失联。
 public struct JobStatus: Equatable, Sendable {
     public var id: String
     /// `running` / `exited` / `cancelled` / `timeout`
@@ -47,9 +47,9 @@ private final class JobControl: @unchecked Sendable {
     }
 }
 
-/// 后台任务登记表（actor，内存）：`job.start` / `job.status` / `job.cancel` 共用的唯一状态。
+/// 后台任务登记表（actor，内存）：`job_start` / `job_status` / `job_cancel` 共用的唯一状态。
 ///
-/// `job.start` 真正起进程在批准后的 `runApproved`（P3.5）；这里提供 `start` 给批准后 / 测试用。
+/// `job_start` 真正起进程在批准后的 `runApproved`（P3.5）；这里提供 `start` 给批准后 / 测试用。
 /// `ShellRunner.run` 在独立进程组里跑（`onSpawn` 拿 pid），取消时 `kill(-pid, SIGKILL)` 整组杀。
 public actor JobRegistry {
     private let idGen: IDGen
@@ -124,7 +124,7 @@ public actor JobRegistry {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// `job.status` / `job.cancel` 给模型看的一行摘要（nil = 任务不在了）。
+    /// `job_status` / `job_cancel` 给模型看的一行摘要（nil = 任务不在了）。
     public static func statusText(for job: JobStatus?) -> String {
         guard let job else {
             return "任务不在了（后台任务只在本次运行的内存里；重启或结束后就查不到了，需要的话重新起一个）"

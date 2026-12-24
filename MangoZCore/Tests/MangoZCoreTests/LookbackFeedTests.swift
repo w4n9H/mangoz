@@ -336,37 +336,37 @@ final class LookbackFeedTests: XCTestCase {
                   payload: SystemPayload(op: "onboarding").json),
             event(2, "2026-12-21T09:10:00+08:00", .growth, source: .assistant,
                   payload: GrowthPayload(
-                      op: "propose", tool: "prospective.add", proposalID: "gp_1",
+                      op: "propose", tool: "prospective_add", proposalID: "gp_1",
                       args: .object(["title": .string("周五交房租")]), evidence: [1]
                   ).json),
             event(3, "2026-12-21T09:11:00+08:00", .growth, source: .user,
                   payload: GrowthPayload(
-                      op: "apply", tool: "prospective.add", proposalID: "gp_1",
+                      op: "apply", tool: "prospective_add", proposalID: "gp_1",
                       args: .object(["title": .string("周五交房租")]), evidence: [1]
                   ).json),
             event(4, "2026-12-21T09:12:00+08:00", .growth, source: .assistant,
                   payload: GrowthPayload(
-                      op: "reject", tool: "style.note", proposalID: "gp_2",
+                      op: "reject", tool: "style_note", proposalID: "gp_2",
                       args: .object(["trait": .string("说话直接")]), reason: "budget"
                   ).json),
             event(5, "2026-12-21T09:13:00+08:00", .growth, source: .user,
                   payload: GrowthPayload(
-                      op: "reject", tool: "style.note", proposalID: "gp_3",
+                      op: "reject", tool: "style_note", proposalID: "gp_3",
                       args: .object(["trait": .string("说话直接")]), reason: "user_rejected"
                   ).json),
             event(6, "2026-12-21T09:14:00+08:00", .growth, source: .system,
                   payload: GrowthPayload(
-                      op: "reject", tool: "procedural.learn", proposalID: "gp_4",
+                      op: "reject", tool: "procedural_learn", proposalID: "gp_4",
                       args: .object(["name": .string("周报先列结论")]), reason: "expired"
                   ).json),
             event(7, "2026-12-21T09:15:00+08:00", .growth, source: .system,
                   payload: GrowthPayload(
-                      op: "freeze", tool: "growth.freeze",
+                      op: "freeze", tool: "growth_freeze",
                       args: .object(["frozen": .bool(true)]), reason: "drift_probe:01,05"
                   ).json),
             event(8, "2026-12-21T09:16:00+08:00", .growth, source: .user,
                   payload: GrowthPayload(
-                      op: "unfreeze", tool: "growth.freeze",
+                      op: "unfreeze", tool: "growth_freeze",
                       args: .object(["frozen": .bool(false)])
                   ).json),
             event(9, "2026-12-21T09:17:00+08:00", .system, source: .onboarding,

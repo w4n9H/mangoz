@@ -270,6 +270,19 @@ public actor LedgerWriter {
         )
     }
 
+    /// P8：工作台事件 `system(op:"work", key:<task|config|seen>, value:)`（schema 仍 v4）。
+    @discardableResult
+    public func appendWork(
+        key: String,
+        value: JSONValue,
+        source: EventSource = .system
+    ) throws -> LedgerEvent {
+        try append(
+            type: .system, source: source,
+            payload: SystemPayload(op: "work", detail: "", key: key, value: value).json
+        )
+    }
+
     @discardableResult
     public func appendProspect(
         op: String,

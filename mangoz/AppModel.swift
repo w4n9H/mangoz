@@ -299,7 +299,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var onboardingDayOne: String?
     /// 待审 / 修订历史读模型（从投影与账本现读）
     @Published private(set) var revisionBoard = RevisionBoard()
-    /// 提问台账（`ask` + `question.ask` 共用）
+    /// 提问台账（`ask` + `question_ask` 共用）
     @Published private(set) var questionLedger: [QuestionLedgerRow] = []
     /// 最近一次漂移探针报告
     @Published private(set) var driftReport: DriftProbeReport?
@@ -1284,7 +1284,7 @@ final class AppModel: ObservableObject {
         hasStoredKey = MiniMaxKeychain.readAPIKey() != nil
     }
 
-    /// DeepSeek key 只看钥匙串有无（不校验；只用于 web.search / web.fetch；不写账本 / 快照）。
+    /// DeepSeek key 只看钥匙串有无（不校验；只用于 web_search / web_fetch；不写账本 / 快照）。
     func refreshDeepSeekPresence() {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return }

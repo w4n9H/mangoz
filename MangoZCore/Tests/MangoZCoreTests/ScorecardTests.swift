@@ -30,7 +30,7 @@ final class ScorecardTests: XCTestCase {
         return LedgerEvent(seq: seq, ts: ts, type: .assistantMessage, source: .assistant, payload: .object(object))
     }
 
-    private func approval(_ seq: Int64, _ ts: String, id: String, status: ApprovalStatus, tool: String = "connector.call") -> LedgerEvent {
+    private func approval(_ seq: Int64, _ ts: String, id: String, status: ApprovalStatus, tool: String = "connector_call") -> LedgerEvent {
         LedgerEvent(
             seq: seq, ts: ts, type: .approval, source: .system,
             payload: ApprovalPayload(
@@ -41,7 +41,7 @@ final class ScorecardTests: XCTestCase {
         )
     }
 
-    private func toolResult(_ seq: Int64, _ ts: String, approval: String? = nil, receipt: String? = nil, status: ToolResultStatus = .ok, tool: String = "connector.call") -> LedgerEvent {
+    private func toolResult(_ seq: Int64, _ ts: String, approval: String? = nil, receipt: String? = nil, status: ToolResultStatus = .ok, tool: String = "connector_call") -> LedgerEvent {
         LedgerEvent(
             seq: seq, ts: ts, type: .toolResult, source: .tool,
             payload: ToolResultPayload(
@@ -51,7 +51,7 @@ final class ScorecardTests: XCTestCase {
         )
     }
 
-    private func growth(_ seq: Int64, _ ts: String, op: String, proposal: String, tool: String = "style.note") -> LedgerEvent {
+    private func growth(_ seq: Int64, _ ts: String, op: String, proposal: String, tool: String = "style_note") -> LedgerEvent {
         LedgerEvent(
             seq: seq, ts: ts, type: .growth, source: .system,
             payload: GrowthPayload(op: op, tool: tool, proposalID: proposal, args: .object(["text": .string("少用感叹号")])).json
@@ -229,7 +229,7 @@ final class ScorecardTests: XCTestCase {
         XCTAssertEqual(card.anomalies.dropFirst().first?.contains("对外动作"), true)
         XCTAssertLessThanOrEqual(card.anomalies.count, 3)
         XCTAssertTrue(card.learned.contains("这周我学会"))
-        XCTAssertTrue(card.learned.contains("style.note"))
+        XCTAssertTrue(card.learned.contains("style_note"))
     }
 
     func testProbeRedCountsAsUnsourced() {

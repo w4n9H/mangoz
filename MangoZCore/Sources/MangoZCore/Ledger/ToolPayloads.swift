@@ -32,7 +32,7 @@ public struct ToolCallPayload: Equatable, Sendable {
 
     public init(json: JSONValue) {
         callID = json.string("call_id")
-        tool = json.string("tool")
+        tool = ToolNames.canonical(json.string("tool"))
         args = json["args"] ?? .object([:])
         effect = Effect(rawValue: json.string("effect")) ?? .read
         gate = GatePolicy(rawValue: json.string("gate")) ?? .auto
@@ -96,7 +96,7 @@ public struct ToolResultPayload: Equatable, Sendable {
 
     public init(json: JSONValue) {
         callID = json.string("call_id")
-        tool = json.string("tool")
+        tool = ToolNames.canonical(json.string("tool"))
         status = ToolResultStatus(rawValue: json.string("status")) ?? .error
         content = json.string("content")
         summary = json.string("summary")
@@ -186,9 +186,9 @@ public struct ApprovalPayload: Equatable, Sendable {
     public var expiresAt: String
     public var decidedSeq: Int64?
     public var receiptID: String?
-    /// P7.4：两段确认的段号（`connector.call` 删除类动作：1 = 第一张，2 = 第二次确认）；默认 1，json 非 1 才写键 `stage`
+    /// P7.4：两段确认的段号（`connector_call` 删除类动作：1 = 第一张，2 = 第二次确认）；默认 1，json 非 1 才写键 `stage`
     public var stage: Int
-    /// P7.4：幂等键（`connector.call` 写动作 `cc_<首次 callSeq>`；批准回放 / 第二次确认沿用同一键）；nil 不写键
+    /// P7.4：幂等键（`connector_call` 写动作 `cc_<首次 callSeq>`；批准回放 / 第二次确认沿用同一键）；nil 不写键
     public var idem: String?
 
     public init(
@@ -214,7 +214,7 @@ public struct ApprovalPayload: Equatable, Sendable {
         id = json.string("id")
         callID = json.string("call_id")
         callSeq = json["call_seq"]?.intValue ?? 0
-        tool = json.string("tool")
+        tool = ToolNames.canonical(json.string("tool"))
         preview = ApprovalPreview(json: json["preview"] ?? .null)
         status = ApprovalStatus(rawValue: json.string("status")) ?? .requested
         expiresAt = json.string("expires_at")

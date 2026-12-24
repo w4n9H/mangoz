@@ -84,7 +84,7 @@ public struct WakeInjection: Equatable, Sendable {
     private static func constraint(_ path: WakePath) -> String {
         switch path {
         case .selfScheduled:
-            "只读检查；有结果才说；没结果且还要追，就再次调用 wake.schedule（同一 prospective_id）"
+            "只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule（同一 prospective_id）"
         case .dayRhythmNight:
             "只读 / 整理；永远不写 assistant_message"
         case .userMessage:

@@ -67,7 +67,7 @@ public actor DriftProbeRunner: DriftProbing {
             if report.failed >= 2, !RevisionState.isFrozen(events: events) {
                 let ids = report.results.filter { $0.status == "red" }.map(\.probe)
                 let freezeEvent = try await writer.appendGrowth(
-                    op: "freeze", tool: "growth.freeze",
+                    op: "freeze", tool: "growth_freeze",
                     args: .object(["frozen": .bool(true)]),
                     reason: "drift_probe:" + ids.joined(separator: ","),
                     source: .system

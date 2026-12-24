@@ -529,7 +529,7 @@ final class ApprovalTests: XCTestCase {
                 return ModelResponse(
                     text: "", finishReason: "tool_calls",
                     usage: TokenUsage(prompt: 10, completion: 5),
-                    toolCalls: [Self.toolCall("c1", "prospective.add", Self.prospectiveArgs(title: "周五交房租"))]
+                    toolCalls: [Self.toolCall("c1", "prospective_add", Self.prospectiveArgs(title: "周五交房租"))]
                 )
             }
             return ModelResponse(text: "记下了。", usage: TokenUsage(prompt: 20, completion: 4))
@@ -538,7 +538,7 @@ final class ApprovalTests: XCTestCase {
         let first = try await runtime.send("周五提醒我交房租")
         let approvalID = try XCTUnwrap(first.pendingApprovalID)
         let firstRequest = try XCTUnwrap(model.requests.first)
-        XCTAssertTrue(firstRequest.tools.contains { $0.objectValue?["function"]?.objectValue?["name"]?.stringValue == "prospective.add" })
+        XCTAssertTrue(firstRequest.tools.contains { $0.objectValue?["function"]?.objectValue?["name"]?.stringValue == "prospective_add" })
         let pending = try XCTUnwrap(try events().first { event in
             event.type == .approval && ApprovalPayload(json: event.payload).status == .requested
         })
@@ -546,7 +546,7 @@ final class ApprovalTests: XCTestCase {
         let proposalID = "gp_\(requested.callSeq)"
         let proposal = try XCTUnwrap(try projector.growthProposal(id: proposalID))
         XCTAssertEqual(proposal.status, "proposed")
-        XCTAssertEqual(proposal.tool, "prospective.add")
+        XCTAssertEqual(proposal.tool, "prospective_add")
         XCTAssertEqual(proposal.evidence, [1])
 
         let approved = try await center.approve(approvalID)
@@ -562,7 +562,7 @@ final class ApprovalTests: XCTestCase {
         }
         XCTAssertEqual(applies.count, 1)
         let apply = GrowthPayload(json: applies[0].payload)
-        XCTAssertEqual(apply.tool, "prospective.add")
+        XCTAssertEqual(apply.tool, "prospective_add")
         XCTAssertEqual(apply.args, Self.prospectiveArgs(title: "周五交房租"))
         XCTAssertEqual(apply.evidence, [1])
         XCTAssertEqual(applies[0].source, .user)
@@ -597,7 +597,7 @@ final class ApprovalTests: XCTestCase {
                 return ModelResponse(
                     text: "", finishReason: "tool_calls",
                     usage: TokenUsage(prompt: 10, completion: 5),
-                    toolCalls: [Self.toolCall("c1", "prospective.add", Self.prospectiveArgs(title: "周六交房租"))]
+                    toolCalls: [Self.toolCall("c1", "prospective_add", Self.prospectiveArgs(title: "周六交房租"))]
                 )
             }
             return ModelResponse(text: "不该到这")
@@ -619,7 +619,7 @@ final class ApprovalTests: XCTestCase {
         }
         XCTAssertEqual(rejects.count, 1)
         let rejectPayload = GrowthPayload(json: rejects[0].payload)
-        XCTAssertEqual(rejectPayload.tool, "prospective.add")
+        XCTAssertEqual(rejectPayload.tool, "prospective_add")
         XCTAssertEqual(rejectPayload.reason, "user_rejected")
         XCTAssertEqual(rejectPayload.args, Self.prospectiveArgs(title: "周六交房租"))
         XCTAssertEqual(rejectPayload.evidence, [1])
@@ -639,7 +639,7 @@ final class ApprovalTests: XCTestCase {
                 return ModelResponse(
                     text: "", finishReason: "tool_calls",
                     usage: TokenUsage(prompt: 10, completion: 5),
-                    toolCalls: [Self.toolCall("c1", "relationship.propose", .object([
+                    toolCalls: [Self.toolCall("c1", "relationship_propose", .object([
                         "name": .string("阿哲"), "rel": .string("朋友"),
                     ]))]
                 )
@@ -661,7 +661,7 @@ final class ApprovalTests: XCTestCase {
         let rejectEvent = try XCTUnwrap(filled.last)
         let rejectPayload = GrowthPayload(json: rejectEvent.payload)
         XCTAssertEqual(rejectPayload.op, "reject")
-        XCTAssertEqual(rejectPayload.tool, "relationship.propose")
+        XCTAssertEqual(rejectPayload.tool, "relationship_propose")
         XCTAssertEqual(rejectPayload.proposalID, proposalID)
         XCTAssertEqual(rejectPayload.reason, "expired")
         XCTAssertEqual(rejectEvent.source, .system)
@@ -689,7 +689,7 @@ final class ApprovalTests: XCTestCase {
         // stage 2 + idem：写键、round-trip
         var paged = plain
         paged.id = "appr_stage2"
-        paged.tool = "connector.call"
+        paged.tool = "connector_call"
         paged.stage = 2
         paged.idem = "cc_7"
         let raw = try XCTUnwrap(paged.json.objectValue)

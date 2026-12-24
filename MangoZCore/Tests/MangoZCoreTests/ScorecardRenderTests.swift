@@ -104,19 +104,19 @@ final class ScorecardRenderTests: XCTestCase {
     func testLearnedPrefersLatestRevisionOrCorrection() {
         let growth = LedgerEvent(
             seq: 1, ts: "2026-12-15T10:00:00.000+08:00", type: .growth, source: .system,
-            payload: GrowthPayload(op: "apply", tool: "style.note", proposalID: "p1", args: .object(["text": .string("回答别用感叹号")])).json
+            payload: GrowthPayload(op: "apply", tool: "style_note", proposalID: "p1", args: .object(["text": .string("回答别用感叹号")])).json
         )
         let correction = LedgerEvent(
             seq: 2, ts: "2026-12-16T10:00:00.000+08:00", type: .correction, source: .user,
             payload: CorrectionPayload(about: "咖啡", statement: "她其实喜欢美式").json
         )
-        XCTAssertTrue(ScorecardRender.learned(weekEvents: [growth]).contains("style.note"))
+        XCTAssertTrue(ScorecardRender.learned(weekEvents: [growth]).contains("style_note"))
         XCTAssertTrue(ScorecardRender.learned(weekEvents: [growth]).contains("回答别用感叹号"))
         XCTAssertTrue(ScorecardRender.learned(weekEvents: [growth, correction]).contains("她其实喜欢美式"), "后发生的覆盖")
         XCTAssertEqual(ScorecardRender.learned(weekEvents: []), "这周没有新的修订，我还是原来的我。")
         let rejectOnly = LedgerEvent(
             seq: 3, ts: "t", type: .growth, source: .system,
-            payload: GrowthPayload(op: "reject", tool: "style.note", proposalID: "p2").json
+            payload: GrowthPayload(op: "reject", tool: "style_note", proposalID: "p2").json
         )
         XCTAssertEqual(ScorecardRender.learned(weekEvents: [rejectOnly]), "这周没有新的修订，我还是原来的我。")
     }

@@ -50,10 +50,10 @@ final class RevisionBoardTests: XCTestCase {
 
     func testPendingOnlyProposedSortedByCreatedSeqAsc() {
         let proposals = [
-            proposal("p3", tool: "style.note", args: .object(["trait": .string("短")]), createdSeq: 30),
-            proposal("p1", tool: "procedural.learn", args: .object(["name": .string("查日志三步")]), createdSeq: 10),
-            proposal("p2", tool: "style.note", args: .object(["trait": .string("旧")]), status: "accepted", createdSeq: 20, decidedSeq: 40),
-            proposal("p4", tool: "prospective.add", args: .object(["title": .string("交房租")]), status: "rejected", createdSeq: 25, decidedSeq: 35),
+            proposal("p3", tool: "style_note", args: .object(["trait": .string("短")]), createdSeq: 30),
+            proposal("p1", tool: "procedural_learn", args: .object(["name": .string("查日志三步")]), createdSeq: 10),
+            proposal("p2", tool: "style_note", args: .object(["trait": .string("旧")]), status: "accepted", createdSeq: 20, decidedSeq: 40),
+            proposal("p4", tool: "prospective_add", args: .object(["title": .string("交房租")]), status: "rejected", createdSeq: 25, decidedSeq: 35),
         ]
         let board = RevisionBoard.build(
             proposals: proposals, approvals: [], events: [],
@@ -68,11 +68,11 @@ final class RevisionBoardTests: XCTestCase {
 
     func testSummaryAndLabelPerTool() {
         let cases: [(String, JSONValue, String, String)] = [
-            ("style.note", .object(["trait": .string("回复简短"), "note": .string("默认一两句")]), "风格", "记下一条默契：回复简短"),
-            ("procedural.learn", .object(["name": .string("查日志三步")]), "程序", "学到一个做法：查日志三步"),
-            ("prospective.add", .object(["title": .string("周五交房租")]), "承诺", "记住承诺：周五交房租"),
-            ("relationship.propose", .object(["name": .string("阿哲"), "rel": .string("朋友")]), "关系", "记住关系：阿哲"),
-            ("user_model.propose", .object(["topic": .string("习惯"), "statement": .string("喜欢短回复")]), "用户模型", "记下关于你：习惯"),
+            ("style_note", .object(["trait": .string("回复简短"), "note": .string("默认一两句")]), "风格", "记下一条默契：回复简短"),
+            ("procedural_learn", .object(["name": .string("查日志三步")]), "程序", "学到一个做法：查日志三步"),
+            ("prospective_add", .object(["title": .string("周五交房租")]), "承诺", "记住承诺：周五交房租"),
+            ("relationship_propose", .object(["name": .string("阿哲"), "rel": .string("朋友")]), "关系", "记住关系：阿哲"),
+            ("user_model_propose", .object(["topic": .string("习惯"), "statement": .string("喜欢短回复")]), "用户模型", "记下关于你：习惯"),
             ("unknown.tool", .object([:]), "unknown.tool", "unknown.tool"),
         ]
         for (tool, args, label, summary) in cases {
@@ -90,42 +90,42 @@ final class RevisionBoardTests: XCTestCase {
     // MARK: - 2. hasOpenCard
 
     func testHasOpenCardOnlyWhenMatchingRequestedConfirmCard() {
-        let pending = proposal("gp_50", tool: "prospective.add", args: .object(["title": .string("交房租")]), createdSeq: 50)
+        let pending = proposal("gp_50", tool: "prospective_add", args: .object(["title": .string("交房租")]), createdSeq: 50)
         let now = date("2026-12-21T12:00:00.000+08:00")
 
         let open = RevisionBoard.build(
             proposals: [pending],
-            approvals: [approval(61, tool: "prospective.add", callSeq: 50)],
+            approvals: [approval(61, tool: "prospective_add", callSeq: 50)],
             events: [], now: now, timeZone: tz
         )
         XCTAssertTrue(open.pending[0].hasOpenCard)
 
         let wrongTool = RevisionBoard.build(
             proposals: [pending],
-            approvals: [approval(61, tool: "user_model.propose", callSeq: 50)],
+            approvals: [approval(61, tool: "user_model_propose", callSeq: 50)],
             events: [], now: now, timeZone: tz
         )
         XCTAssertFalse(wrongTool.pending[0].hasOpenCard)
 
         let wrongCall = RevisionBoard.build(
             proposals: [pending],
-            approvals: [approval(61, tool: "prospective.add", callSeq: 51)],
+            approvals: [approval(61, tool: "prospective_add", callSeq: 51)],
             events: [], now: now, timeZone: tz
         )
         XCTAssertFalse(wrongCall.pending[0].hasOpenCard)
 
         let decidedCard = RevisionBoard.build(
             proposals: [pending],
-            approvals: [approval(61, tool: "prospective.add", callSeq: 50, status: "approved")],
+            approvals: [approval(61, tool: "prospective_add", callSeq: 50, status: "approved")],
             events: [], now: now, timeZone: tz
         )
         XCTAssertFalse(decidedCard.pending[0].hasOpenCard)
 
         // 夜间提案 gp_<entityID> 没有对应确认卡
-        let nightly = proposal("gp_ep_0001", tool: "style.note", createdSeq: 50)
+        let nightly = proposal("gp_ep_0001", tool: "style_note", createdSeq: 50)
         let board = RevisionBoard.build(
             proposals: [nightly],
-            approvals: [approval(61, tool: "style.note", callSeq: 50)],
+            approvals: [approval(61, tool: "style_note", callSeq: 50)],
             events: [], now: now, timeZone: tz
         )
         XCTAssertFalse(board.pending[0].hasOpenCard)
@@ -143,19 +143,19 @@ final class RevisionBoardTests: XCTestCase {
             let id = "p\(i)"
             let status = i % 2 == 0 ? "accepted" : "rejected"
             proposals.append(proposal(
-                id, tool: "style.note", args: .object(["trait": .string("t\(i)")]),
+                id, tool: "style_note", args: .object(["trait": .string("t\(i)")]),
                 status: status, createdSeq: created, decidedSeq: decided
             ))
-            events.append(growthPropose(created, base, tool: "style.note", proposalID: id))
+            events.append(growthPropose(created, base, tool: "style_note", proposalID: id))
             let op = status == "accepted" ? "apply" : "reject"
-            var payload = GrowthPayload(op: op, tool: "style.note", proposalID: id)
+            var payload = GrowthPayload(op: op, tool: "style_note", proposalID: id)
             if status == "rejected" { payload.reason = "user_rejected" }
             events.append(LedgerEvent(
                 seq: decided, ts: base, type: .growth, source: .user, payload: payload.json
             ))
         }
         // 再混一条 pending 不应出现在 history
-        proposals.append(proposal("pending", tool: "style.note", createdSeq: 1))
+        proposals.append(proposal("pending", tool: "style_note", createdSeq: 1))
 
         let board = RevisionBoard.build(
             proposals: proposals, approvals: [], events: events,
@@ -174,14 +174,14 @@ final class RevisionBoardTests: XCTestCase {
     func testHistoryExpiredReasonAndUnorderedInput() {
         let base = "2026-12-21T10:00:00.000+08:00"
         let events = [
-            growthPropose(5, base, tool: "user_model.propose", proposalID: "gp_1"),
-            growthEvent(9, base, op: "reject", tool: "user_model.propose", reason: "expired", proposalID: "gp_1"),
-            growthPropose(2, base, tool: "user_model.propose", proposalID: "gp_2"),
-            growthEvent(9, "2026-12-21T10:05:00.000+08:00", op: "apply", tool: "user_model.propose", proposalID: "gp_2"),
+            growthPropose(5, base, tool: "user_model_propose", proposalID: "gp_1"),
+            growthEvent(9, base, op: "reject", tool: "user_model_propose", reason: "expired", proposalID: "gp_1"),
+            growthPropose(2, base, tool: "user_model_propose", proposalID: "gp_2"),
+            growthEvent(9, "2026-12-21T10:05:00.000+08:00", op: "apply", tool: "user_model_propose", proposalID: "gp_2"),
         ]
         let proposals = [
-            proposal("gp_1", tool: "user_model.propose", status: "expired", createdSeq: 5, decidedSeq: 9),
-            proposal("gp_2", tool: "user_model.propose", status: "accepted", createdSeq: 2, decidedSeq: 9),
+            proposal("gp_1", tool: "user_model_propose", status: "expired", createdSeq: 5, decidedSeq: 9),
+            proposal("gp_2", tool: "user_model_propose", status: "accepted", createdSeq: 2, decidedSeq: 9),
         ]
         let board = RevisionBoard.build(
             proposals: proposals, approvals: [], events: events,
@@ -197,14 +197,14 @@ final class RevisionBoardTests: XCTestCase {
     func testAgeDaysAndCreatedAtFromEventTimestamp() {
         let now = date("2026-12-21T12:00:00.000+08:00")
         let events = [
-            growthPropose(10, "2026-12-18T10:00:00.000+08:00", tool: "style.note", proposalID: "p10"),
-            growthPropose(11, "2026-12-21T13:00:00.000+08:00", tool: "style.note", proposalID: "p11"),
+            growthPropose(10, "2026-12-18T10:00:00.000+08:00", tool: "style_note", proposalID: "p10"),
+            growthPropose(11, "2026-12-21T13:00:00.000+08:00", tool: "style_note", proposalID: "p11"),
         ]
         let board = RevisionBoard.build(
             proposals: [
-                proposal("p10", tool: "style.note", createdSeq: 10),
-                proposal("p11", tool: "style.note", createdSeq: 11),
-                proposal("p12", tool: "style.note", createdSeq: 99), // 无对应事件
+                proposal("p10", tool: "style_note", createdSeq: 10),
+                proposal("p11", tool: "style_note", createdSeq: 11),
+                proposal("p12", tool: "style_note", createdSeq: 99), // 无对应事件
             ],
             approvals: [], events: events, now: now, timeZone: tz
         )
@@ -218,12 +218,12 @@ final class RevisionBoardTests: XCTestCase {
     func testAcceptanceRateAndFrozenState() {
         let now = date("2026-12-21T12:00:00.000+08:00")
         let events = [
-            growthEvent(1, "2026-12-21T09:00:00.000+08:00", op: "freeze", tool: "growth.freeze"),
+            growthEvent(1, "2026-12-21T09:00:00.000+08:00", op: "freeze", tool: "growth_freeze"),
         ]
-        let accepted = proposal("a", tool: "style.note", status: "accepted", createdSeq: 1, decidedSeq: 2)
-        let rejected = proposal("b", tool: "style.note", status: "rejected", createdSeq: 2, decidedSeq: 3)
-        let expired = proposal("c", tool: "style.note", status: "expired", createdSeq: 3, decidedSeq: 4)
-        let pending = proposal("d", tool: "style.note", status: "proposed", createdSeq: 4)
+        let accepted = proposal("a", tool: "style_note", status: "accepted", createdSeq: 1, decidedSeq: 2)
+        let rejected = proposal("b", tool: "style_note", status: "rejected", createdSeq: 2, decidedSeq: 3)
+        let expired = proposal("c", tool: "style_note", status: "expired", createdSeq: 3, decidedSeq: 4)
+        let pending = proposal("d", tool: "style_note", status: "proposed", createdSeq: 4)
         let board = RevisionBoard.build(
             proposals: [accepted, rejected, expired, pending],
             approvals: [], events: events, now: now, timeZone: tz
@@ -243,12 +243,12 @@ final class RevisionBoardTests: XCTestCase {
         let base = "2026-12-15T10:00:00.000+08:00" // created
         let now = date("2026-12-22T10:00:00.000+08:00") // 正好 7 天后
         let proposals = [
-            proposal("p1", tool: "style.note", status: "proposed", createdSeq: 1),
-            proposal("p2", tool: "style.note", status: "proposed", createdSeq: 2),
-            proposal("p3", tool: "style.note", status: "proposed", createdSeq: 3),
-            proposal("p4", tool: "style.note", status: "accepted", createdSeq: 4, decidedSeq: 9),
-            proposal("p5", tool: "style.note", status: "rejected", createdSeq: 5, decidedSeq: 9),
-            proposal("p6", tool: "style.note", status: "expired", createdSeq: 6, decidedSeq: 9),
+            proposal("p1", tool: "style_note", status: "proposed", createdSeq: 1),
+            proposal("p2", tool: "style_note", status: "proposed", createdSeq: 2),
+            proposal("p3", tool: "style_note", status: "proposed", createdSeq: 3),
+            proposal("p4", tool: "style_note", status: "accepted", createdSeq: 4, decidedSeq: 9),
+            proposal("p5", tool: "style_note", status: "rejected", createdSeq: 5, decidedSeq: 9),
+            proposal("p6", tool: "style_note", status: "expired", createdSeq: 6, decidedSeq: 9),
         ]
         let createdTs: [Int64: Date] = [
             1: date(base),                                 // 整 7 天 → 过期

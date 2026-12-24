@@ -48,8 +48,8 @@ final class QuestionLedgerTests: XCTestCase {
 
     private var fixture: [LedgerEvent] {
         [
-            // question.ask → 已回答
-            toolCall(10, "2026-12-21T09:00:00.000+08:00", tool: "question.ask", question: "周末想去哪？", options: ["爬山", "在家"]),
+            // question_ask → 已回答
+            toolCall(10, "2026-12-21T09:00:00.000+08:00", tool: "question_ask", question: "周末想去哪？", options: ["爬山", "在家"]),
             approval(11, "2026-12-21T09:00:01.000+08:00", id: "appr_1", callSeq: 10,
                      question: "周末想去哪？", options: ["爬山", "在家"], status: .requested),
             userMessage(12, "2026-12-21T09:05:00.000+08:00", "在家", askId: "appr_1"),
@@ -59,8 +59,8 @@ final class QuestionLedgerTests: XCTestCase {
             toolCall(20, "2026-12-21T10:00:00.000+08:00", tool: "ask", question: "猫还是狗？", options: ["猫", "狗"]),
             approval(21, "2026-12-21T10:00:01.000+08:00", id: "appr_2", callSeq: 20,
                      question: "猫还是狗？", options: ["猫", "狗"], status: .requested),
-            // question.ask → 已过期
-            toolCall(30, "2026-12-20T10:00:00.000+08:00", tool: "question.ask", question: "吃了吗？"),
+            // question_ask → 已过期
+            toolCall(30, "2026-12-20T10:00:00.000+08:00", tool: "question_ask", question: "吃了吗？"),
             approval(31, "2026-12-20T10:00:01.000+08:00", id: "appr_3", callSeq: 30,
                      question: "吃了吗？", options: [], status: .expired, decidedSeq: 31),
         ]
@@ -76,7 +76,7 @@ final class QuestionLedgerTests: XCTestCase {
         XCTAssertEqual(rows.map(\.stateLabel), ["已回答", "待答", "已过期"])
 
         let answered = rows[0]
-        XCTAssertEqual(answered.tool, "question.ask")
+        XCTAssertEqual(answered.tool, "question_ask")
         XCTAssertEqual(answered.question, "周末想去哪？")
         XCTAssertEqual(answered.options, ["爬山", "在家"])
         XCTAssertEqual(answered.answer, "在家")
@@ -94,7 +94,7 @@ final class QuestionLedgerTests: XCTestCase {
         XCTAssertNil(pending.answeredSeq)
 
         let expired = rows[2]
-        XCTAssertEqual(expired.tool, "question.ask")
+        XCTAssertEqual(expired.tool, "question_ask")
         XCTAssertEqual(expired.state, .expired)
         XCTAssertNil(expired.answer)
     }
@@ -117,7 +117,7 @@ final class QuestionLedgerTests: XCTestCase {
     func testAnswerSummaryTruncatesToFortyCharacters() {
         let long = String(repeating: "答", count: 50)
         let events = [
-            toolCall(1, "2026-12-21T09:00:00.000+08:00", tool: "question.ask", question: "说点什么？"),
+            toolCall(1, "2026-12-21T09:00:00.000+08:00", tool: "question_ask", question: "说点什么？"),
             approval(2, "2026-12-21T09:00:01.000+08:00", id: "appr_long", callSeq: 1,
                      question: "说点什么？", options: [], status: .requested),
             userMessage(3, "2026-12-21T09:01:00.000+08:00", long, askId: "appr_long"),

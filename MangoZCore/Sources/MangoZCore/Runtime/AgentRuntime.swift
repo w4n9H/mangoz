@@ -217,7 +217,7 @@ public actor AgentRuntime: WakeRunning {
 
     // MARK: - 醒来回合（P4.5 runWake）
 
-    /// 醒来回合（P4.5 §9.1）：不写 `user_message`；每轮层注入 `wake`；工具只放行 read 档 + `wake.schedule`；
+    /// 醒来回合（P4.5 §9.1）：不写 `user_message`；每轮层注入 `wake`；工具只放行 read 档 + `wake_schedule`；
     /// 开口前过门 3，不过不写半条 `assistant_message`（写 `decision(gate:"evidence")`）。
     public func runWake(_ request: WakeRunRequest) async throws -> WakeRunOutcome {
         await acquire()
@@ -553,7 +553,7 @@ public actor AgentRuntime: WakeRunning {
             while index < calls.count {
                 try Task.checkCancellation()
 
-                // 醒来回合（P4.5）：只放行 read 档 + wake.schedule，其余落 tool_result(error) 不执行；串行
+                // 醒来回合（P4.5）：只放行 read 档 + wake_schedule，其余落 tool_result(error) 不执行；串行
                 if wakeRequest != nil {
                     let call = calls[index]
                     let args = Self.parseArguments(call.arguments)
@@ -567,11 +567,11 @@ public actor AgentRuntime: WakeRunning {
                             thinkingSteps: step, firstTokenMs: latencyProbe.value
                         )
                     }
-                    // 醒来回合只读闸：默认只放行 read 档 + wake.schedule；
+                    // 醒来回合只读闸：默认只放行 read 档 + wake_schedule；
                     // 允许完全访问模式（meta.access == full_access）下放开，写 / 外部 / 不可逆照常执行（免卡）。
                     let allowed = tools.allowsFullAccess()
                         || tools.isReadOnly(tool: call.name, arguments: args)
-                        || call.name == "wake.schedule"
+                        || call.name == "wake_schedule"
                     let execution: ToolExecution
                     if allowed {
                         execution = try await tools.execute(

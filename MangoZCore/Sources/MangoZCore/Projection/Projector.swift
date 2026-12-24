@@ -468,6 +468,43 @@ public final class Projector: @unchecked Sendable {
         return .object(try evalMetaLocked())
     }
 
+    // MARK: - P8 工作台（meta.work）
+
+    /// 工作台状态（读 `meta.work`；缺失 / 损坏 → 空任务 + 默认配置）。
+    public func workState() throws -> WorkState {
+        lock.lock()
+        defer { lock.unlock() }
+        return try workStateLocked()
+    }
+
+    /// 单条任务（读 `meta.work.tasks`；找不到 nil）。
+    public func workTask(id: String) throws -> WorkTask? {
+        lock.lock()
+        defer { lock.unlock() }
+        return try workStateLocked().task(id: id)
+    }
+
+    private func workFoldLocked() throws -> WorkMetaFold {
+        guard let text = try box.scalar(
+            "SELECT value FROM meta WHERE key = 'work';"
+        ).stringValue,
+              let data = text.data(using: .utf8),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return WorkMetaFold() }
+        return WorkMetaFold(json: value)
+    }
+
+    private func workStateLocked() throws -> WorkState {
+        try workFoldLocked().state
+    }
+
+    private func applyWorkMetaLocked(_ payload: SystemPayload, ts: String) throws {
+        guard let key = payload.key, let value = payload.value else { return }
+        var fold = try workFoldLocked()
+        fold.apply(key: key, value: value, ts: ts)
+        try setMetaLocked("work", try LedgerCodec.encodePayloadText(fold.meta))
+    }
+
     private func connectorStatesLocked() throws -> [String: ConnectorState] {
         guard let text = try box.scalar(
             "SELECT value FROM meta WHERE key = 'connectors';"
@@ -554,13 +591,13 @@ public final class Projector: @unchecked Sendable {
             SELECT id, tool, call_seq, status, preview, expires_at, requested_seq, decided_seq, receipt_id
             FROM approvals ORDER BY requested_seq ASC, id ASC;
             """).compactMap { row in
-            guard let id = row[0].stringValue, let tool = row[1].stringValue,
+            guard let id = row[0].stringValue, let rawTool = row[1].stringValue,
                   let callSeq = row[2].intValue, let status = row[3].stringValue,
                   let previewText = row[4].stringValue, let expiresAt = row[5].stringValue,
                   let requestedSeq = row[6].intValue else { return nil }
             let preview = Self.decodePreview(previewText)
             return ProjectedApproval(
-                id: id, tool: tool, callSeq: callSeq, status: status, preview: preview,
+                id: id, tool: ToolNames.canonical(rawTool), callSeq: callSeq, status: status, preview: preview,
                 expiresAt: expiresAt, requestedSeq: requestedSeq,
                 decidedSeq: row[7].intValue, receiptID: row[8].stringValue
             )
@@ -811,7 +848,7 @@ public final class Projector: @unchecked Sendable {
     }
 
     private static func parseGrowthProposalRow(_ row: [SQLValue]) -> ProjectedGrowthProposal? {
-        guard let id = row[0].stringValue, let tool = row[1].stringValue,
+        guard let id = row[0].stringValue, let rawTool = row[1].stringValue,
               let argsText = row[2].stringValue, let evidenceText = row[3].stringValue,
               let status = row[4].stringValue, let createdSeq = row[5].intValue
         else { return nil }
@@ -819,7 +856,7 @@ public final class Projector: @unchecked Sendable {
         let args = (try? decoder.decode(JSONValue.self, from: Data(argsText.utf8))) ?? .object([:])
         let evidence = (try? decoder.decode([Int64].self, from: Data(evidenceText.utf8))) ?? []
         return ProjectedGrowthProposal(
-            id: id, tool: tool, args: args, evidence: evidence, status: status,
+            id: id, tool: ToolNames.canonical(rawTool), args: args, evidence: evidence, status: status,
             createdSeq: createdSeq, decidedSeq: row[6].intValue
         )
     }
@@ -994,6 +1031,9 @@ public final class Projector: @unchecked Sendable {
             } else if payload.op == "eval" {
                 // P7.3：评估（meta.eval：scorecard / profile / policy / feedback / redline / shadow）
                 try applyEvalMetaLocked(payload)
+            } else if payload.op == "work" {
+                // P8：工作台（meta.work：tasks / config / seen）
+                try applyWorkMetaLocked(payload, ts: event.ts)
             }
         case .approval:
             try applyApproval(event)
@@ -1160,10 +1200,10 @@ public final class Projector: @unchecked Sendable {
         let args = payload.args
         let sourceSeq = payload.evidence.first
         switch payload.tool {
-        case "user_model.propose", "style.note":
+        case "user_model_propose", "style_note":
             let topic: String
             let statement: String
-            if payload.tool == "user_model.propose" {
+            if payload.tool == "user_model_propose" {
                 topic = args.string("topic")
                 statement = args.string("statement")
             } else {
@@ -1172,9 +1212,9 @@ public final class Projector: @unchecked Sendable {
                 statement = note.isEmpty ? topic : note
             }
             let id = "f_\(event.seq)"
-            // P6：`user_model.propose` 的 args.origin == "inference" → 低权重推断事实；
-            // 其余（style.note / user_said / 缺省 / 非法）沿用 P2 user_said 1.0。
-            let isInference = payload.tool == "user_model.propose"
+            // P6：`user_model_propose` 的 args.origin == "inference" → 低权重推断事实；
+            // 其余（style_note / user_said / 缺省 / 非法）沿用 P2 user_said 1.0。
+            let isInference = payload.tool == "user_model_propose"
                 && args["origin"]?.stringValue == "inference"
             try insertFact(
                 id: id, about: "self", topic: topic.isEmpty ? nil : topic,
@@ -1187,7 +1227,7 @@ public final class Projector: @unchecked Sendable {
                 kind: "fact", refID: id, seq: sourceSeq ?? event.seq, ts: event.ts,
                 toks: Bigram.index(statement)
             )
-        case "procedural.learn":
+        case "procedural_learn":
             let id = "pr_\(event.seq)"
             let name = args.string("name")
             let when = args.string("when_to_use")
@@ -1203,7 +1243,7 @@ public final class Projector: @unchecked Sendable {
                 kind: "procedure", refID: id, seq: sourceSeq ?? event.seq, ts: event.ts,
                 toks: Bigram.index(name + "\n" + when)
             )
-        case "prospective.add":
+        case "prospective_add":
             let id = "p_\(event.seq)"
             let rawKind = args.string("kind")
             let kind = rawKind.isEmpty ? "promise" : rawKind
@@ -1216,7 +1256,7 @@ public final class Projector: @unchecked Sendable {
                 nonEmptyText(args.optionalString("expire_at")),
                 .int(sourceSeq ?? event.seq), .int(event.seq), .int(event.seq),
             ])
-        case "relationship.propose":
+        case "relationship_propose":
             let id = "p_\(event.seq)"
             let rawPrivacy = args.string("privacy")
             let privacy = rawPrivacy.isEmpty ? "normal" : rawPrivacy
@@ -1245,7 +1285,7 @@ public final class Projector: @unchecked Sendable {
                 """, [
                 .text(payload.id), .text(kind), .text(payload.title ?? ""),
                 nonEmptyText(payload.dueAt), nonEmptyText(payload.expireAt),
-                // P4：`wake.schedule` 新建前瞻用 `origin_seq` 绑 user_message.seq；旧行 nil 回落 event.seq
+                // P4：`wake_schedule` 新建前瞻用 `origin_seq` 绑 user_message.seq；旧行 nil 回落 event.seq
                 .int(event.originSeq ?? event.seq), .int(event.seq), .int(event.seq),
             ])
         case "done", "dropped", "expire":

@@ -47,7 +47,7 @@ final class NarrativePayloadTests: XCTestCase {
 
     func testGrowthPayloadRoundTripAndDefaults() throws {
         let payload = GrowthPayload(
-            op: "propose", tool: "style.note", proposalID: "gp_0001",
+            op: "propose", tool: "style_note", proposalID: "gp_0001",
             args: .object(["trait": .string("说话"), "note": .string("先结论")]),
             evidence: [12, 14]
         )

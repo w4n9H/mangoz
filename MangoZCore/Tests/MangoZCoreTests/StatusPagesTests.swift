@@ -23,7 +23,7 @@ final class StatusPagesTests: XCTestCase {
 
     private func toolResult(_ seq: Int64, _ ts: String, status: ToolResultStatus) -> LedgerEvent {
         event(seq, ts, .toolResult, payload: ToolResultPayload(
-            callID: "c\(seq)", tool: "shell.run", status: status, content: ""
+            callID: "c\(seq)", tool: "shell_run", status: status, content: ""
         ).json)
     }
 
@@ -163,7 +163,7 @@ final class StatusPagesTests: XCTestCase {
 
     private func connectorError(_ seq: Int64, _ ts: String, code: String) -> LedgerEvent {
         event(seq, ts, .toolResult, payload: ToolResultPayload(
-            callID: "c\(seq)", tool: "connector.call", status: .error, content: "",
+            callID: "c\(seq)", tool: "connector_call", status: .error, content: "",
             meta: .object(["code": .string(code)])
         ).json)
     }
@@ -202,7 +202,7 @@ final class StatusPagesTests: XCTestCase {
         }
         let old = [connectorError(1, "2026-12-19T09:30:00+08:00", code: "scope_denied")]
         let ok = [event(1, "2026-12-21T09:30:00+08:00", .toolResult, payload: ToolResultPayload(
-            callID: "c1", tool: "connector.call", status: .ok, content: "{}"
+            callID: "c1", tool: "connector_call", status: .ok, content: "{}"
         ).json)]
         XCTAssertFalse(StatusPages.liveStates(now: now, events: old, timeZone: tz).contains(.cannotDo))
         XCTAssertFalse(StatusPages.liveStates(now: now, events: ok, timeZone: tz).contains(.cannotDo))
