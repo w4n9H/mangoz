@@ -314,6 +314,56 @@ final class ConnectorPlanTests: XCTestCase {
         XCTAssertNil(ConnectorPlan.makePreview(
             manifest: music, tool: "music.play", args: .object([:]), now: now, timeZone: tz
         ))
+
+        // 歌单：批量 songs 数组按「歌手 - 歌名」渲染到审批卡
+        let create = ConnectorPlan.makePreview(
+            manifest: music, tool: "music.create_playlist",
+            args: .object([
+                "name": .string("跑步歌单"),
+                "songs": .array([
+                    .object(["query": .string("晴天"), "artist": .string("周杰伦")]),
+                    .string("七里香"),
+                ]),
+            ]),
+            now: now, timeZone: tz
+        )
+        XCTAssertEqual(create?.title, "音乐歌单：新建歌单")
+        XCTAssertEqual(create?.lines, ["歌单名：跑步歌单", "要加的歌：周杰伦 - 晴天、七里香"])
+        XCTAssertEqual(create?.effect, "会在「音乐」里新建歌单；带了歌曲会一并加进去")
+        let emptyCreate = ConnectorPlan.makePreview(
+            manifest: music, tool: "music.create_playlist",
+            args: .object(["name": .string("空歌单")]), now: now, timeZone: tz
+        )
+        XCTAssertEqual(emptyCreate?.lines, ["歌单名：空歌单"])
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: music, tool: "music.create_playlist",
+            args: .object(["name": .string("坏参数"), "songs": .array([.int(1)])]),
+            now: now, timeZone: tz
+        ))
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: music, tool: "music.create_playlist", args: .object([:]), now: now, timeZone: tz
+        ))
+        let addSongs = ConnectorPlan.makePreview(
+            manifest: music, tool: "music.add_to_playlist",
+            args: .object([
+                "playlist": .string("跑步歌单"),
+                "songs": .array([.object(["query": .string("晴天"), "artist": .string("周杰伦")])]),
+            ]),
+            now: now, timeZone: tz
+        )
+        XCTAssertEqual(addSongs?.title, "音乐歌单：往歌单加歌")
+        XCTAssertEqual(addSongs?.lines, ["歌单：跑步歌单", "要加的歌：周杰伦 - 晴天"])
+        XCTAssertNil(ConnectorPlan.makePreview(
+            manifest: music, tool: "music.add_to_playlist",
+            args: .object(["playlist": .string("跑步歌单")]), now: now, timeZone: tz
+        ))
+        let deletePlaylist = ConnectorPlan.makePreview(
+            manifest: music, tool: "music.delete_playlist",
+            args: .object(["playlist": .string("跑步歌单")]), now: now, timeZone: tz
+        )
+        XCTAssertEqual(deletePlaylist?.title, "音乐歌单：删除歌单")
+        XCTAssertEqual(deletePlaylist?.lines, ["歌单：跑步歌单"])
+        XCTAssertEqual(deletePlaylist?.note, "第一次确认后还会再问一次，第二次批准才删除")
     }
 
     func testConnectorTemplateRender() {

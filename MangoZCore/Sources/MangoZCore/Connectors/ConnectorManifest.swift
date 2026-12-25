@@ -74,12 +74,15 @@ public struct ConnectorToolSpec: Equatable, Sendable, Codable {
     public let scope: String
     public let idempotent: Bool
     public let irreversible: Bool
+    /// 参数提示（`connector_list` 原样交给模型；没有参数的工具留空）
+    public let argsHint: String?
     /// 通用审批卡模板（可选；没有时 `ConnectorPlan.makePreview` 走内置特例或最简卡）
     public let preview: ConnectorPreviewSpec?
 
     public init(
         name: String, title: String, effect: Effect, scope: String,
         idempotent: Bool = false, irreversible: Bool = false,
+        argsHint: String? = nil,
         preview: ConnectorPreviewSpec? = nil
     ) {
         self.name = name
@@ -88,6 +91,7 @@ public struct ConnectorToolSpec: Equatable, Sendable, Codable {
         self.scope = scope
         self.idempotent = idempotent
         self.irreversible = irreversible
+        self.argsHint = argsHint
         self.preview = preview
     }
 }
@@ -420,14 +424,14 @@ public enum ConnectorManifests {
         scopes: [
             ConnectorScope(
                 id: "music.read",
-                title: "查看音乐正在播放什么（只读：不控制播放）",
-                detail: "不能切歌、不能调音量",
+                title: "查看音乐正在播放、搜歌、歌单与歌单曲目（只读：不控制播放、不改歌单）",
+                detail: "不能切歌、不能调音量、不能新建或修改歌单",
                 isWrite: false
             ),
             ConnectorScope(
                 id: "music.control",
-                title: "控制音乐播放 / 切歌 / 点歌（每次都要你确认）",
-                detail: "每次控制都要你先点批准",
+                title: "控制音乐播放 / 切歌 / 点歌 / 管理歌单（每次都要你确认；删歌单要确认两次）",
+                detail: "每次控制或改歌单都要你先点批准；删歌单要两次确认",
                 isWrite: true
             ),
         ],
@@ -438,11 +442,23 @@ public enum ConnectorManifests {
             ),
             ConnectorToolSpec(
                 name: "music.search", title: "搜歌",
-                effect: .read, scope: "music.read"
+                effect: .read, scope: "music.read",
+                argsHint: "query 歌名 / 歌手 / 专辑关键词（必填）；可选 limit（1-10，默认 5）"
+            ),
+            ConnectorToolSpec(
+                name: "music.playlists", title: "列歌单",
+                effect: .read, scope: "music.read",
+                argsHint: "可选 limit（1-100，默认 50）"
+            ),
+            ConnectorToolSpec(
+                name: "music.playlist_tracks", title: "看歌单曲目",
+                effect: .read, scope: "music.read",
+                argsHint: "playlist 歌单名（必填）；可选 limit（1-50，默认 20）"
             ),
             ConnectorToolSpec(
                 name: "music.play", title: "点歌播放",
                 effect: .external, scope: "music.control",
+                argsHint: "query 歌名 / 关键词（必填）；可选 artist 歌手",
                 preview: ConnectorPreviewSpec(
                     title: "控制音乐：点歌播放",
                     fields: [
@@ -481,6 +497,61 @@ public enum ConnectorManifests {
                     fields: [],
                     effect: "会切回上一首",
                     note: "批准后执行一次，30 分钟内有效"
+                )
+            ),
+            ConnectorToolSpec(
+                name: "music.create_playlist", title: "新建歌单",
+                effect: .external, scope: "music.control",
+                argsHint: "name 歌单名（必填）；可选 songs 歌曲数组（每项写歌名，或 {query, artist}）",
+                preview: ConnectorPreviewSpec(
+                    title: "音乐歌单：新建歌单",
+                    fields: [
+                        ConnectorPreviewField(arg: "name", label: "歌单名"),
+                        ConnectorPreviewField(arg: "songs", label: "要加的歌", required: false),
+                    ],
+                    effect: "会在「音乐」里新建歌单；带了歌曲会一并加进去",
+                    note: "批准后执行一次，30 分钟内有效"
+                )
+            ),
+            ConnectorToolSpec(
+                name: "music.add_to_playlist", title: "往歌单加歌",
+                effect: .external, scope: "music.control",
+                argsHint: "playlist 歌单名（必填）；songs 歌曲数组（必填，每项写歌名，或 {query, artist}）",
+                preview: ConnectorPreviewSpec(
+                    title: "音乐歌单：往歌单加歌",
+                    fields: [
+                        ConnectorPreviewField(arg: "playlist", label: "歌单"),
+                        ConnectorPreviewField(arg: "songs", label: "要加的歌"),
+                    ],
+                    effect: "会从曲库里找这些歌加进歌单（已在歌单里的跳过）",
+                    note: "批准后执行一次，30 分钟内有效"
+                )
+            ),
+            ConnectorToolSpec(
+                name: "music.remove_from_playlist", title: "从歌单移除歌曲",
+                effect: .external, scope: "music.control",
+                argsHint: "playlist 歌单名（必填）；songs 歌曲数组（必填，每项写歌名，或 {query, artist}）",
+                preview: ConnectorPreviewSpec(
+                    title: "音乐歌单：从歌单移除歌曲",
+                    fields: [
+                        ConnectorPreviewField(arg: "playlist", label: "歌单"),
+                        ConnectorPreviewField(arg: "songs", label: "要移除的歌"),
+                    ],
+                    effect: "会把这些歌从歌单移出（曲库里的歌不会删）",
+                    note: "批准后执行一次，30 分钟内有效"
+                )
+            ),
+            ConnectorToolSpec(
+                name: "music.delete_playlist", title: "删歌单",
+                effect: .irreversible, scope: "music.control", irreversible: true,
+                argsHint: "playlist 歌单名（必填）",
+                preview: ConnectorPreviewSpec(
+                    title: "音乐歌单：删除歌单",
+                    fields: [
+                        ConnectorPreviewField(arg: "playlist", label: "歌单"),
+                    ],
+                    effect: "会删掉这个歌单（歌单里的歌不会从曲库删除）",
+                    note: "第一次确认后还会再问一次，第二次批准才删除"
                 )
             ),
         ],

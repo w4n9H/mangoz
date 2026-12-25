@@ -256,6 +256,293 @@ final class SystemConnectorsTests: XCTestCase {
         }
     }
 
+    func testMusicPlaylistsAndTracks() async throws {
+        let runner = RecordingCommandRunner { args, executable in
+            XCTAssertEqual(executable, "/usr/bin/osascript")
+            let script = args[1]
+            if script.contains("set smartFlag") {
+                return (
+                    0,
+                    "通勤\u{1F}2\u{1F}false\u{1E}最近喜欢\u{1F}0\u{1F}true\u{1E}",
+                    ""
+                )
+            }
+            if script.contains("set tAlbum") {
+                if args.contains("不存在的歌单") { return (0, "notfound", "") }
+                return (
+                    0,
+                    "ok\u{1F}3\u{1F}晴天\u{1F}周杰伦\u{1F}叶惠美\u{1E}七里香\u{1F}周杰伦\u{1F}七里香\u{1E}",
+                    ""
+                )
+            }
+            return (0, "", "")
+        }
+        let adapter = MusicAdapter(runner: runner)
+
+        let list = try await adapter.perform(
+            tool: "music.playlists", args: .object(["limit": .int(10)]), idempotencyKey: nil
+        )
+        XCTAssertEqual(list.summary, "曲库有 2 个歌单")
+        let playlists = list.content.data(using: .utf8)
+            .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }?
+            .objectValue?["playlists"]?.arrayValue ?? []
+        XCTAssertEqual(playlists.count, 2)
+        XCTAssertEqual(playlists[0]["name"]?.stringValue, "通勤")
+        XCTAssertEqual(playlists[0]["track_count"]?.intValue, 2)
+        XCTAssertEqual(playlists[0]["smart"]?.boolValue, false)
+        XCTAssertEqual(playlists[1]["smart"]?.boolValue, true)
+        XCTAssertEqual(runner.calls[0].arguments.last, "10")
+
+        let tracks = try await adapter.perform(
+            tool: "music.playlist_tracks",
+            args: .object(["playlist": .string("通勤"), "limit": .int(20)]),
+            idempotencyKey: nil
+        )
+        XCTAssertEqual(tracks.summary, "歌单「通勤」共 3 首（列出 2 首）")
+        let parsedTracks = try XCTUnwrap(
+            tracks.content.data(using: .utf8)
+                .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        )
+        XCTAssertEqual(parsedTracks["playlist"]?.stringValue, "通勤")
+        XCTAssertEqual(parsedTracks["total"]?.intValue, 3)
+        let songs = parsedTracks["songs"]?.arrayValue ?? []
+        XCTAssertEqual(songs.count, 2)
+        XCTAssertEqual(songs[0]["title"]?.stringValue, "晴天")
+        XCTAssertEqual(songs[0]["artist"]?.stringValue, "周杰伦")
+        XCTAssertEqual(songs[0]["album"]?.stringValue, "叶惠美")
+        XCTAssertEqual(Array(runner.calls.last?.arguments.suffix(2) ?? []), ["通勤", "20"])
+
+        // 空歌单措辞
+        let emptyRunner = RecordingCommandRunner { _, _ in
+            (0, "ok\u{1F}0\u{1F}", "")
+        }
+        let empty = try await MusicAdapter(runner: emptyRunner).perform(
+            tool: "music.playlist_tracks", args: .object(["playlist": .string("空歌单")]),
+            idempotencyKey: nil
+        )
+        XCTAssertEqual(empty.summary, "歌单「空歌单」是空的")
+
+        do {
+            _ = try await adapter.perform(
+                tool: "music.playlist_tracks",
+                args: .object(["playlist": .string("不存在的歌单")]),
+                idempotencyKey: nil
+            )
+            XCTFail("找不到歌单应抛错")
+        } catch let error as ConnectorAdapterError {
+            XCTAssertEqual(error.code, .argsInvalid)
+            XCTAssertTrue(error.message.contains("找不到歌单"), error.message)
+        }
+    }
+
+    func testMusicCreatePlaylistWithSongs() async throws {
+        let runner = RecordingCommandRunner { args, _ in
+            let script = args[1]
+            if script.contains("make new user playlist") {
+                if args.last == "通勤" { return (0, "exists", "") }
+                return (0, "ok\u{1F}\(args.last ?? "")\u{1F}0", "")
+            }
+            if script.contains("duplicate tgt to pl") {
+                return (
+                    0,
+                    "ok\u{1F}1\u{1F}1\u{1F}1\u{1F}2\u{1D}晴天\u{1F}周杰伦\u{1E}\u{1D}七里香\u{1F}周杰伦\u{1E}\u{1D}不存在\u{1F}\u{1E}",
+                    ""
+                )
+            }
+            return (0, "", "")
+        }
+        let adapter = MusicAdapter(runner: runner)
+
+        let created = try await adapter.perform(
+            tool: "music.create_playlist",
+            args: .object([
+                "name": .string("跑步歌单"),
+                "songs": .array([
+                    .object(["query": .string("晴天"), "artist": .string("周杰伦")]),
+                    .string("七里香"),
+                    .object(["query": .string("不存在")]),
+                ]),
+            ]),
+            idempotencyKey: nil
+        )
+        XCTAssertEqual(created.summary, "音乐：新建歌单「跑步歌单」，加了 1 首，1 首已在歌单，1 首没找到")
+        XCTAssertEqual(created.verified, "applied")
+        let parsed = try XCTUnwrap(
+            created.content.data(using: .utf8)
+                .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        )
+        XCTAssertEqual(parsed["action"]?.stringValue, "create_playlist")
+        XCTAssertEqual(parsed["playlist"]?.stringValue, "跑步歌单")
+        XCTAssertEqual(parsed["added"]?.arrayValue?.first?["title"]?.stringValue, "晴天")
+        XCTAssertEqual(parsed["already"]?.arrayValue?.first?["artist"]?.stringValue, "周杰伦")
+        XCTAssertEqual(parsed["missing"]?.arrayValue?.first?["title"]?.stringValue, "不存在")
+        XCTAssertEqual(parsed["track_count"]?.intValue, 2)
+        // argv 按歌名 / 歌手成对传递（业务文本不拼进脚本）
+        XCTAssertEqual(
+            Array(runner.calls.last?.arguments.suffix(7) ?? []),
+            ["跑步歌单", "晴天", "周杰伦", "七里香", "", "不存在", ""]
+        )
+
+        let empty = try await adapter.perform(
+            tool: "music.create_playlist", args: .object(["name": .string("空歌单")]),
+            idempotencyKey: nil
+        )
+        XCTAssertEqual(empty.summary, "音乐：新建了歌单「空歌单」")
+        XCTAssertEqual(empty.verified, "applied")
+        XCTAssertTrue(runner.calls.last?.arguments[1].contains("make new user playlist") == true)
+
+        do {
+            _ = try await adapter.perform(
+                tool: "music.create_playlist", args: .object(["name": .string("通勤")]),
+                idempotencyKey: nil
+            )
+            XCTFail("同名歌单应抛错")
+        } catch let error as ConnectorAdapterError {
+            XCTAssertEqual(error.code, .argsInvalid)
+            XCTAssertTrue(error.message.contains("已经有同名歌单"), error.message)
+        }
+
+        let callsBefore = runner.calls.count
+        do {
+            _ = try await adapter.perform(
+                tool: "music.create_playlist",
+                args: .object(["name": .string("坏参数"), "songs": .array([.int(1)])]),
+                idempotencyKey: nil
+            )
+            XCTFail("非法 songs 应抛错")
+        } catch let error as ConnectorAdapterError {
+            XCTAssertEqual(error.code, .argsInvalid)
+        }
+        XCTAssertEqual(runner.calls.count, callsBefore, "参数非法不该调脚本")
+    }
+
+    func testMusicAddRemoveAndDeletePlaylist() async throws {
+        let runner = RecordingCommandRunner { args, _ in
+            let script = args[1]
+            if script.contains("duplicate tgt to pl") {
+                if args.contains("无此歌单") { return (0, "noplaylist", "") }
+                if args.contains("智能歌单") { return (0, "smart", "") }
+                return (
+                    0,
+                    "ok\u{1F}1\u{1F}1\u{1F}1\u{1F}2\u{1D}晴天\u{1F}周杰伦\u{1E}\u{1D}七里香\u{1F}周杰伦\u{1E}\u{1D}不存在\u{1F}\u{1E}",
+                    ""
+                )
+            }
+            if script.contains("delete tgt") {
+                if args.contains("无此歌单") { return (0, "noplaylist", "") }
+                if args.contains("智能歌单") { return (0, "smart", "") }
+                return (
+                    0,
+                    "ok\u{1F}1\u{1F}1\u{1F}1\u{1D}晴天\u{1F}周杰伦\u{1E}\u{1D}不存在\u{1F}\u{1E}",
+                    ""
+                )
+            }
+            if script.contains("delete pl") {
+                if args.contains("无此歌单") { return (0, "noplaylist", "") }
+                if args.contains("智能歌单") { return (0, "smart", "") }
+                return (0, "ok", "")
+            }
+            return (0, "", "")
+        }
+        let adapter = MusicAdapter(runner: runner)
+
+        let added = try await adapter.perform(
+            tool: "music.add_to_playlist",
+            args: .object([
+                "playlist": .string("通勤"),
+                "songs": .array([.object(["query": .string("晴天"), "artist": .string("周杰伦")])]),
+            ]),
+            idempotencyKey: nil
+        )
+        XCTAssertEqual(added.summary, "音乐：歌单「通勤」加了 1 首，1 首已在歌单，1 首没找到")
+        let addedJSON = try XCTUnwrap(
+            added.content.data(using: .utf8)
+                .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        )
+        XCTAssertEqual(addedJSON["action"]?.stringValue, "add_to_playlist")
+        XCTAssertEqual(addedJSON["added"]?.arrayValue?.first?["title"]?.stringValue, "晴天")
+        XCTAssertEqual(addedJSON["already"]?.arrayValue?.count, 1)
+        XCTAssertEqual(addedJSON["missing"]?.arrayValue?.count, 1)
+
+        do {
+            _ = try await adapter.perform(
+                tool: "music.add_to_playlist",
+                args: .object([
+                    "playlist": .string("无此歌单"),
+                    "songs": .array([.string("晴天")]),
+                ]),
+                idempotencyKey: nil
+            )
+            XCTFail("找不到歌单应抛错")
+        } catch let error as ConnectorAdapterError {
+            XCTAssertEqual(error.code, .argsInvalid)
+            XCTAssertTrue(error.message.contains("找不到歌单"), error.message)
+        }
+
+        do {
+            _ = try await adapter.perform(
+                tool: "music.add_to_playlist",
+                args: .object([
+                    "playlist": .string("智能歌单"),
+                    "songs": .array([.string("晴天")]),
+                ]),
+                idempotencyKey: nil
+            )
+            XCTFail("智能歌单应拒绝")
+        } catch let error as ConnectorAdapterError {
+            XCTAssertEqual(error.code, .argsInvalid)
+            XCTAssertTrue(error.message.contains("智能歌单"), error.message)
+        }
+
+        do {
+            _ = try await adapter.perform(
+                tool: "music.add_to_playlist",
+                args: .object(["playlist": .string("通勤")]),
+                idempotencyKey: nil
+            )
+            XCTFail("缺 songs 应抛错")
+        } catch let error as ConnectorAdapterError {
+            XCTAssertEqual(error.code, .argsInvalid)
+            XCTAssertTrue(error.message.contains("songs"), error.message)
+        }
+
+        let removed = try await adapter.perform(
+            tool: "music.remove_from_playlist",
+            args: .object([
+                "playlist": .string("通勤"),
+                "songs": .array([.string("晴天"), .string("不存在")]),
+            ]),
+            idempotencyKey: nil
+        )
+        XCTAssertEqual(removed.summary, "音乐：从歌单「通勤」移出了 1 首，1 首没找到")
+        let removedJSON = try XCTUnwrap(
+            removed.content.data(using: .utf8)
+                .flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        )
+        XCTAssertEqual(removedJSON["action"]?.stringValue, "remove_from_playlist")
+        XCTAssertEqual(removedJSON["removed"]?.arrayValue?.first?["title"]?.stringValue, "晴天")
+        XCTAssertEqual(removedJSON["missing"]?.arrayValue?.count, 1)
+        XCTAssertEqual(removedJSON["track_count"]?.intValue, 1)
+
+        let deleted = try await adapter.perform(
+            tool: "music.delete_playlist", args: .object(["playlist": .string("跑步歌单")]),
+            idempotencyKey: nil
+        )
+        XCTAssertEqual(deleted.summary, "音乐：删了歌单「跑步歌单」")
+        XCTAssertEqual(deleted.verified, "gone")
+
+        do {
+            _ = try await adapter.perform(
+                tool: "music.delete_playlist", args: .object(["playlist": .string("无此歌单")]),
+                idempotencyKey: nil
+            )
+            XCTFail("找不到歌单应抛错")
+        } catch let error as ConnectorAdapterError {
+            XCTAssertEqual(error.code, .argsInvalid)
+            XCTAssertTrue(error.message.contains("找不到歌单"), error.message)
+        }
+    }
+
     /// 真机语法门禁：用系统 `osacompile` 编译全部音乐脚本（不执行、不碰自动化权限）。
     /// 之前假 runner 单测只断言调用参数，没发现 `st` 是 Music 字典保留词导致 5 个脚本全编译不过。
     func testMusicScriptsCompileWithOSACompiler() throws {
@@ -265,10 +552,16 @@ final class SystemConnectorsTests: XCTestCase {
         let scripts: [(String, String)] = [
             ("nowPlaying", MusicAdapter.nowPlayingScript),
             ("search", MusicAdapter.searchScript),
+            ("playlists", MusicAdapter.playlistsScript),
+            ("playlistTracks", MusicAdapter.playlistTracksScript),
             ("play", MusicAdapter.playScript),
             ("playPause", MusicAdapter.playPauseScript),
             ("next", MusicAdapter.nextScript),
             ("previous", MusicAdapter.previousScript),
+            ("createPlaylist", MusicAdapter.createPlaylistScript),
+            ("addToPlaylist", MusicAdapter.addToPlaylistScript),
+            ("removeFromPlaylist", MusicAdapter.removeFromPlaylistScript),
+            ("deletePlaylist", MusicAdapter.deletePlaylistScript),
         ]
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("mangoz-music-scripts-\(UUID().uuidString)")

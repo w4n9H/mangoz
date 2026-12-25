@@ -31,12 +31,16 @@ public enum ConnectorPlan {
         if let template = spec.preview {
             var lines: [String] = []
             for field in template.fields {
-                guard let value = trimmed(args, field.arg) else {
+                switch previewFieldValue(args, field.arg) {
+                case .absent:
                     if field.required { return nil }
                     continue
+                case .invalid:
+                    return nil
+                case .text(let value):
+                    let display = value.count > 160 ? String(value.prefix(160)) + "…" : value
+                    lines.append("\(field.label)：\(display)")
                 }
-                let display = value.count > 160 ? String(value.prefix(160)) + "…" : value
-                lines.append("\(field.label)：\(display)")
             }
             return ApprovalPreview(
                 title: template.title,
@@ -124,6 +128,43 @@ public enum ConnectorPlan {
         guard let raw = value.optionalString(key) else { return nil }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
+    }
+
+    private enum PreviewFieldValue {
+        case absent
+        case text(String)
+        case invalid
+    }
+
+    /// 声明式审批卡字段取值：字符串原样；数组逐项展示（歌单加歌这类批量参数，元素可写歌名
+    /// 或 `{query, artist}`）；字段存在但格式不对 → invalid（不出卡）。
+    private static func previewFieldValue(_ args: JSONValue, _ key: String) -> PreviewFieldValue {
+        guard let raw = args[key], raw != .null else { return .absent }
+        if let string = raw.stringValue {
+            let text = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? .absent : .text(text)
+        }
+        if let array = raw.arrayValue {
+            guard !array.isEmpty else { return .absent }
+            var parts: [String] = []
+            for item in array {
+                if let string = item.stringValue {
+                    let text = string.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return .invalid }
+                    parts.append(text)
+                } else if let object = item.objectValue {
+                    let query = trimmed(item, "query") ?? trimmed(item, "title") ?? trimmed(item, "name")
+                    guard let query else { return .invalid }
+                    let artistRaw = object["artist"]?.stringValue ?? ""
+                    let artist = artistRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    parts.append(artist.isEmpty ? query : "\(artist) - \(query)")
+                } else {
+                    return .invalid
+                }
+            }
+            return .text(parts.joined(separator: "、"))
+        }
+        return .invalid
     }
 
     // MARK: - 读结果组装（P7.4）

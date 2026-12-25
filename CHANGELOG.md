@@ -2,6 +2,12 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [Unreleased]
+
+### Added
+
+- **音乐歌单管理**：音乐连接器新增 `music.playlists` / `music.playlist_tracks`（读）与 `music.create_playlist`（可带歌曲）/ `music.add_to_playlist` / `music.remove_from_playlist` / `music.delete_playlist`（写，逐次审批；删歌单两段确认），支持在「音乐」App 建歌单、批量加歌（已存在跳过、找不到如实回报）；搜歌 / 点歌 / 加歌在资料库无结果时回退扫描已有歌单，覆盖仅存在于歌单里的 Apple Music 曲目；`connector_list` 工具行新增 `args_hint` 参数提示；审批卡支持数组参数展示。
+
 ## [0.1.3] - 2026-12-25
 
 ### Added

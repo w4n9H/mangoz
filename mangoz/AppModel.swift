@@ -985,6 +985,45 @@ final class AppModel: ObservableObject {
                     summary: "音乐控制",
                     verified: "applied", needsReadback: false
                 )
+            case "music.playlists":
+                return ConnectorAdapterOutput(
+                    content: #"{"playlists":[{"name":"通勤","track_count":2,"smart":false}]}"#,
+                    summary: "曲库有 1 个歌单"
+                )
+            case "music.playlist_tracks":
+                let playlist = args.string("playlist")
+                return ConnectorAdapterOutput(
+                    content: #"{"playlist":"\#(playlist)","total":2,"songs":[{"title":"晴天","artist":"周杰伦","album":"叶惠美"},{"title":"七里香","artist":"周杰伦","album":"七里香"}]}"#,
+                    summary: "歌单「\(playlist)」共 2 首"
+                )
+            case "music.create_playlist":
+                let name = args.string("name")
+                return ConnectorAdapterOutput(
+                    content: #"{"action":"create_playlist","playlist":"\#(name)","added":[],"already":[],"missing":[],"track_count":0,"verified":"applied"}"#,
+                    summary: "音乐：新建了歌单「\(name)」",
+                    verified: "applied", needsReadback: false
+                )
+            case "music.add_to_playlist":
+                let playlist = args.string("playlist")
+                return ConnectorAdapterOutput(
+                    content: #"{"action":"add_to_playlist","playlist":"\#(playlist)","added":[{"title":"晴天","artist":"周杰伦"}],"already":[],"missing":[],"track_count":2,"verified":"applied"}"#,
+                    summary: "音乐：歌单「\(playlist)」加了 1 首",
+                    verified: "applied", needsReadback: false
+                )
+            case "music.remove_from_playlist":
+                let playlist = args.string("playlist")
+                return ConnectorAdapterOutput(
+                    content: #"{"action":"remove_from_playlist","playlist":"\#(playlist)","removed":[{"title":"晴天","artist":"周杰伦"}],"missing":[],"track_count":1,"verified":"applied"}"#,
+                    summary: "音乐：从歌单「\(playlist)」移出了 1 首",
+                    verified: "applied", needsReadback: false
+                )
+            case "music.delete_playlist":
+                let playlist = args.string("playlist")
+                return ConnectorAdapterOutput(
+                    content: #"{"action":"delete_playlist","playlist":"\#(playlist)","verified":"gone"}"#,
+                    summary: "音乐：删了歌单「\(playlist)」",
+                    verified: "gone", needsReadback: false
+                )
             case "shortcuts.list":
                 return ConnectorAdapterOutput(
                     content: #"[{"shortcut_id":"早上好","name":"早上好","etag":"早上好"}]"#,

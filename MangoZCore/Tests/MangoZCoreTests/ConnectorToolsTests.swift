@@ -53,6 +53,7 @@ final class ConnectorToolsTests: XCTestCase {
     private var calendarFake: FakeConnectorAdapter!
     private var mailFake: FakeConnectorAdapter!
     private var shortcutsFake: FakeConnectorAdapter!
+    private var musicFake: FakeConnectorAdapter!
     private var credentials: InMemoryConnectorCredentials!
     private var hub: ConnectorHub!
     private var executor: ToolExecutor!
@@ -77,11 +78,13 @@ final class ConnectorToolsTests: XCTestCase {
         calendarFake = FakeConnectorAdapter(connectorID: "calendar")
         mailFake = FakeConnectorAdapter(connectorID: "mail")
         shortcutsFake = FakeConnectorAdapter(connectorID: "shortcuts")
+        musicFake = FakeConnectorAdapter(connectorID: "music")
         credentials = InMemoryConnectorCredentials()
         hub = ConnectorHub(
             writer: writer, reader: reader, projector: projector, clock: clock,
             adapters: [
                 "calendar": calendarFake, "mail": mailFake, "shortcuts": shortcutsFake,
+                "music": musicFake,
             ],
             credentials: credentials
         )
@@ -268,6 +271,24 @@ final class ConnectorToolsTests: XCTestCase {
         let mailTools = try XCTUnwrap(rows2[1]["tools"]?.arrayValue).compactMap { $0["name"]?.stringValue }
         XCTAssertEqual(mailTools, ["mail.list_unread", "mail.search", "mail.read", "mail.send"])
         XCTAssertEqual(both.summary, "已连接 2 个连接器")
+    }
+
+    func testConnectorListShowsToolArgsHints() async throws {
+        _ = try await hub.connect(connector: "music")
+        let listed = try await execute("connector_list", .object([:]))
+        XCTAssertEqual(listed.status, .ok)
+        let parsed = try json(listed.content)
+        let rows = try XCTUnwrap(parsed["connectors"]?.arrayValue)
+        let music = try XCTUnwrap(rows.first { $0["id"]?.stringValue == "music" })
+        let tools = try XCTUnwrap(music["tools"]?.arrayValue)
+        let create = try XCTUnwrap(tools.first { $0["name"]?.stringValue == "music.create_playlist" })
+        let hint = try XCTUnwrap(create["args_hint"]?.stringValue)
+        XCTAssertTrue(hint.contains("name"), hint)
+        XCTAssertTrue(hint.contains("songs"), hint)
+        let add = try XCTUnwrap(tools.first { $0["name"]?.stringValue == "music.add_to_playlist" })
+        XCTAssertTrue(add["args_hint"]?.stringValue?.contains("playlist") == true)
+        let nowPlaying = try XCTUnwrap(tools.first { $0["name"]?.stringValue == "music.now_playing" })
+        XCTAssertNil(nowPlaying["args_hint"])
     }
 
     // MARK: - 读

@@ -734,12 +734,16 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 }
             let tools: [JSONValue] = manifest.tools
                 .map { spec in
-                    .object([
+                    var object: [String: JSONValue] = [
                         "name": .string(spec.name),
                         "title": .string(spec.title),
                         "effect": .string(spec.effect.rawValue),
                         "scope": .string(spec.scope),
-                    ])
+                    ]
+                    if let hint = spec.argsHint, !hint.isEmpty {
+                        object["args_hint"] = .string(hint)
+                    }
+                    return .object(object)
                 }
             rows.append(.object([
                 "id": .string(manifest.id),
