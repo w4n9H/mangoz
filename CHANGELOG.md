@@ -2,7 +2,7 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
-## [Unreleased]
+## [0.1.4] - 2026-12-25
 
 ### Added
 
@@ -11,6 +11,10 @@
 ### Changed
 
 - **对话区性能（P9，长用不随历史变重）**：① 投影刷新改**增量**：`LedgerReader` 新增按卷 / 字节游标增量读（`EventLog.readLines(from:)` + `LedgerReader.readIncremental`），`AppModel.refreshFromProjection` 不再每次 `readAll` 重读重解码整本账；新事件按 seq 去重追加。② 消息**窗口化**：投影新增 `messages(after:)` / `messagesTail(limit:)` / `messagesBefore(seq:limit:)` / `hasMessages(before:)`，App 只拉增量 + 内存保留最近 100 条，对话区顶部新增「加载更早的消息」按页往前取（钉住原顶部位置不跳）；时间流 `feedItems` 与回合账单只折窗口内事件（`ToolFeed.items(events:messages:approvals:bills:)` 支持复用预算账单），成本不再随历史线性增长。③ 派生读模型按需：修订板只在第二层（叙事 / 设置）打开时计算、打开设置层时现算；评估页只在账本变化或第二层打开时刷新；引导答案只在账本变化时重算。④ 视图层：`MessageBlobView` 去掉全局 `messages.count` / `feedEvents.count` 当 `reloadToken`（原来每条新消息 / 新事件会重读重解码所有在屏图片），改为按 blob 自身 sha256 触发 + 新图落盘短暂重试 + 解码结果内存缓存（`MessageBlobCache`，按字节数限额）；`WorkBillView` 取账单走窗口缓存 `bill(forTurn:)` 不再全账扫描；`MView` 滚动触发改为尾部变更计数 `streamRevision`（加载更早不触发）；日期分隔 id 改稳定 `day-<日期>`；Markdown 解析缓存容量 64→256 / 128→512。
+
+### Verification
+
+- 门禁：`./scripts/gate.sh` → Core 单测 `1087` 例执行、0 失败（2 例既有 skip）、App 构建 warnings=0。
 
 ## [0.1.3] - 2026-12-25
 
