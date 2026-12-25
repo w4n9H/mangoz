@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import MangoZCore
 
 /// P8.1：`WorkSandbox`（SBPL profile 文本 / 环境白名单 / profile 落盘 / shell 启动 / 真实沙箱边界）。
@@ -31,6 +32,15 @@ final class WorkSandboxTests: XCTestCase {
         if let base { try? fm.removeItem(at: base) }
     }
 
+    /// POSIX realpath（测试断言用，确认 profile 里同时有 /var 别名与 /private/var 真实路径）。
+    private func canonical(_ url: URL) -> String {
+        if let pointer = realpath(url.path, nil) {
+            defer { free(pointer) }
+            return String(cString: pointer)
+        }
+        return url.standardizedFileURL.path
+    }
+
     func testProfileTextGrantsOnlyTaskPathsAndDeniesSecrets() {
         let text = WorkSandbox.profileText(paths)
         XCTAssertTrue(text.hasPrefix("(version 1)"))
@@ -38,14 +48,17 @@ final class WorkSandboxTests: XCTestCase {
         XCTAssertTrue(text.contains("(deny file-write*)"))
         XCTAssertTrue(text.contains("(allow file-write*"))
 
+        // Foundation 的 resolvingSymlinksInPath() 不展开 /var，这里用 realpath 取内核看到的真实路径
+        let canonicalBase = canonical(base)
         let rawRoot = worktree.standardizedFileURL.path
-        let root = worktree.resolvingSymlinksInPath().path
+        let root = canonicalBase + "/worktree"
         let rawTmp = taskTmp.standardizedFileURL.path
-        let tmp = taskTmp.resolvingSymlinksInPath().path
-        let git = mainGitDir.resolvingSymlinksInPath().path
+        let tmp = canonicalBase + "/tmp/wt_1a2b"
+        let git = canonicalBase + "/mainrepo/.git"
         let rawHome = home.standardizedFileURL.path
-        let resolvedHome = home.resolvingSymlinksInPath().path
-        // 允许路径：符号链接原样与解析后两种写法都要在（Seatbelt 按字面量匹配，见 profileText 注释）
+        let resolvedHome = canonicalBase + "/home"
+        // 允许路径：别名（/var/...）与内核真实路径（/private/var/...）两种写法都要在
+        // （Seatbelt 按内核路径匹配，见 profileText 注释）
         for path in Set([rawRoot, root]) {
             XCTAssertTrue(text.contains("(subpath \"\(path)\")"), "允许写 worktree：\(path)")
         }

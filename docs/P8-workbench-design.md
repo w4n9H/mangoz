@@ -541,3 +541,16 @@ public protocol WorkerBackend: Sendable {
 - **验收**：全量 `swift test` **1076 tests · 0 failures · 2 skipped**（1074 cases）；`./scripts/gate.sh` → **GATE GREEN**（step1 1074 cases、step2 warnings=0）。
 
 **手测建议**：完全退出并重启 App 后右键菜单栏图标 → 应弹出与 S / M 同风格的纸感卡片（宽度 300、14 pt 统一左右边距、阴影柔和、紧贴图标下方），有运行中 / 最近任务时按双行分组显示且点击可打开工作台对应任务；点「回到对话」回到对话层、「设置…」进设置层、Esc / 点外面 / 再次右键可收起；左键点图标仍切换 S 面板；右键后点其它 App 菜单应自动消失。
+
+## 24. 沙箱 profile 路径按内核真实路径匹配（2026-12-25）
+
+**背景**：CI（GitHub `macos-15-intel`）跑真实 `sandbox-exec` 的 `WorkSandboxTests.testRealSandboxBoundariesWhenAvailable` 失败：worktree 内写 `inside.txt` 被拒，而 `home/.mangoz` / `home/.ssh` 的禁读规则被绕过。本地外层沙箱嵌套导致该用例一直 skip，没有暴露。
+
+**根因**：Seatbelt 按内核看到真实路径匹配；临时目录 `/var/folders/...` 的物理路径是 `/private/var/folders/...`。`WorkSandbox.profileText` 之前用 `URL.resolvingSymlinksInPath()`，但 Foundation 该方法对 `/var` 不展开（实测仍返回 `/var/...`），而 POSIX `realpath` 才是 `/private/var/...`。于是 allow/deny 规则都匹配不上内核路径。
+
+**改动**：
+- `WorkSandbox.profileText` 抽 `subpathRules(_:)`：每条路径同时写入标准化原样与 POSIX `realpath` 真实路径（`canonicalPath` 对尚未存在的尾部路径逐段向上找已存在祖先解析后再拼回，覆盖 `worktrees/<id>` / `objects` 等建 profile 时还不存在的路径），allow / deny 两边都覆盖别名与真实路径；顺带堵住用未解析别名绕过 `~/.mangoz` / `~/.ssh` 禁读。
+- `WorkSandboxTests.testProfileTextGrantsOnlyTaskPathsAndDeniesSecrets` 改用 `realpath` 断言 profile 同时含 `/var/...` 与 `/private/var/...` 两种写法（含 worktree / tmp / home 的 allow 与 deny 行）。
+- 另：`SystemConnectorsTests.testMusicScriptsCompileWithOSACompiler` 对非语法类 `osacompile` 失败（无 Music 字典 / 权限 / 无头环境）改 `XCTSkip`，仅真正语法错判红；`scripts/gate.sh` 失败摘要不再用 `^/` 匹配（避免 warning 挤占 `head -20`），只列 `Test Case ... failed` 与 `: error: `。
+
+**验收**：本地 `./scripts/gate.sh` → GATE GREEN（1075 cases、step2 warnings=0）。

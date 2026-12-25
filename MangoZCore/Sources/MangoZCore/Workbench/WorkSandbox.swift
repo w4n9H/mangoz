@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import MangoZKit
 
 /// `sandbox-exec` 自检结果（P8 §6：不可用则 fail closed，不降级裸跑）。
@@ -194,13 +195,43 @@ public enum WorkSandbox {
         )
     }
 
-    /// 一条路径的 SBPL `subpath` 规则（原样 + 解析符号链接后，去重）。
+    /// Seatbelt 的路径匹配按**内核看到的真实路径**做：`/var/folders/...` 在内核里是
+    /// `/private/var/folders/...`。`URL.resolvingSymlinksInPath()` 偏偏不展开 `/var`
+    /// （实测仍返回 `/var/...`），于是 profile 若只写 `/var/...`，worktree 内写入会被拒、
+    /// `home/.mangoz` 的 deny 也能被未解析路径绕过。这里用 POSIX `realpath` 取真实路径
+    /// （路径尚未存在的，逐段沿最近存在的祖先解析后把尾巴拼回），两种写法都写进 profile。
     private static func subpathRules(_ url: URL) -> String {
-        let standardized = url.standardizedFileURL
-        var forms = [standardized.path]
-        let resolved = standardized.resolvingSymlinksInPath().path
-        if resolved != forms[0] { forms.append(resolved) }
+        let standardized = url.standardizedFileURL.path
+        var forms = [standardized]
+        if let canonical = canonicalPath(standardized), canonical != standardized {
+            forms.append(canonical)
+        }
         return forms.map { "(subpath \(quote($0)))" }.joined(separator: " ")
+    }
+
+    /// POSIX realpath，支持尚不存在的尾部路径（逐段向上找已存在的祖先再拼回）。
+    private static func canonicalPath(_ path: String) -> String? {
+        if let pointer = realpath(path, nil) {
+            defer { free(pointer) }
+            return String(cString: pointer)
+        }
+        var suffix: [String] = []
+        var current = URL(fileURLWithPath: path)
+        while current.path != "/" {
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { break }
+            suffix.insert(current.lastPathComponent, at: 0)
+            current = parent
+            if let pointer = realpath(current.path, nil) {
+                defer { free(pointer) }
+                var full = String(cString: pointer)
+                for part in suffix {
+                    full += full.hasSuffix("/") ? part : "/" + part
+                }
+                return full
+            }
+        }
+        return nil
     }
 
     /// SBPL 字符串字面量（转义 `\` 与 `"`）。
