@@ -18,6 +18,7 @@ struct SettingsLayerView: View {
     @State private var deepSeekDraft = ""
     @State private var deepSeekError: String?
     @State private var imageError: String?
+    @State private var quotaPlanError: String?
     @State private var powerError: String?
     @State private var workspaceError: String?
     @State private var selfProfileError: String?
@@ -64,13 +65,17 @@ struct SettingsLayerView: View {
         .onAppear {
             model.refreshKeyPresence()
             focusKeyIfModel()
+            Task { await model.refreshQuotaIfStale() }
         }
         .onChange(of: model.settingsTick) { _, _ in
             focusKeyIfModel()
         }
         .onChange(of: model.settingsTab) { _, tab in
             // 只在「模型」分类聚焦 MiniMax key 输入框；其余分类不抢焦点
-            if tab == .model { focusKeyIfModel() }
+            if tab == .model {
+                focusKeyIfModel()
+                Task { await model.refreshQuotaIfStale() }
+            }
         }
         .onChange(of: draft) { _, _ in
             if saveError != nil { saveError = nil }
@@ -141,6 +146,8 @@ struct SettingsLayerView: View {
                         sectionDivider
                         workspaceBlock
                     case .model:
+                        subscriptionBlock
+                        sectionDivider
                         keyBlock
                         sectionDivider
                         deepSeekBlock
@@ -452,6 +459,183 @@ struct SettingsLayerView: View {
             return "~" + path.dropFirst(home.count)
         }
         return path
+    }
+
+    // MARK: - 模型 · 订阅额度（Token Plan / M Plan，只读查询）
+
+    private var subscriptionBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            blockHeader("订阅额度", "读取 MiniMax 控制台同口径的 5 小时 / 周窗口用量；只查余额，不写账本。")
+
+            compactCard {
+                HStack(spacing: 6) {
+                    Text("套餐")
+                        .font(ZTheme.sans(10.5))
+                        .foregroundStyle(ZTheme.ink)
+                    dropdown(
+                        title: model.quotaPlan.title,
+                        width: 112,
+                        options: QuotaPlan.allCases.map { ($0.rawValue, $0.title) },
+                        selected: model.quotaPlan.rawValue
+                    ) { raw in
+                        guard let plan = QuotaPlan(rawValue: raw) else { return }
+                        quotaPlanError = nil
+                        Task { @MainActor in
+                            quotaPlanError = await model.setQuotaPlan(plan)
+                        }
+                    }
+                    .help("按当前订阅类型选 Token Plan 或 M Plan（只影响额度查询，不改对话用的 Key）")
+                    Spacer(minLength: 0)
+                    if let updated = model.quotaUpdatedAt {
+                        Text(quotaUpdatedText(updated))
+                            .font(ZTheme.mono(8))
+                            .foregroundStyle(ZTheme.muted)
+                            .lineLimit(1)
+                    }
+                    compactButton(
+                        model.quotaLoading ? "刷新中" : "刷新",
+                        color: ZTheme.green,
+                        disabled: model.quotaLoading || !model.hasStoredKey,
+                        help: "重新查询订阅额度（只读，不写账本）",
+                        action: {
+                            Task { @MainActor in await model.refreshQuota(force: true) }
+                        }
+                    )
+                }
+                .padding(.top, 6)
+
+                if let snapshot = model.quotaSnapshot {
+                    hairline().padding(.top, 6)
+                    VStack(alignment: .leading, spacing: 7) {
+                        quotaRow("5 小时窗口", snapshot.fiveHour)
+                        quotaRow("周窗口", snapshot.weekly)
+                    }
+                    .padding(.top, 7)
+                } else if model.quotaLoading {
+                    hairline().padding(.top, 6)
+                    Text("正在查询订阅额度…")
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.muted)
+                        .padding(.top, 6)
+                } else if !model.hasStoredKey {
+                    hairline().padding(.top, 6)
+                    Text("还没配 MiniMax API key（把订阅 Key 填到下方 MiniMax API key）。")
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 6)
+                }
+
+                if let error = model.quotaError {
+                    if model.quotaSnapshot != nil {
+                        errorLine("上次刷新失败：\(error)（显示的是上次结果）")
+                    } else {
+                        errorLine(error)
+                    }
+                }
+                if let error = quotaPlanError {
+                    errorLine(error)
+                }
+
+                Text("订阅 Key 与普通按量 API Key 不通用；额度在多个工具间共享，5 小时 / 周窗口独立重置、不结转。换套餐（如 Token Plan → M Plan）时在上方「套餐」切换查询接口。")
+                    .font(ZTheme.mono(8))
+                    .foregroundStyle(ZTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    private func quotaRow(_ title: String, _ window: QuotaWindow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(ZTheme.sans(10.5, .medium))
+                    .foregroundStyle(ZTheme.ink)
+                Spacer(minLength: 6)
+                switch window.state {
+                case .unlimited:
+                    Text("无此窗口限制")
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.muted)
+                case .unknown:
+                    Text("未返回")
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.muted)
+                case .exhausted:
+                    Text("已用尽 · 剩 0%")
+                        .font(ZTheme.mono(8.5, .semibold))
+                        .foregroundStyle(ZTheme.rose)
+                case .normal:
+                    if let used = window.usedPercent, let remaining = window.remainingPercent {
+                        Text("已用 \(Int(used.rounded()))% · 剩 \(Int(remaining.rounded()))%")
+                            .font(ZTheme.mono(8.5, .medium))
+                            .foregroundStyle(quotaTone(window))
+                    } else {
+                        Text("未返回")
+                            .font(ZTheme.mono(8.5))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                }
+            }
+            if window.state != .unlimited && window.state != .unknown {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(ZTheme.lineSoft)
+                        Capsule()
+                            .fill(quotaTone(window))
+                            .frame(
+                                width: max(2, geo.size.width * CGFloat((window.usedPercent ?? 0) / 100))
+                            )
+                    }
+                }
+                .frame(height: 5)
+            }
+            if let reset = window.resetsAt, window.state != .unlimited {
+                Text("重置：\(quotaResetText(reset))")
+                    .font(ZTheme.mono(8))
+                    .foregroundStyle(ZTheme.muted)
+            }
+        }
+    }
+
+    private func quotaTone(_ window: QuotaWindow) -> Color {
+        if window.state == .unlimited { return ZTheme.muted }
+        if window.state == .exhausted { return ZTheme.rose }
+        guard let remaining = window.remainingPercent else { return ZTheme.muted }
+        if remaining <= 10 { return ZTheme.rose }
+        if remaining <= 25 { return ZTheme.amber }
+        return ZTheme.green
+    }
+
+    private func quotaUpdatedText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm 更新" : "M月d日 HH:mm 更新"
+        return formatter.string(from: date)
+    }
+
+    private func quotaResetText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M月d日 HH:mm"
+        let clock = formatter.string(from: date)
+        let remain = date.timeIntervalSinceNow
+        if remain <= 0 { return "快到了 · \(clock)" }
+        let totalMinutes = Int(remain / 60)
+        let days = totalMinutes / 1440
+        let hours = (totalMinutes % 1440) / 60
+        let minutes = totalMinutes % 60
+        let left: String
+        if days > 0 {
+            left = "\(days) 天 \(hours) 小时"
+        } else if hours > 0 {
+            left = "\(hours) 小时 \(minutes) 分"
+        } else {
+            left = "\(max(1, minutes)) 分钟"
+        }
+        return "\(left)后 · \(clock)"
     }
 
     // MARK: - 模型 · MiniMax API key（P1.7 沿用）

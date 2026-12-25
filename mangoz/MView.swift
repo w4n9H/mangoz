@@ -32,6 +32,8 @@ struct MView: View {
     @State private var bottomScroll = BottomScrollCoalescer()
     /// P8.3：workBar 悬停加深
     @State private var workBarHovered = false
+    /// 订阅额度刷新小圆圈悬停
+    @State private var quotaHovered = false
 
     private static let maxBubbleWidth: CGFloat = ZLayout.mBubbleMaxWidth
 
@@ -84,6 +86,136 @@ struct MView: View {
         .fixedSize()
         .help(model.accessMode.detail)
         .accessibilityLabel("访问模式：\(model.accessMode.title)")
+    }
+
+    /// 订阅额度（M 输入条底部、ESC 左侧）：剩余百分比「5h xx% / 1week xx%」+ 刷新小圆圈。
+    /// 颜色按剩余量：正常绿 / ≤25% 琥珀 / ≤10% 或已用尽玫红；无 Key 不占位，失败显示「额度 —」并 hover 给原因。
+    @ViewBuilder
+    private var quotaInline: some View {
+        if let snapshot = model.quotaSnapshot {
+            HStack(spacing: 5) {
+                quotaWindowLabel("5h", snapshot.fiveHour)
+                Text("/")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(Color(hex: 0xACA79B))
+                quotaWindowLabel("1week", snapshot.weekly)
+                quotaRefreshButton
+            }
+            .fixedSize()
+            .help(quotaHelpText(snapshot))
+        } else if model.quotaLoading {
+            HStack(spacing: 4) {
+                Text("5h …")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+                quotaRefreshButton
+            }
+            .fixedSize()
+            .help("正在查询订阅额度…")
+        } else if model.hasStoredKey, let error = model.quotaError {
+            HStack(spacing: 4) {
+                Text("额度 —")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+                quotaRefreshButton
+            }
+            .fixedSize()
+            .help("订阅额度查询失败：\(error)")
+        }
+    }
+
+    private func quotaWindowLabel(_ label: String, _ window: QuotaWindow) -> some View {
+        let value: String
+        if let remaining = window.remainingPercent {
+            value = "\(Int(remaining.rounded()))%"
+        } else {
+            value = "—"
+        }
+        return HStack(spacing: 3) {
+            Text(label)
+                .font(ZTheme.mono(9))
+                .foregroundStyle(Color(hex: 0xACA79B))
+            Text(value)
+                .font(ZTheme.mono(9, .medium))
+                .foregroundStyle(quotaTone(window))
+        }
+    }
+
+    private var quotaRefreshButton: some View {
+        Button {
+            Task { await model.refreshQuota(force: true) }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(quotaHovered ? ZTheme.green : ZTheme.muted)
+                .opacity(model.quotaLoading ? 0.35 : 1)
+                .frame(width: 14, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.quotaLoading)
+        .onHover { quotaHovered = $0 }
+        .help("刷新订阅额度（只读，不写账本）")
+        .accessibilityLabel("刷新订阅额度")
+    }
+
+    private func quotaTone(_ window: QuotaWindow) -> Color {
+        if window.state == .unlimited { return ZTheme.muted }
+        if window.state == .exhausted { return ZTheme.rose }
+        guard let remaining = window.remainingPercent else { return ZTheme.muted }
+        if remaining <= 10 { return ZTheme.rose }
+        if remaining <= 25 { return ZTheme.amber }
+        return ZTheme.green
+    }
+
+    private func quotaHelpText(_ snapshot: QuotaSnapshot) -> String {
+        var lines: [String] = ["订阅额度 · \(model.quotaPlan.title)（显示剩余百分比）"]
+        lines.append("5 小时窗口：\(quotaHelpWindow(snapshot.fiveHour))")
+        lines.append("周窗口：\(quotaHelpWindow(snapshot.weekly))")
+        if let reset = snapshot.fiveHour.resetsAt, snapshot.fiveHour.state != .unlimited {
+            lines.append("5h 重置：\(quotaTimeText(reset))")
+        }
+        if let reset = snapshot.weekly.resetsAt, snapshot.weekly.state != .unlimited {
+            lines.append("周重置：\(quotaTimeText(reset))")
+        }
+        if let updated = model.quotaUpdatedAt {
+            lines.append("更新于 \(quotaClockText(updated))")
+        }
+        if let error = model.quotaError {
+            lines.append("上次刷新失败：\(error)")
+        }
+        lines.append("点小圆圈刷新；设置 → 模型与思考 可切换 Token Plan / M Plan")
+        return lines.joined(separator: "\n")
+    }
+
+    private func quotaHelpWindow(_ window: QuotaWindow) -> String {
+        switch window.state {
+        case .unlimited:
+            return "无此窗口限制"
+        case .exhausted:
+            return "已用尽（剩 0%）"
+        case .unknown:
+            return "未返回"
+        case .normal:
+            guard let used = window.usedPercent, let remaining = window.remainingPercent else {
+                return "未返回"
+            }
+            return "已用 \(Int(used.rounded()))% · 剩 \(Int(remaining.rounded()))%"
+        }
+    }
+
+    private func quotaTimeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M月d日 HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private func quotaClockText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
     }
 
     var body: some View {
@@ -1194,7 +1326,9 @@ struct MView: View {
 
             HStack(spacing: 8) {
                 accessModePicker
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                quotaInline
+                    .padding(.trailing, 8)
                 Text("ESC 缩回")
                     .font(ZTheme.mono(9))
                     .foregroundStyle(Color(hex: 0xACA79B))

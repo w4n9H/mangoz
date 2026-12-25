@@ -241,6 +241,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var lockScreenRunMode: LockScreenRunMode = .keepAwake
     /// M 输入条「访问模式」（`meta.access`，缺省普通模式；允许完全访问持久化免确认卡 + 醒来回合放开）
     @Published private(set) var accessMode: AccessMode = .normal
+    /// 订阅额度套餐（`meta.quota`，缺省 Token Plan；设置层可切 Token Plan / M Plan）
+    @Published private(set) var quotaPlan: QuotaPlan = .tokenPlan
+    /// 最近一次订阅额度快照（只在内存，不写账本；5 小时 / 周窗口）
+    @Published private(set) var quotaSnapshot: QuotaSnapshot?
+    @Published private(set) var quotaLoading = false
+    /// 最近一次查询失败的用户可读文案（保留上次快照时给提示；成功后清空）
+    @Published private(set) var quotaError: String?
+    @Published private(set) var quotaUpdatedAt: Date?
 
     /// 设置层「自我设定」（性别代词 / 性格标签；存 `meta.self`，只进缓变层与界面文案）
     @Published private(set) var selfProfile: SelfProfileConfig = SelfProfileConfig()
@@ -353,6 +361,9 @@ final class AppModel: ObservableObject {
     private var wakeLoop: WakeLoop?
     private var booted = false
     private var approvalRefreshTask: Task<Void, Never>?
+    private var quotaRefreshTask: Task<Void, Never>?
+    private var quotaFetchSeq = 0
+    private var quotaLastAttemptAt: Date?
     private var progressRefreshScheduled = false
     private var reasoningCoalescer: ReasoningCoalescer?
     private var sendAppended = false
@@ -673,6 +684,7 @@ final class AppModel: ObservableObject {
             refreshKeyPresence()
             status = keyMissing() ? .missingKey : .idle
             startApprovalRefreshTimer()
+            startQuotaRefreshTimer()
             scheduleNightlyAfterBoot()
             startWakeLoop()
             runDriftProbeAfterBoot()
@@ -1117,6 +1129,8 @@ final class AppModel: ObservableObject {
         scorecardRunner = nil
         approvalRefreshTask?.cancel()
         approvalRefreshTask = nil
+        quotaRefreshTask?.cancel()
+        quotaRefreshTask = nil
         if let approvalCenter {
             await approvalCenter.stopExpiryTimer()
         }
@@ -1342,7 +1356,16 @@ final class AppModel: ObservableObject {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return }
         #endif
+        let hadKey = hasStoredKey
         hasStoredKey = MiniMaxKeychain.readAPIKey() != nil
+        if !hasStoredKey {
+            quotaSnapshot = nil
+            quotaUpdatedAt = nil
+            quotaError = nil
+            quotaLastAttemptAt = nil
+        } else if !hadKey || quotaSnapshot == nil {
+            Task { [weak self] in await self?.refreshQuotaIfStale() }
+        }
     }
 
     /// DeepSeek key 只看钥匙串有无（不校验；只用于 web_search / web_fetch；不写账本 / 快照）。
@@ -1454,6 +1477,102 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - 订阅额度（Token Plan / M Plan，只读查询）
+
+    /// 设置层切「订阅额度」套餐（Token Plan / M Plan）：写 `meta.quota` → 折库 → 清旧快照并重查。
+    func setQuotaPlan(_ plan: QuotaPlan) async -> String? {
+        guard plan != quotaPlan else { return nil }
+        guard let session else { return "还没准备好，稍后再试" }
+        let previous = quotaPlan
+        quotaPlan = plan
+        do {
+            let event = try await session.writer.appendSystemConfig(
+                key: QuotaConfig.metaKey, value: QuotaConfig(plan: plan).json
+            )
+            try session.projector.apply(event)
+            quotaPlan = QuotaConfig.load(projector: session.projector).plan
+            quotaSnapshot = nil
+            quotaUpdatedAt = nil
+            quotaError = nil
+            quotaLastAttemptAt = nil
+            await refreshQuota(force: true)
+            return nil
+        } catch {
+            if quotaPlan == plan { quotaPlan = previous }
+            NSLog("MangoZ save quota plan failed: \(error)")
+            return "没存上：\(Self.shortReason(error))"
+        }
+    }
+
+    /// 查询订阅额度（只读接口，不写账本、不记事件）。失败保留上次快照并发布 `quotaError` 短句；
+    /// 套餐切换后旧请求的迟到结果会被丢弃（`quotaFetchSeq`）。
+    func refreshQuota(force: Bool = false) async {
+        guard let key = Self.quotaAPIKey() else {
+            quotaSnapshot = nil
+            quotaUpdatedAt = nil
+            quotaError = nil
+            return
+        }
+        if !force {
+            if quotaLoading { return }
+            if let last = quotaLastAttemptAt, Date().timeIntervalSince(last) < 45 { return }
+        }
+        let plan = quotaPlan
+        quotaFetchSeq &+= 1
+        let seq = quotaFetchSeq
+        quotaLoading = true
+        quotaLastAttemptAt = Date()
+        defer {
+            if seq == quotaFetchSeq { quotaLoading = false }
+        }
+        do {
+            let snapshot = try await MiniMaxQuotaClient().fetch(apiKey: key, plan: plan)
+            guard seq == quotaFetchSeq, plan == quotaPlan else { return }
+            quotaSnapshot = snapshot
+            quotaUpdatedAt = snapshot.fetchedAt
+            quotaError = nil
+        } catch is CancellationError {
+            // 退出 / 取消：不记错
+        } catch let error as QuotaError {
+            guard seq == quotaFetchSeq, plan == quotaPlan else { return }
+            if error == .missingKey {
+                quotaSnapshot = nil
+                quotaUpdatedAt = nil
+            }
+            quotaError = error.message
+        } catch {
+            guard seq == quotaFetchSeq, plan == quotaPlan else { return }
+            quotaError = "查询失败：\(Self.shortReason(error))"
+        }
+    }
+
+    /// 进入设置 / 首次发现 Key 时顺手刷新（45 s 内不重复打接口）。
+    func refreshQuotaIfStale() async {
+        guard Self.quotaAPIKey() != nil else { return }
+        await refreshQuota(force: false)
+    }
+
+    /// 订阅额度查询用的 MiniMax 订阅 Key；DEBUG `MANGOZ_SKIP_KEYCHAIN=1` 时不碰钥匙串也不联网。
+    private static func quotaAPIKey() -> String? {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MANGOZ_SKIP_KEYCHAIN"] == "1" { return nil }
+        #endif
+        return MiniMaxKeychain.readAPIKey()
+    }
+
+    /// 5 分钟一次后台刷新（有 Key 才查；失败静默留在 `quotaError`）。退出时由 `shutdown` 取消。
+    private func startQuotaRefreshTimer() {
+        quotaRefreshTask?.cancel()
+        quotaRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 300_000_000_000)
+                if Task.isCancelled { break }
+                guard let self else { break }
+                await self.refreshQuota()
+            }
+        }
+    }
+
     /// 设置层改「自我设定」（性别 / 性格标签）：乐观更新 → 追加 `system(config, key:"self")` → 折库；失败回滚。
     /// 代词 / 性格下一刻起进画像（`## 关于我自己`）与界面文案；不动宪法和出厂人格。
     func setSelfProfile(_ profile: SelfProfileConfig) async -> String? {
@@ -1521,6 +1640,12 @@ final class AppModel: ObservableObject {
         if status == .missingKey || wasRejected {
             status = .idle
         }
+        // 换了 Key：清掉旧快照并用新 Key 重查订阅额度（只读，不写账本）
+        quotaSnapshot = nil
+        quotaUpdatedAt = nil
+        quotaError = nil
+        quotaLastAttemptAt = nil
+        Task { [weak self] in await self?.refreshQuota(force: true) }
     }
 
     /// 设置窗改某个场景的路由：校验 → 追加 `system(config, models)` 事件 → 折库 → 发布新路由。
@@ -1568,6 +1693,7 @@ final class AppModel: ObservableObject {
         workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
         lockScreenRunMode = LockScreenRunConfig.load(projector: session.projector).mode
         accessMode = AccessConfig.load(projector: session.projector).mode
+        quotaPlan = QuotaConfig.load(projector: session.projector).plan
         selfProfile = SelfProfileConfig.load(projector: session.projector)
         wakeLoop?.applyLockScreenRunMode(lockScreenRunMode)
         let rows = (try? session.projector.messages()) ?? []
@@ -1732,6 +1858,7 @@ final class AppModel: ObservableObject {
         refreshKeyPresence()
         refreshEval(events: feedEvents)
         if settingsTab == .model { requestSettingsFocus() }
+        Task { [weak self] in await self?.refreshQuotaIfStale() }
     }
 
     /// P7.1 齿轮按钮：开 / 关设置层（关时回对话层并还输入焦点）。

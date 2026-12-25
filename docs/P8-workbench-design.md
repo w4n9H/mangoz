@@ -500,3 +500,25 @@ public protocol WorkerBackend: Sendable {
 - **模型显示全称**：`WorkerModelCatalog` 的 `displayName` 改为全称 `DeepSeek-Flash` / `MiniMax-M3.1-Flash` / `MiniMax-M4`（与 `requestID` 一致）；左栏 `WBModelBadge` 与新建任务模型选择按钮由 `option.badge` 改为 `option.displayName`（徽标加 `lineLimit(1)` + 固定宽高比，`help` 显示稳定 id）；详情 meta / toast / CLI 本就使用 `displayName`，同步变全称。`badge` 字段保留但界面不再展示。
 - **测试**：`WorkWakeTests` 的 `modelLabel("minimax-m4")` 断言改 `"MiniMax-M4"`；`WorkerBackendTests` 补 `MiniMax-M3.1-Flash` / `MiniMax-M4` 全称断言。
 - **验收**：全量 `swift test` 1061 tests · 0 failures · 2 skipped；`./scripts/gate.sh` → **GATE GREEN**（step1 1059 cases、step2 warnings=0）。
+
+## 22. MiniMax 订阅额度显示（Token Plan / M Plan，2026-12-25）
+
+**背景**：项目主要用 MiniMax Token Plan（明年年初可能升级 M Plan），需要不切控制台就能看 5 小时 / 周窗口余额。用户要求在 M 面板底栏（访问模式同行、`ESC 缩回` 左侧）加「`5h xx% / 1week xx%` + 刷新小圆圈」，并在「设置 → 模型与思考」顶部加「订阅额度」卡，可切 Token Plan / M Plan。
+
+**接口口径**（以官方文档 / 实测为准）：
+
+- **M Plan**：`GET https://api.minimax.cn/backend/account/token_plan/remains_percent`（只走国内接口），`Authorization: Bearer <订阅 Key>`；`model_remains[]`（取 `model_name == "general"`）字段 `current_interval_used_percent`（字符串如 `"8%"`）/ `current_weekly_used_percent`、`current_interval_status` / `current_weekly_status`（1 正常 / 2 已用尽 / 3 无此限制）、`end_time` / `weekly_end_time`（Unix 毫秒）、`remains_time` / `weekly_remains_time`（毫秒倒计时）；`base_resp.status_code` 0 成功 / 1016 Key 无效 / 1003 无权限或 GroupId 不匹配。
+- **Token Plan**：只走国内接口，`GET https://api.minimaxi.com/v1/token_plan/remains`（项目本身走国内开放平台），依次回退 `www.minimaxi.com/v1/token_plan/remains` 与旧 Coding Plan 路径 `www.minimaxi.com/v1/api/openplatform/coding_plan/remains`（海外 `minimax.io` 域名已按用户要求移除）；同一把订阅 Key；百分比 schema 为 `current_interval_remaining_percent` / `current_weekly_remaining_percent`（**剩余**），旧计数 schema 为 `current_interval_total_count` / `current_interval_usage_count`（`usage_count` 实为**剩余**，已用 = 总量 − 剩余）；业务错误以 HTTP 200 + `base_resp.status_code`（1004 / 2049 Key 被拒或套餐不匹配；2062 无生效中的订阅）返回。普通按量付费 Key 不可混用（401/403 或 1003）。鉴权失败（401/403/1004/2049/1016）会换下一个路径再试，全部被拒才报「Key 无效 / 不能查订阅额度」。
+- **语义**：内部统一为「已用百分比」0…100（`remaining = 100 - used`）；两个窗口独立重置、未用完不结转；额度只在内存、**不写账本**；订阅 Key 只用钥匙串现有 MiniMax key。
+
+**落地**：
+
+- **Core 新增 `MangoZCore/Runtime/MiniMaxQuota.swift`**：`QuotaPlan`（`.tokenPlan` / `.mPlan`，title / detail / endpoints）、`QuotaWindow`（`usedPercent` / `status` / `resetsAt` / `remainingSeconds` / `state` = normal / exhausted / unlimited / unknown / `remainingPercent` / `hasData`）、`QuotaSnapshot`、`QuotaConfig`（`meta.quota` JSON `{"plan":"token_plan"}`，缺省 / 坏值回落 Token Plan，`load(projector:)`）、`QuotaError`（missingKey / invalidKey / notSubscription / noSubscription / rateLimited / server / http / api / invalidResponse / network / timeout，`message` 中文短句）、`MiniMaxQuotaClient`（可注入 `Transport` 闭包与 `now` 供测试；只走国内域名，依次尝试 endpoints：网络 / 超时 / 404 / 5xx / 鉴权失败 / 无法解析均换下一个路径，429 与 2062 无订阅立刻抛出；`parse(data:plan:now:)` 兼容 M Plan 已用百分比、Token Plan 剩余百分比、旧计数与扁平 schema，优先 `general` 行，识别 `end_time` 毫秒 / 秒 / ISO 与 `remains_time` 毫秒兜底；`status == 3` 视为该窗口无限制）。
+- **`Projector`**：`system(config)` 新增 `key == "quota"` 分支折叠到 `meta.quota`（非法值忽略、保留旧值）。
+- **`AppModel`**：`@Published quotaPlan / quotaSnapshot / quotaLoading / quotaError / quotaUpdatedAt`；`refreshQuota(force:)`（45 s 节流、`quotaFetchSeq` 丢弃切套餐后的迟到响应、失败保留上次快照只更新错误文案、不写账本）、`refreshQuotaIfStale()`、`setQuotaPlan(_:)`（写 `meta.quota` → 折库 → 清旧快照并重查，失败回滚）；boot 读 `QuotaConfig` 后启动 `startQuotaRefreshTimer()`（5 分钟一次）并通过 `refreshKeyPresence()` 首次自动查询；保存 / 更换 MiniMax key 后清快照重查；进入设置层 / 切到「模型」分类时顺手刷新；`shutdown` 取消定时任务；DEBUG `MANGOZ_SKIP_KEYCHAIN=1` 不碰钥匙串也不联网。
+- **`MView` 底栏**：`composer` 底部 `accessModePicker` 与 `ESC 缩回` 之间新增 `quotaInline`，显示剩余百分比「`5h 92% / 1week 81%`」+ `arrow.clockwise` 刷新小圆圈（加载中降透明度并禁用；hover 显示窗口已用 / 剩余、重置时间、更新时间与失败原因；无 Key 不占位；加载中显示 `5h …`；失败显示「额度 —」）。颜色阈值：正常绿 / 剩余 ≤25% 琥珀 / ≤10% 或已用尽玫红 / 无限制灰。
+- **`SettingsLayerView`**：`.model` 分类顶部新增 `subscriptionBlock`（`keyBlock` 之前）：套餐下拉（Token Plan / M Plan，切换即写 `meta.quota` 并重查）、更新时间、刷新按钮、5 小时 / 周窗口进度条（已用 / 剩 N% / 重置倒计时）、已用尽 / 无此窗口限制 / 未返回态、错误行（如「Key 无效或已失效」「这把 Key 不能查订阅额度」）；底部说明订阅 Key 与按量 Key 不通用、多工具共享、窗口独立重置不结转。`onAppear` / 切到 `model` 分类触发 `refreshQuotaIfStale()`。
+- **测试**：新增 `QuotaClientTests.swift` 15 例：套餐与 `QuotaConfig` 编解码 / `meta.quota` 折叠与坏值保留（含断言不含任何 `minimax.io` 海外域名）、M Plan 示例 JSON（已用 8% / 19%、毫秒重置时间、remains_time 秒数）、M Plan 小数百分比与 status 3 / 2、Token Plan 剩余百分比且优先 `general`、旧计数 schema（`usage_count` = 剩余）、计数别名与 `remains_time` 兜底、错误码 1016 / 1004 / 2049 / 1003 / 2062 / 9999、无效 JSON 与扁平 schema、错误文案、注入 transport 的请求头与 URL 断言、网络失败换路径回退、鉴权失败跨路径回退且业务错误（2062 / 429）不重试、5xx 回退后报最后错误、空 Key 不发请求。
+- **验收**：全量 `swift test` **1076 tests · 0 failures · 2 skipped**；`./scripts/gate.sh` → **GATE GREEN**（step1 1074 cases、step2 warnings=0）。
+
+**手测建议**：配 Token Plan 订阅 Key 后启动 App → M 底栏应出现 `5h xx% / 1week xx% ↻`（设置 → 模型与思考顶部卡片同数据）；点小圆圈应刷新并更新「HH:mm 更新」；设置卡切到 M Plan（用 M Plan Key 时）应显示对应百分比与重置倒计时；填普通按量 Key 时应显示「这把 Key 不能查订阅额度」而不是崩 / 红炸；无 Key 时底栏不占位、设置卡提示先填 Key。
