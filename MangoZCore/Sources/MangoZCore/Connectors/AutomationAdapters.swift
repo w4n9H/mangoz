@@ -38,7 +38,7 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
     private func search(_ args: JSONValue) async throws -> ConnectorAdapterOutput {
         let query = args.string("query").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
-            throw ConnectorAdapterError.argsInvalid("搜歌需要 query（歌名 / 关键词）")
+            throw ConnectorAdapterError.argsInvalid("搜歌需要 query（歌名 / 歌手 / 专辑关键词）")
         }
         let limit = min(max(args.optionalInt("limit") ?? 5, 1), 10)
         let raw = try await AppleScriptCommand.run(
@@ -182,8 +182,8 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
     on run argv
         set sep to ASCII character 31
         tell application "Music"
-            set st to (player state as text)
-            if st is "stopped" then return st & sep & "" & sep & "" & sep & ""
+            set pstate to (player state as text)
+            if pstate is "stopped" then return pstate & sep & "" & sep & "" & sep & ""
             set t to ""
             set a to ""
             set al to ""
@@ -192,7 +192,7 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
                 set a to (artist of current track) as text
                 set al to (album of current track) as text
             end try
-            return st & sep & t & sep & a & sep & al
+            return pstate & sep & t & sep & a & sep & al
         end tell
     end run
     """
@@ -206,7 +206,7 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
         if (count of argv) >= 2 then set lim to (item 2 of argv) as integer
         set outText to ""
         tell application "Music"
-            set hits to (tracks of library playlist 1 whose name contains q)
+            set hits to (tracks of library playlist 1 whose name contains q or artist contains q or album contains q)
             set n to 0
             repeat with t in hits
                 if n >= lim then exit repeat
@@ -234,22 +234,22 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
         if (count of argv) >= 2 then set ar to item 2 of argv
         tell application "Music"
             if ar is not "" then
-                set hits to (tracks of library playlist 1 whose name contains q and artist contains ar)
+                set hits to (tracks of library playlist 1 whose (name contains q or artist contains q or album contains q) and artist contains ar)
             else
-                set hits to (tracks of library playlist 1 whose name contains q)
+                set hits to (tracks of library playlist 1 whose name contains q or artist contains q or album contains q)
             end if
             if (count of hits) = 0 then return "notfound"
             set target to item 1 of hits
             play target
             delay 0.2
-            set st to (player state as text)
+            set pstate to (player state as text)
             set nm to ""
             set a to ""
             try
                 set nm to (name of current track) as text
                 set a to (artist of current track) as text
             end try
-            return "ok" & sep & st & sep & nm & sep & a
+            return "ok" & sep & pstate & sep & nm & sep & a
         end tell
     end run
     """
@@ -259,12 +259,12 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
         set sep to ASCII character 31
         tell application "Music"
             playpause
-            set st to (player state as text)
+            set pstate to (player state as text)
             set t to ""
             try
                 set t to (name of current track) as text
             end try
-            return st & sep & t
+            return pstate & sep & t
         end tell
     end run
     """
@@ -274,12 +274,12 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
         set sep to ASCII character 31
         tell application "Music"
             next track
-            set st to (player state as text)
+            set pstate to (player state as text)
             set t to ""
             try
                 set t to (name of current track) as text
             end try
-            return st & sep & t
+            return pstate & sep & t
         end tell
     end run
     """
@@ -289,12 +289,12 @@ public final class MusicAdapter: ConnectorAdapter, @unchecked Sendable {
         set sep to ASCII character 31
         tell application "Music"
             previous track
-            set st to (player state as text)
+            set pstate to (player state as text)
             set t to ""
             try
                 set t to (name of current track) as text
             end try
-            return st & sep & t
+            return pstate & sep & t
         end tell
     end run
     """

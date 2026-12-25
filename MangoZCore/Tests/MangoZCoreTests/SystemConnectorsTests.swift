@@ -256,6 +256,46 @@ final class SystemConnectorsTests: XCTestCase {
         }
     }
 
+    /// 真机语法门禁：用系统 `osacompile` 编译全部音乐脚本（不执行、不碰自动化权限）。
+    /// 之前假 runner 单测只断言调用参数，没发现 `st` 是 Music 字典保留词导致 5 个脚本全编译不过。
+    func testMusicScriptsCompileWithOSACompiler() throws {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/osacompile") else {
+            throw XCTSkip("本机没有 /usr/bin/osacompile")
+        }
+        let scripts: [(String, String)] = [
+            ("nowPlaying", MusicAdapter.nowPlayingScript),
+            ("search", MusicAdapter.searchScript),
+            ("play", MusicAdapter.playScript),
+            ("playPause", MusicAdapter.playPauseScript),
+            ("next", MusicAdapter.nextScript),
+            ("previous", MusicAdapter.previousScript),
+        ]
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mangoz-music-scripts-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for (name, script) in scripts {
+            let source = dir.appendingPathComponent("\(name).applescript")
+            let output = dir.appendingPathComponent("\(name).scpt")
+            try script.write(to: source, atomically: true, encoding: .utf8)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osacompile")
+            process.arguments = ["-o", output.path, source.path]
+            let errPipe = Pipe()
+            process.standardError = errPipe
+            process.standardOutput = Pipe()
+            try process.run()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let detail = String(decoding: errData, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(
+                process.terminationStatus, 0,
+                "音乐脚本 \(name) 编译失败：\(detail)"
+            )
+        }
+    }
+
     func testShortcutsListRunAndErrors() async throws {
         let runner = RecordingCommandRunner { args, executable in
             XCTAssertEqual(executable, "/usr/bin/shortcuts")
