@@ -2,6 +2,28 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [0.1.3] - 2026-12-25
+
+### Added
+
+- **工作台（P8.1–P8.3）**：自家 worker 单任务打通（独立 worktree、文件读写改与 `shell_run` 工具、启动校验与预算护栏）；并发 3 的任务板（FIFO 排队、防 push guard hook、唤醒通知、合并 / 丢弃审批与回执）；独立「工作台」窗口（按屏幕自适应、队列、概览与 diff、行内评论返工、⌘N 新建）；M 面板新增工作行与审批卡「看 diff」；配 DeepSeek key 时 worker 可联网搜索 / 抓取（50 万 token 预算、75% 提醒）。
+- **MiniMax 订阅额度**：M 底栏显示 `5h / 1week` 剩余百分比与刷新按钮；设置 → 模型顶部「订阅额度」卡，可切 Token Plan / M Plan（只走国内域名）；额度只在内存、不写账本。
+- **菜单栏右键菜单重做**：自绘纸感卡片，按「正在运行 / 最近任务」分组显示双行任务项（点击打开工作台选中该任务），统一 14 pt 边距；保留回到对话 / 设置… / 工作台 / 重建投影 / 退出 MangoZ。
+
+### Changed
+
+- **工具目录瘦身 33 → 24**：`job.start/status/cancel` 合并为 `job(action:)`，`narrative.recall/project` 合并为 `narrative.read`，移除 `screen.*` / `connector.subscribe` / `ledger.read` / `growth.freeze` / `skill.load`；修订工具 7 → 6，冻结并入设置开关。
+- **工具名统一改下划线**：全仓库带点工具名改为下划线（如 `shell_run` / `web_search` / `narrative_read`），旧账本读时折算兼容、写账一律新名。
+- **S 面板**：移除未接线的「静音 2 小时」占位。
+
+### Fixed
+
+- **音乐连接器**：AppleScript 变量 `st` 撞「音乐」字典保留词，导致 `music.now_playing` / `music.play` / `playpause` / `next` / `previous` 5 个脚本全部编译失败；全部改名 `pstate`。搜歌 / 点歌扩展为按歌名、歌手、专辑匹配；新增 `osacompile` 真实编译回归测试。
+
+### Verification
+
+- 门禁：`./scripts/gate.sh` → Core 单测 `1077` tests 绿（0 failures，2 skipped）、App 构建 warnings=0。
+
 ## [0.1.2] - 2026-12-24
 
 ### Added
