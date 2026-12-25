@@ -522,3 +522,22 @@ public protocol WorkerBackend: Sendable {
 - **验收**：全量 `swift test` **1076 tests · 0 failures · 2 skipped**；`./scripts/gate.sh` → **GATE GREEN**（step1 1074 cases、step2 warnings=0）。
 
 **手测建议**：配 Token Plan 订阅 Key 后启动 App → M 底栏应出现 `5h xx% / 1week xx% ↻`（设置 → 模型与思考顶部卡片同数据）；点小圆圈应刷新并更新「HH:mm 更新」；设置卡切到 M Plan（用 M Plan Key 时）应显示对应百分比与重置倒计时；填普通按量 Key 时应显示「这把 Key 不能查订阅额度」而不是崩 / 红炸；无 Key 时底栏不占位、设置卡提示先填 Key。
+
+## 23. 菜单栏右键菜单重做（自绘卡片，2026-12-25）
+
+**背景**：用户对比 WorkBuddy（Buddy）的菜单栏右键菜单后反馈 MangoZ 的右键菜单「粗糙、没对齐」。原实现用原生 `NSMenu`，只有「设置… / 重建投影 / ── / 退出 MangoZ」三行，没有分组标题与任务项，左侧空出一列图标槽，边距也无法与 S / M 的纸感风格统一。
+
+**改动**：
+
+- **新增 `mangoz/StatusMenuView.swift`（自绘 SwiftUI 面板）**：
+  - `StatusMenuContentView`：300 pt 宽纸感卡片（`ZTheme.paper` / `ZTheme.line` 1 pt 描边 / 圆角 13 / `ZTheme.shadow.opacity(0.18)` 阴影），统一 14 pt 左右内边距（行外层 6 + 内层 8）、底部垂直 7 pt。
+  - **分区**：「正在运行」= `model.workTasks` 中 `.running` / `.queued`（按 `createdAt` 降序、同刻 `taskID` 降序，最多 3 条）；「最近任务」= 其余状态同样排序取前 3；空组不显示标题、组间用 1 pt `ZTheme.lineSoft` 分隔线。
+  - **任务双行项**：标题取 `task.title`，空则取 `prompt` 首行（超 26 字截断加 `…`），再空用 `taskID`；副标 `状态中文 · 仓库名`（repo 为空用 `taskID`），10.5 pt 分组标题（`ZTheme.muted`）、12.5 pt 主字（`ZTheme.ink`）、9.5 pt 等宽副标；hover 浅绿圆角底（`ZTheme.greenSoft`），点击收起菜单并打开工作台选中该任务。
+  - **动作项**：分隔线后依次「回到对话 / 设置… ⌘, / 工作台 / 重建投影 / ── / 退出 MangoZ ⌘Q」，右侧快捷键列等宽字体、与任务行共用 `StatusMenuRow` 对齐；hover 高亮 + `.help` 说明。点击项先 `onDismiss` 收起再执行（回到对话额外 `model.closeSecondLayer()`，已在设置 / 叙事第二层时也回到对话层；设置走 `panels.openSettings()` 默认分类；工作台 / 任务走 `panels.openWorkbench(taskID:)`；重建投影走 `model.rebuildProjection()`；退出走 `NSApp.terminate(nil)`）。
+  - `StatusMenuController`：复用 `FloatingPanel`（`.nonactivatingPanel`、`hasShadow = false`、`FirstMouseHostingView`）与 `StatusMenuMetrics.shadowInset = 12` / `cardGap = 3`；以状态栏按钮 `convert + convertToScreen` 取位置，卡片左缘对齐图标左缘、顶边紧贴图标底边下方 3 pt，太靠右时夹回 `visibleFrame`；面板外框按 `host.fittingSize` 自适应高度。
+  - 收起规则：点面板外 / 点其它 App（`didResignActiveNotification`）/ Esc（`FloatingPanel.onCancel` + 本地键盘监听 keyCode 53）/ 再次右键状态栏图标（`hide()`）均收起；监听事件命中面板自身或状态栏按钮窗口时放行，避免同一次右键先关又开。
+- **`AppDelegate`**：新增 `statusMenu: StatusMenuController?` 并在 `installUI` 构造（注入 `model` 与全部回调）；`statusItemClicked` 右键改为 `isVisible ? hide() : show(from:)`（开菜单前先 `panels.hideS()` 收起 S 小窗，免得两张卡片在图标下方重叠），左键仍 `panels.toggleS()`；删除旧的 `showMenu(from:)` 原生 `NSMenu` 与两个 `@objc` 动作方法。
+- **工程登记**：`mangoz.xcodeproj/project.pbxproj` 登记 `StatusMenuView.swift`（FileRef `…59`、BuildFile `…5A`、group children、Sources build phase）。
+- **验收**：全量 `swift test` **1076 tests · 0 failures · 2 skipped**（1074 cases）；`./scripts/gate.sh` → **GATE GREEN**（step1 1074 cases、step2 warnings=0）。
+
+**手测建议**：完全退出并重启 App 后右键菜单栏图标 → 应弹出与 S / M 同风格的纸感卡片（宽度 300、14 pt 统一左右边距、阴影柔和、紧贴图标下方），有运行中 / 最近任务时按双行分组显示且点击可打开工作台对应任务；点「回到对话」回到对话层、「设置…」进设置层、Esc / 点外面 / 再次右键可收起；左键点图标仍切换 S 面板；右键后点其它 App 菜单应自动消失。

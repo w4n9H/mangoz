@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var panels: PanelController?
     private var statusItem: NSStatusItem?
+    /// 右键菜单（自绘卡片，分区 + 任务双行，替代原生 NSMenu；见 StatusMenuView.swift）
+    private var statusMenu: StatusMenuController?
 
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
@@ -82,6 +84,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = item.button {
             controller.install(statusButton: button)
         }
+        statusMenu = StatusMenuController(
+            model: model,
+            onNewChat: { [weak self] in
+                guard let self else { return }
+                self.panels?.openM()
+                self.model.closeSecondLayer()
+            },
+            onOpenSettings: { [weak self] in self?.panels?.openSettings() },
+            onOpenWorkbench: { [weak self] taskID in self?.panels?.openWorkbench(taskID: taskID) },
+            onOpenTask: { [weak self] taskID in self?.panels?.openWorkbench(taskID: taskID) },
+            onRebuildProjection: { [weak self] in
+                Task { @MainActor in await self?.model.rebuildProjection() }
+            },
+            onQuit: { NSApp.terminate(nil) }
+        )
         registerHotKey()
 
         // 手测 / 截图用：`MANGOZ_SHOW_S=1` 弹 S，`MANGOZ_SHOW_M=1` 展开 M。
@@ -138,45 +155,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
-            showMenu(from: sender)
+            if statusMenu?.isVisible == true {
+                statusMenu?.hide()
+            } else {
+                // 右键菜单与 S 小窗同挂在图标下方，开菜单时先收起 S（免得叠在一起）
+                panels?.hideS()
+                statusMenu?.show(from: sender)
+            }
         } else {
             panels?.toggleS()
         }
-    }
-
-    @objc private func openSettingsClicked() {
-        panels?.openSettings()
-    }
-
-    @objc private func rebuildProjectionClicked() {
-        Task { @MainActor in await model.rebuildProjection() }
-    }
-
-    private func showMenu(from button: NSStatusBarButton) {
-        let menu = NSMenu()
-        let settingsItem = NSMenuItem(
-            title: "设置…",
-            action: #selector(openSettingsClicked),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-        let rebuildItem = NSMenuItem(
-            title: "重建投影",
-            action: #selector(rebuildProjectionClicked),
-            keyEquivalent: ""
-        )
-        rebuildItem.target = self
-        menu.addItem(rebuildItem)
-        menu.addItem(NSMenuItem.separator())
-        let quit = NSMenuItem(
-            title: "退出 MangoZ",
-            action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        )
-        quit.target = NSApp
-        menu.addItem(quit)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
     private func activateExistingInstance() {
