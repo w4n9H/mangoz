@@ -8,6 +8,10 @@
 
 - **音乐歌单管理**：音乐连接器新增 `music.playlists` / `music.playlist_tracks`（读）与 `music.create_playlist`（可带歌曲）/ `music.add_to_playlist` / `music.remove_from_playlist` / `music.delete_playlist`（写，逐次审批；删歌单两段确认），支持在「音乐」App 建歌单、批量加歌（已存在跳过、找不到如实回报）；搜歌 / 点歌 / 加歌在资料库无结果时回退扫描已有歌单，覆盖仅存在于歌单里的 Apple Music 曲目；`connector_list` 工具行新增 `args_hint` 参数提示；审批卡支持数组参数展示。
 
+### Changed
+
+- **对话区性能（P9，长用不随历史变重）**：① 投影刷新改**增量**：`LedgerReader` 新增按卷 / 字节游标增量读（`EventLog.readLines(from:)` + `LedgerReader.readIncremental`），`AppModel.refreshFromProjection` 不再每次 `readAll` 重读重解码整本账；新事件按 seq 去重追加。② 消息**窗口化**：投影新增 `messages(after:)` / `messagesTail(limit:)` / `messagesBefore(seq:limit:)` / `hasMessages(before:)`，App 只拉增量 + 内存保留最近 100 条，对话区顶部新增「加载更早的消息」按页往前取（钉住原顶部位置不跳）；时间流 `feedItems` 与回合账单只折窗口内事件（`ToolFeed.items(events:messages:approvals:bills:)` 支持复用预算账单），成本不再随历史线性增长。③ 派生读模型按需：修订板只在第二层（叙事 / 设置）打开时计算、打开设置层时现算；评估页只在账本变化或第二层打开时刷新；引导答案只在账本变化时重算。④ 视图层：`MessageBlobView` 去掉全局 `messages.count` / `feedEvents.count` 当 `reloadToken`（原来每条新消息 / 新事件会重读重解码所有在屏图片），改为按 blob 自身 sha256 触发 + 新图落盘短暂重试 + 解码结果内存缓存（`MessageBlobCache`，按字节数限额）；`WorkBillView` 取账单走窗口缓存 `bill(forTurn:)` 不再全账扫描；`MView` 滚动触发改为尾部变更计数 `streamRevision`（加载更早不触发）；日期分隔 id 改稳定 `day-<日期>`；Markdown 解析缓存容量 64→256 / 128→512。
+
 ## [0.1.3] - 2026-12-25
 
 ### Added

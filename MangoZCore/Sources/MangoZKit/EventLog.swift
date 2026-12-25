@@ -120,6 +120,49 @@ public struct EventLog: Sendable {
         try readLines(at: volumeURL(index))
     }
 
+    /// 增量读游标：从某卷某字节起只读新落盘的完整行（卷只追加，读过的字节不再重读）。
+    public struct ReadCursor: Equatable, Sendable {
+        /// 下一段要读的卷号（0 表示从第一卷头开始）
+        public var volume: Int
+        /// 该卷内已消费到的字节偏移
+        public var offset: Int64
+
+        public init(volume: Int = 0, offset: Int64 = 0) {
+            self.volume = volume
+            self.offset = offset
+        }
+    }
+
+    /// 从 `cursor` 起读新追加的**完整行**（以 `\n` 收尾），并推进 `cursor`。
+    /// 末尾没有 `\n` 的残行不消费（留给下次追加补全后再读）；空行丢弃。
+    public func readLines(from cursor: inout ReadCursor) throws -> [Data] {
+        let volumes = volumeIndexes()
+        var out: [Data] = []
+        for index in volumes where index >= cursor.volume {
+            let url = volumeURL(index)
+            guard let data = try? Data(contentsOf: url) else { continue }
+            if index == cursor.volume, cursor.offset > Int64(data.count) {
+                // 游标比文件还大（该卷被截短 / 重建）：从该卷头重读，交给上层按 seq 去重
+                cursor.offset = 0
+            }
+            let start = index == cursor.volume ? Int(cursor.offset) : 0
+            guard start < data.count else {
+                cursor = ReadCursor(volume: index, offset: Int64(data.count))
+                continue
+            }
+            guard let lastNewline = data[start...].lastIndex(of: 0x0A) else {
+                // 只有未收尾残行：停在这里，等下次追加出 \n 再读
+                cursor = ReadCursor(volume: index, offset: Int64(start))
+                continue
+            }
+            for line in data[start...lastNewline].split(separator: 0x0A, omittingEmptySubsequences: true) {
+                out.append(Data(line))
+            }
+            cursor = ReadCursor(volume: index, offset: Int64(lastNewline) + 1)
+        }
+        return out
+    }
+
     /// 按卷序拼出全部原始行。
     public func readAllLines() throws -> [Data] {
         try volumeIndexes().flatMap { try readVolume($0) }

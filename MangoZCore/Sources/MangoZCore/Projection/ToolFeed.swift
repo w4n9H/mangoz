@@ -453,6 +453,16 @@ public enum ToolFeed {
         messages: [ProjectedMessage],
         approvals: [ProjectedApproval]
     ) -> [ToolFeedItem] {
+        items(events: events, messages: messages, approvals: approvals, bills: bills(events: events))
+    }
+
+    /// 同上，账单由调用方预先折好（窗口化刷新只给一段事件时避免重复扫描）。
+    public static func items(
+        events: [LedgerEvent],
+        messages: [ProjectedMessage],
+        approvals: [ProjectedApproval],
+        bills: [TurnBill]
+    ) -> [ToolFeedItem] {
         struct Entry {
             let seq: Int64
             let priority: Int
@@ -468,7 +478,7 @@ public enum ToolFeed {
         for message in messages {
             add(message.seq, 0, .message(message))
         }
-        for bill in bills(events: events) {
+        for bill in bills {
             add(bill.seq, 1, .bill(bill))
         }
         for approval in approvals {

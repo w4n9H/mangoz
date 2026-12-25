@@ -17,7 +17,7 @@ struct WorkBillView: View {
     @State private var expandedThinking: Set<Int> = []
 
     private var bill: TurnBill? {
-        ToolFeed.bill(turn: turn, events: model.feedEvents)
+        model.bill(forTurn: turn)
     }
 
     private var live: LiveActivity? {
@@ -364,7 +364,7 @@ struct WorkBillView: View {
                     .padding(.leading, 15)
             }
             if let blob = row.blob {
-                MessageBlobView(ref: blob, root: model.dataRoot, reloadToken: model.feedEvents.count)
+                MessageBlobView(ref: blob, root: model.dataRoot)
                     .padding(.leading, 15)
             }
         }

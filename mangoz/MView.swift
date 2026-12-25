@@ -420,6 +420,27 @@ struct MView: View {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     let rows = feedEntries()
+                    if model.hasEarlierMessages {
+                        Button {
+                            // 先记住当前最上面那条，前插更早消息后把视图钉回它（不跳走）
+                            let anchor = model.messages.first?.seq
+                            model.loadEarlierMessages()
+                            if let anchor {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                    proxy.scrollTo("msg-\(anchor)", anchor: .top)
+                                }
+                            }
+                        } label: {
+                            Text("加载更早的消息")
+                                .font(ZTheme.mono(9.5, .medium))
+                                .foregroundStyle(ZTheme.muted)
+                                .padding(.vertical, 4)
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("往上翻更早的对话（每次 100 条，从本地投影读）")
+                    }
                     if rows.isEmpty {
                         DayLine(day: TimeText.dayLine(fromISO: nil))
                         Text("今天还没有聊过")
@@ -470,8 +491,7 @@ struct MView: View {
                     }
                 }
             }
-            .onChange(of: model.messages.count) { _, _ in scheduleBottomScroll(proxy) }
-            .onChange(of: model.feedEvents.count) { _, _ in scheduleBottomScroll(proxy) }
+            .onChange(of: model.streamRevision) { _, _ in scheduleBottomScroll(proxy) }
             .onChange(of: model.approvals) { _, _ in scheduleBottomScroll(proxy) }
             .onChange(of: model.isWriting) { _, _ in scheduleBottomScroll(proxy) }
             .onChange(of: model.liveActivity) { _, _ in scheduleBottomScroll(proxy) }
@@ -531,7 +551,7 @@ struct MView: View {
             case .message(let message):
                 let day = TimeText.dayLine(fromISO: message.ts)
                 if day != lastDay {
-                    entries.append(FeedEntry(id: "day-\(entries.count)", kind: .day(day)))
+                    entries.append(FeedEntry(id: "day-\(day)", kind: .day(day)))
                     lastDay = day
                 }
                 entries.append(FeedEntry(id: "msg-\(message.seq)", kind: .message(message)))
@@ -552,7 +572,7 @@ struct MView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 5) {
                     if let blob = message.blob {
-                        MessageBlobView(ref: blob, root: model.dataRoot, reloadToken: model.messages.count)
+                        MessageBlobView(ref: blob, root: model.dataRoot)
                     }
                     if message.text.isEmpty, message.blob != nil {
                         imageOnlyStamp(message)
@@ -583,9 +603,7 @@ struct MView: View {
                     if !images.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(images.enumerated()), id: \.offset) { _, blob in
-                                MessageBlobView(
-                                    ref: blob, root: model.dataRoot, reloadToken: model.feedEvents.count
-                                )
+                                MessageBlobView(ref: blob, root: model.dataRoot)
                             }
                         }
                         .padding(.top, 5)
@@ -1759,10 +1777,39 @@ private struct DayLine: View {
     }
 }
 
+/// 解码后图片的内存缓存（按 blob sha256）：长对话上下滚动 / 视图重建时不重复读盘解码。
+private final class MessageBlobCache {
+    static let shared = MessageBlobCache()
+
+    final class Entry {
+        let image: NSImage
+        let data: Data
+
+        init(image: NSImage, data: Data) {
+            self.image = image
+            self.data = data
+        }
+    }
+
+    private let cache = NSCache<NSString, Entry>()
+
+    private init() {
+        cache.countLimit = 64
+        cache.totalCostLimit = 64 * 1024 * 1024
+    }
+
+    func entry(for sha: String) -> Entry? {
+        cache.object(forKey: sha as NSString)
+    }
+
+    func store(_ sha: String, image: NSImage, data: Data) {
+        cache.setObject(Entry(image: image, data: data), forKey: sha as NSString, cost: data.count)
+    }
+}
+
 struct MessageBlobView: View {
     let ref: BlobRef
     let root: URL
-    let reloadToken: Int
     @EnvironmentObject private var model: AppModel
     @State private var image: NSImage?
     @State private var data: Data?
@@ -1780,18 +1827,34 @@ struct MessageBlobView: View {
                 Color.clear.frame(width: 0, height: 0)
             }
         }
-        .task(id: "\(ref.sha256)-\(reloadToken)") {
-            guard let url = ImagePreviewActions.locateImage(
-                ref: ref, root: root, workspaceRoots: model.workspaceRoots
-            ), let loadedData = try? Data(contentsOf: url),
-               let loadedImage = NSImage(data: loadedData) else {
-                image = nil
-                data = nil
+        // 只按 blob 自身内容 id 触发（不用全局消息 / 事件计数当 token）：
+        // 否则每来一条新消息 / 新事件，所有在屏图片都重读磁盘 + 重解码。
+        .task(id: ref.sha256) {
+            if let cached = MessageBlobCache.shared.entry(for: ref.sha256) {
+                image = cached.image
+                data = cached.data
                 loaded = true
                 return
             }
-            image = loadedImage
-            data = loadedData
+            // 刚生成的图可能事件先落账、文件后写完：短暂重试几次再判定「已不在了」
+            for attempt in 0..<4 {
+                if Task.isCancelled { return }
+                if let url = ImagePreviewActions.locateImage(
+                    ref: ref, root: root, workspaceRoots: model.workspaceRoots
+                ), let loadedData = try? Data(contentsOf: url),
+                   let loadedImage = NSImage(data: loadedData) {
+                    MessageBlobCache.shared.store(ref.sha256, image: loadedImage, data: loadedData)
+                    image = loadedImage
+                    data = loadedData
+                    loaded = true
+                    return
+                }
+                if attempt < 3 {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                }
+            }
+            image = nil
+            data = nil
             loaded = true
         }
     }

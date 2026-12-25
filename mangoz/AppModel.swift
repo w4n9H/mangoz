@@ -216,11 +216,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var routes: ModelRoutes = .defaults
     /// P3.7：审批 / 问询卡（投影 `approvals` 全量，按 requested_seq 升序）
     @Published private(set) var approvals: [ProjectedApproval] = []
-    /// P3.7：账本事件（M 时间流工作行 / 工作账单用它折回合账单）
+    /// P3.7：账本事件（增量追加：只解码新行，不重读整本账；叙述层 / 工作账单共用）
     @Published private(set) var feedEvents: [LedgerEvent] = []
     /// P5.7 性能：时间流条目只在投影刷新时算一次（消息 + 回合账单 + 卡合并），
-    /// 避免 MView 每次 body 求值（打字 / 切 tab / 开关叙事层）都对全量历史重算。
+    /// 且只算保留窗口（最近 `messageWindowLimit` 条消息对应的那段），不随账本无限变重。
     @Published private(set) var feedItems: [ToolFeedItem] = []
+    /// 对话流尾部变更计数：有新消息 / 新事件时 +1（视图据此滚底；加载更早不触发）
+    @Published private(set) var streamRevision = 0
+    /// 窗口外是否还有更早的消息（顶部「加载更早」按钮）
+    @Published private(set) var hasEarlierMessages = false
     /// 每回合成功生成的图片 blob（M 对话气泡在回复下方显示缩略图）
     @Published private(set) var turnImageBlobs: [String: [BlobRef]] = [:]
     /// P3.8：实时进度（当前 / 刚结束回合；只在内存）
@@ -349,6 +353,15 @@ final class AppModel: ObservableObject {
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
+    /// 对话区性能（P9）：账本增量读游标 / 消息增量水位 / 显示窗口
+    private var feedCursor: LedgerReader.Cursor?
+    private var messageHighWater: Int64 = 0
+    private var feedInitialized = false
+    private var messageWindowLimit = AppModel.messagePageSize
+    /// 窗口内各回合工作账单缓存（WorkBillView 弹窗按 turn 取，不扫全账本）
+    private var feedBills: [String: TurnBill] = [:]
+    /// 每页对话区保留 / 每次「加载更早」拉取的消息条数
+    static let messagePageSize = 100
     private var approvalCenter: ApprovalCenter?
     private var rootURL: URL?
     private var nightly: NightlyOrganizer?
@@ -1088,11 +1101,9 @@ final class AppModel: ObservableObject {
         return adapter
     }
 
-    /// 每次调度器 `tick` / `reconcile` 后：有新事件才重读投影刷新 M 消息 / S `lastReply`。
+    /// 每次调度器 `tick` / `reconcile` 后：有新事件才刷新（增量读，只碰新追加部分）。
     private func pumpAfterWake() {
-        guard let session else { return }
-        let events = (try? session.reader.readAll()) ?? []
-        guard events.last?.seq != feedEvents.last?.seq else { return }
+        guard session != nil else { return }
         refreshFromProjection()
     }
 
@@ -1712,22 +1723,60 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 投影刷新（P9 对话区性能：增量 + 窗口化）：
+    /// - 账本只从 `feedCursor` 起增量读新追加的行（首次才读全量），不再每次重读 / 重解码整本账；
+    /// - 消息按 `messageHighWater` 增量追新，内存只留最近 `messageWindowLimit` 条（顶部可「加载更早」）；
+    /// - 时间流 `feedItems` 只算窗口内的那段事件 / 消息 / 卡，成本不随历史增长；
+    /// - 与账本无关的派生读模型（引导答案 / 修订板 / 评估页）只在真变了或第二层打开时才重算。
     func refreshFromProjection() {
         guard let session else { return }
+        let firstLoad = !feedInitialized
+        feedInitialized = true
+
+        // 1) 账本增量读（首次从卷头读全量；之后只读新追加的完整行）
+        var cursor = feedCursor ?? LedgerReader.Cursor()
+        let newEvents = (try? session.reader.readIncremental(from: &cursor)) ?? []
+        feedCursor = cursor
+        if !newEvents.isEmpty {
+            feedEvents.append(contentsOf: newEvents)
+        }
+        let ledgerChanged = firstLoad || !newEvents.isEmpty
+
+        // 2) 消息增量追新 + 窗口裁剪（更早的从投影分页取，见 loadEarlierMessages）
+        if firstLoad {
+            let rows = (try? session.projector.messagesTail(limit: Self.messagePageSize)) ?? []
+            messages = rows
+            messageHighWater = rows.last?.seq ?? 0
+            hasEarlierMessages = rows.isEmpty ? false
+                : ((try? session.projector.hasMessages(before: rows[0].seq)) ?? false)
+        } else {
+            let fresh = (try? session.projector.messages(after: messageHighWater)) ?? []
+            if !fresh.isEmpty {
+                messages.append(contentsOf: fresh)
+                messageHighWater = fresh.last?.seq ?? messageHighWater
+                trimMessageWindow()
+            }
+        }
+
+        // 3) 轻量投影 / 配置读（都是主键 / 小表查询）
         workTasks = (try? session.projector.workState().sortedTasks) ?? []
         routes = ModelRoutes.load(projector: session.projector)
         approvals = (try? session.projector.approvals()) ?? []
-        feedEvents = (try? session.reader.readAll()) ?? []
-        onboardingNeeded = forceOnboardingForDebug || OnboardingStore.isNeeded(events: feedEvents)
-        onboardingAnswers = OnboardingStore.answers(events: feedEvents)
-        onboardingDayOne = OnboardingStore.dayOne(events: feedEvents, timeZone: .current)
-        revisionBoard = RevisionBoard.build(
-            proposals: (try? session.projector.growthProposals()) ?? [],
-            approvals: approvals,
-            events: feedEvents,
-            now: clock?.now() ?? Date(),
-            timeZone: .current
-        )
+        if ledgerChanged {
+            onboardingNeeded = forceOnboardingForDebug || OnboardingStore.isNeeded(events: feedEvents)
+            onboardingAnswers = OnboardingStore.answers(events: feedEvents)
+            onboardingDayOne = OnboardingStore.dayOne(events: feedEvents, timeZone: .current)
+        }
+        // 修订板只在第二层（叙事 / 设置）可见：对话层不为它扫全量事件建索引
+        if secondLayer != nil {
+            revisionBoard = RevisionBoard.build(
+                proposals: (try? session.projector.growthProposals()) ?? [],
+                approvals: approvals,
+                events: feedEvents,
+                now: clock?.now() ?? Date(),
+                timeZone: .current
+            )
+        }
         imageQuality = ImageQualityConfig.load(projector: session.projector).quality
         workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
         lockScreenRunMode = LockScreenRunConfig.load(projector: session.projector).mode
@@ -1735,13 +1784,22 @@ final class AppModel: ObservableObject {
         quotaPlan = QuotaConfig.load(projector: session.projector).plan
         selfProfile = SelfProfileConfig.load(projector: session.projector)
         wakeLoop?.applyLockScreenRunMode(lockScreenRunMode)
-        let rows = (try? session.projector.messages()) ?? []
-        messages = rows
-        feedItems = ToolFeed.items(
-            events: feedEvents, messages: rows, approvals: approvals
-        )
-        turnImageBlobs = ToolFeed.generatedImages(events: feedEvents)
-        if let last = rows.last(where: { $0.role == "assistant" }) {
+
+        // 4) 时间流窗口（消息 + 回合账单 + 卡）
+        rebuildFeedItems()
+        if !newEvents.isEmpty {
+            if firstLoad {
+                turnImageBlobs = ToolFeed.generatedImages(events: feedEvents)
+            } else {
+                for (turn, blobs) in ToolFeed.generatedImages(events: newEvents) {
+                    turnImageBlobs[turn, default: []].append(contentsOf: blobs)
+                }
+            }
+        }
+        if firstLoad || !newEvents.isEmpty {
+            streamRevision &+= 1
+        }
+        if let last = messages.last(where: { $0.role == "assistant" }) {
             lastReply = last.text
             lastReplyTime = TimeText.hhmm(fromISO: last.ts)
         } else {
@@ -1751,11 +1809,92 @@ final class AppModel: ObservableObject {
         /// 设置窗开关也要读到最新 `meta.lookback`（轻量投影查询），但全量折叠事流 / 承诺墙 /
         // 关系页签只在叙事层打开时才算（长对话时每次刷新重读全账本 + build 是纯浪费）。
         lookbackConfig = LookbackConfig.load(projector: session.projector)
-        refreshEval(events: feedEvents)
+        if ledgerChanged || secondLayer != nil {
+            refreshEval(events: feedEvents)
+        }
         if narrativeOpen {
             refreshNarrative(events: feedEvents)
         }
         refreshReconcileSummary()
+    }
+
+    /// 按保留窗口重建时间流（只折窗口内那段事件，成本不随历史线性增长）。
+    private func rebuildFeedItems() {
+        let windowStart = messages.first?.seq ?? 0
+        let windowEvents = eventsForWindow(fromSeq: windowStart)
+        let windowApprovals = windowStart > 0
+            ? approvals.filter { $0.requestedSeq >= windowStart }
+            : approvals
+        let bills = ToolFeed.bills(events: windowEvents)
+        feedBills = Dictionary(bills.map { ($0.turn, $0) }, uniquingKeysWith: { _, latest in latest })
+        let items = ToolFeed.items(
+            events: windowEvents, messages: messages, approvals: windowApprovals, bills: bills
+        )
+        if items != feedItems {
+            feedItems = items
+        }
+    }
+
+    /// 窗口起点之后的事件；若边界切在一个回合中间，把该回合更早的事件一并带上（保证账单完整）。
+    private func eventsForWindow(fromSeq start: Int64) -> [LedgerEvent] {
+        let split = eventsStartIndex(fromSeq: start)
+        guard split > 0 else { return feedEvents }
+        var suffix = Array(feedEvents[split...])
+        let windowTurns = Set(suffix.compactMap(\.turn))
+        guard !windowTurns.isEmpty else { return suffix }
+        var carried: [LedgerEvent] = []
+        var index = split
+        while index > 0, let turn = feedEvents[index - 1].turn, windowTurns.contains(turn) {
+            index -= 1
+            carried.append(feedEvents[index])
+        }
+        if !carried.isEmpty {
+            suffix.insert(contentsOf: carried.reversed(), at: 0)
+        }
+        return suffix
+    }
+
+    /// 升序 `feedEvents` 里首个 `seq >= target` 的下标（二分）。
+    private func eventsStartIndex(fromSeq target: Int64) -> Int {
+        var low = 0
+        var high = feedEvents.count
+        while low < high {
+            let mid = (low + high) / 2
+            if feedEvents[mid].seq < target {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    private func trimMessageWindow() {
+        let limit = max(Self.messagePageSize, messageWindowLimit)
+        guard messages.count > limit else { return }
+        messages.removeFirst(messages.count - limit)
+        hasEarlierMessages = true
+    }
+
+    /// 顶部「加载更早」：从投影按 seq 往前再取一页消息，拼到窗口前（不重读账本）。
+    func loadEarlierMessages() {
+        guard let session, let first = messages.first else { return }
+        guard let older = try? session.projector.messagesBefore(
+            seq: first.seq, limit: Self.messagePageSize
+        ), !older.isEmpty else {
+            hasEarlierMessages = false
+            return
+        }
+        messages.insert(contentsOf: older, at: 0)
+        messageWindowLimit = messages.count
+        hasEarlierMessages = (try? session.projector.hasMessages(before: older[0].seq)) ?? false
+        rebuildFeedItems()
+    }
+
+    /// 某回合的工作账单：优先用窗口内已折好的缓存；窗口外按需从内存账本现折。
+    func bill(forTurn turn: String) -> TurnBill? {
+        if let cached = feedBills[turn] { return cached }
+        return ToolFeed.bill(turn: turn, events: feedEvents.filter { $0.turn == turn })
     }
 
     /// P8.2：工作台任务变化后单独刷新（TaskBoard `onChange`；不重读整份投影）。
@@ -1895,7 +2034,8 @@ final class AppModel: ObservableObject {
         if let tab { settingsTab = tab }
         secondLayer = .settings
         refreshKeyPresence()
-        refreshEval(events: feedEvents)
+        // 第二层打开时把修订板等只在设置 / 叙事层用到的读模型算齐（对话层不付这份成本）
+        refreshFromProjection()
         if settingsTab == .model { requestSettingsFocus() }
         Task { [weak self] in await self?.refreshQuotaIfStale() }
     }

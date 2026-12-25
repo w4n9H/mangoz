@@ -73,7 +73,7 @@ private final class MDCache<Value>: @unchecked Sendable {
 // MARK: - 块级解析（口径同 MangoX `MarkdownParser`）
 
 enum MDParser {
-    private static let cache = MDCache<[MDBlock]>(capacity: 64)
+    private static let cache = MDCache<[MDBlock]>(capacity: 256)
 
     static func parseCached(_ raw: String) -> [MDBlock] {
         if raw.count > 200_000 { return parse(raw) }
@@ -245,7 +245,7 @@ enum MDParser {
 // MARK: - 行内样式
 
 enum MDInline {
-    private static let cache = MDCache<AttributedString>(capacity: 128)
+    private static let cache = MDCache<AttributedString>(capacity: 512)
 
     /// `**粗体**` / `*斜体*` / `` `code` `` / 链接 / 删除线 → AttributedString（行内语法交给系统解析）。
     static func attributed(_ text: String) -> AttributedString {

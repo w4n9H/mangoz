@@ -877,23 +877,66 @@ public final class Projector: @unchecked Sendable {
 
     /// `messages` 全量，按 seq 升序（界面 / 上下文组装只读它，不读账本原文）。
     public func messages() throws -> [ProjectedMessage] {
+        try queryMessages(
+            "SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages ORDER BY seq;", []
+        )
+    }
+
+    /// 增量取消息：`seq > 给定值`（按 seq 升序）。界面刷新只拉新落的消息，不重读全表。
+    public func messages(after seq: Int64) throws -> [ProjectedMessage] {
+        try queryMessages(
+            "SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages WHERE seq > ? ORDER BY seq;",
+            [.int(seq)]
+        )
+    }
+
+    /// 最近 `limit` 条消息（按 seq 升序）。长对话首屏 / 窗口化只取尾部。
+    public func messagesTail(limit: Int) throws -> [ProjectedMessage] {
+        let n = max(1, limit)
+        return try queryMessages("""
+            SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM (
+                SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages
+                ORDER BY seq DESC LIMIT ?
+            ) ORDER BY seq ASC;
+            """, [.int(Int64(n))])
+    }
+
+    /// 比 `seq` 更早的最近 `limit` 条消息（按 seq 升序）。「加载更早」分页用。
+    public func messagesBefore(seq: Int64, limit: Int) throws -> [ProjectedMessage] {
+        let n = max(1, limit)
+        return try queryMessages("""
+            SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM (
+                SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages
+                WHERE seq < ? ORDER BY seq DESC LIMIT ?
+            ) ORDER BY seq ASC;
+            """, [.int(seq), .int(Int64(n))])
+    }
+
+    /// 是否还有比 `seq` 更早的消息（判断「加载更早」按钮是否还在）。
+    public func hasMessages(before seq: Int64) throws -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return try box.rows(
-            "SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages ORDER BY seq;"
-        ).compactMap { row in
-            guard let seq = row[0].intValue, let role = row[2].stringValue else { return nil }
-            return ProjectedMessage(
-                seq: seq,
-                turn: row[1].stringValue,
-                role: role,
-                kind: row[3].stringValue ?? "chat",
-                text: row[4].stringValue ?? "",
-                ts: row[5].stringValue ?? "",
-                ctxHash: row[6].stringValue,
-                blob: Self.parseBlob(row[7].stringValue)
-            )
-        }
+        return try box.scalar("SELECT 1 FROM messages WHERE seq < ? LIMIT 1;", [.int(seq)]).intValue != nil
+    }
+
+    private func queryMessages(_ sql: String, _ binds: [SQLValue]) throws -> [ProjectedMessage] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows(sql, binds).compactMap(Self.parseMessageRow)
+    }
+
+    private static func parseMessageRow(_ row: [SQLValue]) -> ProjectedMessage? {
+        guard let seq = row[0].intValue, let role = row[2].stringValue else { return nil }
+        return ProjectedMessage(
+            seq: seq,
+            turn: row[1].stringValue,
+            role: role,
+            kind: row[3].stringValue ?? "chat",
+            text: row[4].stringValue ?? "",
+            ts: row[5].stringValue ?? "",
+            ctxHash: row[6].stringValue,
+            blob: Self.parseBlob(row[7].stringValue)
+        )
     }
 
     private static func parseBlob(_ text: String?) -> BlobRef? {
