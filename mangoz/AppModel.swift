@@ -231,6 +231,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var imageQuality: ImageQuality = .fast
     /// P3.7：设置窗「工作区」根列表（`meta.workspace`，缺省三目录存在者）
     @Published private(set) var workspaceRoots: [URL] = []
+    /// P8.2：工作台任务（投影 `meta.work.tasks` 排序；工作台窗口 / 退出确认 / 状态条用）
+    @Published private(set) var workTasks: [WorkTask] = []
+    /// P8.3：工作台 UI 用元数据（可用模型 / 并发等配置 / 启动恢复横幅计数）
+    @Published private(set) var workModels: [WorkerModelOption] = []
+    @Published private(set) var workConfig: WorkConfig = .defaults
+    @Published private(set) var workRecoveryCount = 0
     /// 设置层「允许锁屏运行」（`meta.power`，缺省熄屏后保持唤醒；同时控制电源断言）
     @Published private(set) var lockScreenRunMode: LockScreenRunMode = .keepAwake
     /// M 输入条「访问模式」（`meta.access`，缺省普通模式；允许完全访问持久化免确认卡 + 醒来回合放开）
@@ -342,6 +348,8 @@ final class AppModel: ObservableObject {
     private var clock: AppClock?
     private var usageMeter: UsageMeter?
     private var scheduler: WakeScheduler?
+    /// P8.2：工作台任务板（后台队列 / worker 后端）
+    private var workbench: TaskBoard?
     private var wakeLoop: WakeLoop?
     private var booted = false
     private var approvalRefreshTask: Task<Void, Never>?
@@ -367,6 +375,8 @@ final class AppModel: ObservableObject {
     private var forceOnboardingForDebug = false
     /// PanelController 注入：打开 M 面板（设置窗「改关系初始…」用）
     var onOpenMRequested: (() -> Void)?
+    /// PanelController 注入：打开工作台窗口（P8.3；`taskID` 选中任务，`tab` 为 `overview` / `diff`）
+    var onOpenWorkbenchRequested: ((String?, String?) -> Void)?
     /// PanelController 注入：App 自己的模态框 / 系统提示结束、M 可重新接回 key
     var onModalHoldEnded: (() -> Void)?
     /// App 正在弹模态框 / 系统授权提示（选图、导出、麦克风权限 / 钥匙串授权框）的层数。
@@ -402,6 +412,9 @@ final class AppModel: ObservableObject {
 
     /// 启动门没过 / 锁被占时没有 session：退出不走异步 shutdown（P2 §8.6）
     var hasOpenSession: Bool { session != nil }
+
+    /// P8.2 退出确认：当前真正在跑的 worker 数量（排队中不算；同步读，AppDelegate 用）。
+    var runningWorkCount: Int { workbench?.runningCount ?? 0 }
 
     /// 录 / 缓存路径用的数据根（`MANGOZ_HOME` 或 `~/.mangoz`）
     var dataRoot: URL { rootURL ?? AppPaths.defaultRoot }
@@ -501,6 +514,42 @@ final class AppModel: ObservableObject {
                 projector: session.projector, clock: clock, usageMeter: meter
             )
             self.scheduler = scheduler
+            // P8.2：工作台任务板（自家 worker 后端；MANGOZ_WORK_FAKE=1 手测走假后端；启动恢复 running→interrupted）
+            let workBackend: any WorkerBackend
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["MANGOZ_WORK_FAKE"] == "1" {
+                workBackend = FakeWorkerBackend()
+            } else {
+                workBackend = NativeWorkerBackend(
+                client: client,
+                webKeyProvider: { DeepSeekKeychain.readAPIKey() }
+            )
+            }
+            #else
+            workBackend = NativeWorkerBackend(
+                client: client,
+                webKeyProvider: { DeepSeekKeychain.readAPIKey() }
+            )
+            #endif
+            let board = TaskBoard(
+                root: root,
+                writer: session.writer,
+                projector: session.projector,
+                clock: clock,
+                backend: workBackend,
+                wake: scheduler,
+                home: URL(fileURLWithPath: NSHomeDirectory()),
+                onChange: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.refreshWorkTasks()
+                    }
+                }
+            )
+            workbench = board
+            workRecoveryCount = await board.recoverOnStartup()
+            workConfig = await board.currentConfig()
+            workModels = await board.availableModels()
+            refreshWorkTasks()
             // P7.7：连接器状态中心（日历 EventKit / 邮件 QQ IMAP+SMTP；DEBUG 假适配器可替换）
             #if DEBUG
             let connectorFake = ProcessInfo.processInfo.environment["MANGOZ_CONNECTOR_FAKE"] == "1"
@@ -721,7 +770,8 @@ final class AppModel: ObservableObject {
             blobs: blobs,
             wakeScheduler: scheduler,
             connectors: connectorHub,
-            capabilities: capabilities
+            capabilities: capabilities,
+            workbench: workbench
         )
         return AgentRuntime(
             root: session.root,
@@ -1027,6 +1077,8 @@ final class AppModel: ObservableObject {
                     } else if kind == "brief" {
                         proactive += 1
                         brief += 1
+                    } else if kind == "weekly" || kind == "work" {
+                        proactive += 1
                     }
                 } else if event.type == .approval {
                     let payload = ApprovalPayload(json: event.payload)
@@ -1053,6 +1105,10 @@ final class AppModel: ObservableObject {
 
     /// 正常退出：停定时器、追加 system(stop)、关库、放锁。
     func shutdown() async {
+        // P8.2：退出前取消仍在跑的 worker 并全部写 `interrupted`（queued 保持 queued 不自动起）
+        if let workbench {
+            _ = await workbench.cancelAllForQuit()
+        }
         await wakeLoop?.stop()
         wakeLoop = nil
         scheduler = nil
@@ -1068,6 +1124,11 @@ final class AppModel: ObservableObject {
         guard let session else { return }
         self.session = nil
         runtime = nil
+        workbench = nil
+        workTasks = []
+        workModels = []
+        workConfig = .defaults
+        workRecoveryCount = 0
         do {
             _ = try await session.shutdown()
         } catch {
@@ -1489,6 +1550,7 @@ final class AppModel: ObservableObject {
 
     func refreshFromProjection() {
         guard let session else { return }
+        workTasks = (try? session.projector.workState().sortedTasks) ?? []
         routes = ModelRoutes.load(projector: session.projector)
         approvals = (try? session.projector.approvals()) ?? []
         feedEvents = (try? session.reader.readAll()) ?? []
@@ -1521,7 +1583,7 @@ final class AppModel: ObservableObject {
             lastReply = nil
             lastReplyTime = nil
         }
-        // 设置窗开关也要读到最新 `meta.lookback`（轻量投影查询），但全量折叠事流 / 承诺墙 /
+        /// 设置窗开关也要读到最新 `meta.lookback`（轻量投影查询），但全量折叠事流 / 承诺墙 /
         // 关系页签只在叙事层打开时才算（长对话时每次刷新重读全账本 + build 是纯浪费）。
         lookbackConfig = LookbackConfig.load(projector: session.projector)
         refreshEval(events: feedEvents)
@@ -1529,6 +1591,108 @@ final class AppModel: ObservableObject {
             refreshNarrative(events: feedEvents)
         }
         refreshReconcileSummary()
+    }
+
+    /// P8.2：工作台任务变化后单独刷新（TaskBoard `onChange`；不重读整份投影）。
+    private func refreshWorkTasks() {
+        guard let session else { return }
+        workTasks = (try? session.projector.workState().sortedTasks) ?? []
+    }
+
+    // MARK: - P8.3 工作台窗口（数据与动作）
+
+    func openWorkbench(taskID: String? = nil, tab: String? = nil) {
+        onOpenWorkbenchRequested?(taskID, tab)
+    }
+
+    /// 重读工作台元数据（可用模型来自当前已配置 key；配置为 `meta.work.config`）。
+    func refreshWorkMeta() async {
+        guard let workbench else { return }
+        workModels = await workbench.availableModels()
+        workConfig = await workbench.currentConfig()
+    }
+
+    func workSandboxReport() async -> WorkTools.SandboxReport {
+        guard let workbench else {
+            return WorkTools.SandboxReport(available: false, reason: "工作台还没就绪", sandboxed: true)
+        }
+        return await workbench.sandboxReport()
+    }
+
+    func workDelegate(
+        title: String, prompt: String, repo: URL, modelID: String? = nil
+    ) async -> Result<WorkTask, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        let result = await workbench.delegate(title: title, prompt: prompt, repo: repo, modelID: modelID)
+        refreshWorkTasks()
+        await refreshWorkMeta()
+        return result
+    }
+
+    func workStop(taskID: String) async -> Result<WorkTask, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        let result = await workbench.stop(taskID: taskID)
+        refreshWorkTasks()
+        return result
+    }
+
+    func workContinue(taskID: String, instruction: String? = nil) async -> Result<WorkTask, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        let result = await workbench.continueTask(taskID: taskID, instruction: instruction)
+        refreshWorkTasks()
+        return result
+    }
+
+    func workArchive(taskID: String) async -> Result<WorkTask, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        let result = await workbench.archive(taskID: taskID)
+        refreshWorkTasks()
+        return result
+    }
+
+    func workDiffSummary(taskID: String) async -> Result<DiffSummary, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        return await workbench.diffSummary(taskID: taskID)
+    }
+
+    /// 工作台直接合并（人在窗口里点的动作，不再走审批卡；git --no-ff + 账本 `merged` 事件留痕，不 push）。
+    func workMerge(taskID: String) async -> Result<String, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        let result = await workbench.merge(taskID: taskID)
+        refreshWorkTasks()
+        return result
+    }
+
+    /// 工作台「合并全部」：逐条合并当前所有待确认任务（不 push）；冲突 / 失败的单条保持待确认。
+    func workMergeAllReviewable() async -> Result<TaskBoard.BatchMergeOutcome, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        let outcome = await workbench.mergeAllNeedsReview()
+        refreshWorkTasks()
+        return .success(outcome)
+    }
+
+    /// 工作台直接丢弃（窗口内二次确认后调用；删 worktree 与分支，账本 `discarded` 事件留痕）。
+    func workDiscard(taskID: String) async -> Result<WorkTask, WorkBoardError> {
+        guard let workbench else { return .failure(.argsInvalid("工作台还没就绪")) }
+        let result = await workbench.discard(taskID: taskID)
+        refreshWorkTasks()
+        return result
+    }
+
+    /// 重启横幅「全部接上」：interrupted 走 `work_continue`、queued 恢复排队；返回处理数。
+    @discardableResult
+    func workResumeAll() async -> Int {
+        guard let workbench else { return 0 }
+        let count = await workbench.resumeAll()
+        workRecoveryCount = 0
+        refreshWorkTasks()
+        await refreshWorkMeta()
+        return count
+    }
+
+    /// 重启横幅「逐个处理」/ 用户开始处理：收掉横幅（不影响任务状态）。
+    func clearWorkRecovery() {
+        workRecoveryCount = 0
     }
 
     // MARK: - 叙事层（P5.7）

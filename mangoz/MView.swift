@@ -30,6 +30,8 @@ struct MView: View {
     @State private var answeringAskID: String?
     /// 自动跟底的合并器：审批卡 / 回合结束会连着改多处状态，合并成一次「不带动画」的滚底
     @State private var bottomScroll = BottomScrollCoalescer()
+    /// P8.3：workBar 悬停加深
+    @State private var workBarHovered = false
 
     private static let maxBubbleWidth: CGFloat = ZLayout.mBubbleMaxWidth
 
@@ -103,6 +105,8 @@ struct MView: View {
                     VStack(spacing: 0) {
                         stream
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // P8.3：固定状态条在消息滚动区之外、输入框正上方（不随对话滚动、不重复出现）
+                        workBar
                         composer
                     }
                     .opacity(model.secondLayer == nil ? 1 : 0)
@@ -241,6 +245,15 @@ struct MView: View {
                     help: "设置",
                     action: {
                         model.toggleSettings()
+                    }
+                )
+                ToolButton(
+                    icon: .workbench,
+                    active: false,
+                    enabled: true,
+                    help: "工作台（后台任务队列）",
+                    action: {
+                        model.openWorkbench()
                     }
                 )
                 ToolButton(
@@ -619,6 +632,97 @@ struct MView: View {
             .help("账本第 \(message.seq) 行")
     }
 
+    // MARK: - 工作台固定状态条（P8.3）
+
+    /// P8.3：M 面板输入框上方固定状态条（`docs/P8-workbench-design.md` §9.2）。
+    /// 只要存在非终态任务（running / queued / needs_review / paused / failed / interrupted）就常驻；
+    /// 全部结束 / 归档后整条隐藏不占位。状态点取最高优先级：待确认（琥珀，不脉冲）> 在跑（绿，脉冲）
+    /// > 失败（玫红）> 已暂停 / 已中断 / 排队（灰蓝）；文字随 tone 变色。整条可点 → 打开工作台。
+    private var workBar: some View {
+        let active = model.workTasks.filter { !$0.status.isTerminal }
+        let review = active.filter { $0.status == .needsReview }.count
+        let running = active.filter { $0.status == .running }.count
+        let queued = active.filter { $0.status == .queued }.count
+        let failed = active.filter { $0.status == .failed }.count
+        let paused = active.filter { $0.status == .paused }.count
+        let interrupted = active.filter { $0.status == .interrupted }.count
+        let tone: Color
+        let pulses: Bool
+        if review > 0 {
+            tone = ZTheme.amber
+            pulses = false
+        } else if running > 0 {
+            tone = ZTheme.green
+            pulses = true
+        } else if failed > 0 {
+            tone = ZTheme.rose
+            pulses = false
+        } else {
+            tone = Color(hex: 0x4B5B6B)
+            pulses = false
+        }
+        let segments: [(label: String, count: Int)] = [
+            ("个待确认", review), ("个在跑", running), ("个排队", queued),
+            ("个失败", failed), ("个已暂停", paused), ("个已中断", interrupted),
+        ].filter { $0.count > 0 }
+        let summary = segments.prefix(4)
+            .map { "\($0.count) \($0.label)" }
+            .joined(separator: " · ")
+        return Group {
+            if active.isEmpty {
+                EmptyView()
+            } else {
+                Button {
+                    model.openWorkbench()
+                } label: {
+                    HStack(spacing: 5) {
+                        if pulses {
+                            PulseDot(color: tone)
+                        } else {
+                            Circle()
+                                .fill(tone)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text("工作台")
+                            .font(ZTheme.sans(10.5, .semibold))
+                            .foregroundStyle(tone)
+                        ForEach(Array(segments.prefix(4).enumerated()), id: \.offset) { index, seg in
+                            if index > 0 {
+                                Text("·")
+                                    .font(ZTheme.mono(9))
+                                    .foregroundStyle(ZTheme.muted.opacity(0.7))
+                            }
+                            Text("\(seg.count) \(seg.label)")
+                                .font(ZTheme.mono(9.5))
+                                .foregroundStyle(tone.opacity(0.88))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text("打开工作台 →")
+                            .font(ZTheme.sans(10, .semibold))
+                            .foregroundStyle(ZTheme.green)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(workBarHovered ? Color(hex: 0xF4EFE3) : Color(hex: 0xFBF9F3))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { workBarHovered = $0 }
+                .overlay(alignment: .top) {
+                    Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+                }
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+                }
+                .help("打开工作台：\(summary)")
+                .accessibilityLabel("工作台，\(summary)，打开工作台")
+            }
+        }
+    }
+
     // MARK: - 审批与问询卡（P3.7）
 
     private static let cardTagColor = Color(hex: 0x8B521F)
@@ -743,6 +847,18 @@ struct MView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// P8.3：合并 / 丢弃审批卡对应的 `task_id`（卡标题里带 `wt_xxxx`）；其他审批卡返回 nil。
+    private static func workApprovalTaskID(_ card: ToolFeedCard) -> String? {
+        let tool = card.approval.tool
+        guard tool == WorkTools.mergeName || tool == WorkTools.discardName else { return nil }
+        let trimming = CharacterSet(charactersIn: "：:，,。.？?！!")
+        for raw in card.approval.preview.title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }) {
+            let token = String(raw).trimmingCharacters(in: trimming)
+            if token.hasPrefix("wt_") { return token }
+        }
+        return nil
+    }
+
     private func pendingApprovalCard(_ card: ToolFeedCard) -> some View {
         let preview = card.approval.preview
         let collapsed = collapsedCards.contains(card.id)
@@ -751,6 +867,21 @@ struct MView: View {
                 HStack(spacing: 6) {
                     cardTag(card.requestedAt.isEmpty ? "等你确认" : "等你确认 · \(card.requestedAt)")
                     Spacer(minLength: 0)
+                    if !collapsed, let taskID = Self.workApprovalTaskID(card) {
+                        Button {
+                            model.openWorkbench(taskID: taskID, tab: "diff")
+                        } label: {
+                            Text("看 diff")
+                                .font(ZTheme.sans(10, .semibold))
+                                .foregroundStyle(ZTheme.green)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("到工作台看 \(taskID) 的改动")
+                        .accessibilityLabel("看 diff：\(taskID)")
+                    }
                 }
                 Text(preview.title)
                     .font(ZTheme.sans(12.8, .semibold))
@@ -1688,7 +1819,7 @@ private struct ToolButton: View {
     }
 }
 
-private struct PulseDot: View {
+struct PulseDot: View {
     let color: Color
 
     var body: some View {

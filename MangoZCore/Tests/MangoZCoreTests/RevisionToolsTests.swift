@@ -843,7 +843,7 @@ final class RevisionToolsTests: XCTestCase {
         let result = try await runtime.send("以后回我短一点")
         XCTAssertEqual(result.reply, "好。")
         let firstRequest = try XCTUnwrap(model.requests.first)
-        XCTAssertEqual(firstRequest.tools.count, 21, "用户回合：常驻 13 + 按需 8（连接器 2 + 修订 6，无 DeepSeek key）")
+        XCTAssertEqual(firstRequest.tools.count, 28, "用户回合：常驻 13 + 按需 15（连接器 2 + 修订 6 + 工作台 7，无 DeepSeek key）")
         let toolNames = firstRequest.tools.compactMap {
             $0.objectValue?["function"]?.objectValue?["name"]?.stringValue
         }

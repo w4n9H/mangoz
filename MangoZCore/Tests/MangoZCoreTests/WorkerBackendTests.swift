@@ -80,6 +80,8 @@ final class WorkerBackendTests: XCTestCase {
         XCTAssertEqual(WorkerModelCatalog.defaultModelID, "deepseek-flash")
         let flash = WorkerModelCatalog.option(forID: "deepseek-flash")
         XCTAssertEqual(flash?.displayName, "DeepSeek-Flash")
+        XCTAssertEqual(WorkerModelCatalog.option(forID: "minimax-m3.1-flash")?.displayName, "MiniMax-M3.1-Flash")
+        XCTAssertEqual(WorkerModelCatalog.option(forID: "minimax-m4")?.displayName, "MiniMax-M4")
         XCTAssertEqual(flash?.requestID, "DeepSeek-Flash")
         XCTAssertEqual(flash?.badge, "Flash")
         XCTAssertEqual(flash?.thinking, ModelCatalog.deepSeekFlash.defaultThinking)
@@ -287,5 +289,30 @@ final class WorkerBackendTests: XCTestCase {
         let outcome = await task.value
         XCTAssertEqual(outcome, .cancelled)
         XCTAssertLessThan(Date().timeIntervalSince(start), 3.0)
+    }
+
+    // MARK: - 联网工具注入（P8.3+）
+
+    func testWebToolsOfferedOnlyWhenDeepSeekKeyPresent() async throws {
+        let client = BackendMockClient { _ in ModelResponse(text: "ok", finishReason: "stop") }
+        let withWeb = NativeWorkerBackend(
+            client: client, keyAvailable: { true }, webKeyProvider: { "sk-ds" },
+            probe: { SandboxStatus(available: true) }, allowNoSandbox: true
+        )
+        let withOutcome = await withWeb.run(makeSpec(taskID: "wt_web")) { _ in }
+        XCTAssertEqual(withOutcome, .finished(note: "ok"))
+        let withRequest = try XCTUnwrap(client.requests.last)
+        XCTAssertEqual(withRequest.tools.count, 8)
+        XCTAssertTrue(withRequest.messages[0].content.contains("web_search / web_fetch"), withRequest.messages[0].content)
+
+        let noWeb = NativeWorkerBackend(
+            client: client, keyAvailable: { true }, webKeyProvider: { nil },
+            probe: { SandboxStatus(available: true) }, allowNoSandbox: true
+        )
+        let noOutcome = await noWeb.run(makeSpec(taskID: "wt_noweb")) { _ in }
+        XCTAssertEqual(noOutcome, .finished(note: "ok"))
+        let noRequest = try XCTUnwrap(client.requests.last)
+        XCTAssertEqual(noRequest.tools.count, 6)
+        XCTAssertEqual(noRequest.messages[0].content, WorkPrompt.systemPrompt(role: "general"))
     }
 }

@@ -124,6 +124,58 @@ public struct WorktreeManager: Sendable {
         return url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
+    /// 装上 `mangoz-push-guard` pre-push hook（P8 §6）：若已有用户自己的 pre-push hook（不含标记）不覆盖、返回 false；
+    /// 已装过 / 新装成功返回 true。失败不抛（返回 false，不影响建任务）。
+    ///
+    /// hook 在 `MANGOZ_ALLOW_PUSH != "1"` 时拒绝 push（第二层保险；第一层是沙箱写白名单 + 不传 push 权限）。
+    public func installPushGuard() -> Bool {
+        guard let gitDir = try? gitCommonDir() else { return false }
+        let hooks = gitDir.appending(path: "hooks", directoryHint: .isDirectory)
+        let hook = hooks.appending(path: "pre-push")
+        let fm = FileManager.default
+        if fm.fileExists(atPath: hook.path) {
+            let existing = (try? String(contentsOf: hook, encoding: .utf8)) ?? ""
+            guard existing.contains(Self.pushGuardMarker) else { return false }
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+            return true
+        }
+        let script = """
+        #!/bin/sh
+        # \(Self.pushGuardMarker)（P8 §6：工作台 worker 不自动 push）
+        if [ "$MANGOZ_ALLOW_PUSH" != "1" ]; then
+          echo "mangoz-push-guard: 禁止 push（未设置 MANGOZ_ALLOW_PUSH=1）" >&2
+          exit 1
+        fi
+        exit 0
+
+        """
+        do {
+            try fm.createDirectory(at: hooks, withIntermediateDirectories: true)
+            try script.write(to: hook, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public static let pushGuardMarker = "mangoz-push-guard"
+
+    /// git 短暂锁冲突（同仓库并发 git 操作：`index.lock` / `Unable to create … lock` / `another git process`）。
+    public static func isGitLockConflict(_ error: Error) -> Bool {
+        guard case WorktreeError.gitFailed(let message) = error else { return false }
+        return isGitLockMessage(message)
+    }
+
+    public static func isGitLockMessage(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("index.lock")
+            || lower.contains("unable to create")
+            || lower.contains("another git process")
+            || lower.contains("could not lock")
+            || lower.contains("file exists") && lower.contains(".lock")
+    }
+
     // MARK: - 建 / 删
 
     /// 建一个任务 worktree（分支 `mangoz/<task_id>`，基线默认当前 HEAD）；返回 worktree 路径。

@@ -336,7 +336,10 @@ private func makeWorkTaskID(state: WorkState, manager: WorktreeManager) -> Strin
 
 private func makeWorkBackend(fake: Bool) -> any WorkerBackend {
     if fake { return FakeWorkerBackend() }
-    return NativeWorkerBackend(client: MiniMaxClient(apiKeyProvider: { MiniMaxKeychain.readAPIKey() }))
+    return NativeWorkerBackend(
+        client: MiniMaxClient(apiKeyProvider: { MiniMaxKeychain.readAPIKey() }),
+        webKeyProvider: { DeepSeekKeychain.readAPIKey() }
+    )
 }
 
 /// 执行中的 workspace（只用于写子命令：已抢到实例锁且投影已追平）。

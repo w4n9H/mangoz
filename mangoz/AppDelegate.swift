@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private var shutdownStarted = false
+    /// P8.2 退出确认（Q9）：本次退出流程里用户已确认「立即中断并退出」；调试钩子不绕过确认。
+    private var quitConfirmedWork = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -121,6 +123,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.panels?.openSettings(tab: tab)
             }
         }
+        #if DEBUG
+        // P8.3：`MANGOZ_WORKBENCH=1` 启动直开工作台；`MANGOZ_OPEN_TASK=wt_xxxx` 自动选中；
+        // `MANGOZ_WORKBENCH_TAB=overview|diff` 落页签。
+        if env["MANGOZ_WORKBENCH"] == "1" {
+            let taskID = env["MANGOZ_OPEN_TASK"]
+            let tab = env["MANGOZ_WORKBENCH_TAB"]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.panels?.openWorkbench(taskID: taskID, tab: tab)
+            }
+        }
+        #endif
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
@@ -211,6 +224,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if shutdownStarted || !model.hasOpenSession { return .terminateNow }
+        // P8.2（Q9）：还有 worker 在跑 → 先弹确认框；选「取消」留在前台继续跑，选「立即中断并退出」才取消并退出。
+        // 仅 queued / 无运行中任务不弹框（queued 重启后也不自动起）。
+        let running = model.runningWorkCount
+        if running > 0, !quitConfirmedWork {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "还有 \(running) 个任务正在运行"
+            alert.informativeText = "退出会立即中断这些任务，已改的文件和 worktree 会保留，下次打开可以接上。"
+            alert.addButton(withTitle: "取消")
+            let quitButton = alert.addButton(withTitle: "立即中断并退出")
+            quitButton.hasDestructiveAction = true
+            guard alert.runModal() != .alertFirstButtonReturn else {
+                return .terminateCancel
+            }
+            quitConfirmedWork = true
+        }
         shutdownStarted = true
         Task { @MainActor in
             await model.shutdown()

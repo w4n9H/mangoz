@@ -314,6 +314,43 @@ final class WorktreeManagerTests: XCTestCase {
         XCTAssertEqual(try runGit(["status", "--porcelain"], in: repo).out, "", "主工作区无冲突残留")
     }
 
+    // MARK: - 防 push hook 与锁冲突识别
+
+    func testInstallPushGuardCreatesExecutableHookAndIsIdempotent() throws {
+        XCTAssertTrue(manager.installPushGuard())
+        let hook = repo.appending(path: ".git/hooks/pre-push")
+        let script = try read(hook)
+        XCTAssertTrue(script.contains(WorktreeManager.pushGuardMarker))
+        XCTAssertTrue(script.contains("MANGOZ_ALLOW_PUSH"))
+        let attrs = try fm.attributesOfItem(atPath: hook.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        XCTAssertEqual(perms & 0o111, 0o111, "hook 必须可执行")
+        XCTAssertTrue(manager.installPushGuard(), "已装过再调幂等返回 true")
+        XCTAssertEqual(try read(hook), script)
+    }
+
+    func testInstallPushGuardDoesNotOverwriteUserHook() throws {
+        let hook = repo.appending(path: ".git/hooks/pre-push")
+        try write("#!/bin/sh\necho user-hook\n", to: hook)
+        XCTAssertFalse(manager.installPushGuard(), "已有用户 hook 不覆盖、返回 false")
+        XCTAssertEqual(try read(hook), "#!/bin/sh\necho user-hook\n")
+    }
+
+    func testGitLockMessageDetection() {
+        XCTAssertTrue(WorktreeManager.isGitLockMessage("fatal: Unable to create '/tmp/repo/.git/index.lock': File exists."))
+        XCTAssertTrue(WorktreeManager.isGitLockMessage(
+            "fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process seems to be running"
+        ))
+        XCTAssertTrue(WorktreeManager.isGitLockMessage("error: could not lock config file"))
+        XCTAssertFalse(WorktreeManager.isGitLockMessage("fatal: not a git repository"))
+        XCTAssertFalse(WorktreeManager.isGitLockMessage("fatal: pathspec 'x' did not match"))
+        XCTAssertTrue(WorktreeManager.isGitLockConflict(
+            WorktreeError.gitFailed("fatal: Unable to create '/x/index.lock': File exists.")
+        ))
+        XCTAssertFalse(WorktreeManager.isGitLockConflict(WorktreeError.gitFailed("fatal: bad revision")))
+        XCTAssertFalse(WorktreeManager.isGitLockConflict(WorktreeError.mergeConflict(["a.txt"])))
+    }
+
     func testMergeConflictWithMainAdvancedIndependently() throws {
         _ = try manager.add(taskID: "wt_9999")
         let worktree = manager.worktreePath(taskID: "wt_9999")

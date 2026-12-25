@@ -98,6 +98,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private let connectors: ConnectorHub?
     /// P7.4：能力档（工具箱 / 连接器读写的能力开关；缺省 `.steady`）
     private let capabilities: CapabilityProfile
+    /// P8.2：工作台任务板（nil = 未接入：`work_*` 工具返回 `workbench_not_connected`）
+    private let workbench: TaskBoard?
 
     public init(
         writer: LedgerWriter,
@@ -119,7 +121,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         blobs: BlobStore? = nil,
         wakeScheduler: (any WakeScheduling)? = nil,
         connectors: ConnectorHub? = nil,
-        capabilities: CapabilityProfile = .steady
+        capabilities: CapabilityProfile = .steady,
+        workbench: TaskBoard? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -145,6 +148,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         self.wakeScheduler = wakeScheduler
         self.connectors = connectors
         self.capabilities = capabilities
+        self.workbench = workbench
     }
 
     // MARK: - 只读批判定（P3.4 loop）
@@ -237,7 +241,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 // 也不查 24h 拒绝记忆；参数校验、PathGate 硬边界、冻结门、计费记录照旧。
                 // `wake_schedule` 单独走自己的预算路径（未超限照常消费；超限时在 performWakeSchedule 内按已批准直接受理）。
                 let fullAccess = allowsFullAccess()
+                // Q4：完全访问下 `work_merge` / `work_discard` 仍出升级审批卡（合并与删除必须人工点）
                 let autoApproved = fullAccess && tool != "wake_schedule"
+                    && tool != WorkTools.mergeName && tool != WorkTools.discardName
                 let performed = try await perform(
                     tool: tool, spec: spec, args: arguments, effect: plan.effect,
                     plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key,
@@ -595,6 +601,28 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args, callID: callID, callSeq: callSeq,
                 approved: approved, approvalID: approvalID,
                 approvalStage: approvalStage, approvalIdem: approvalIdem
+            )
+        case WorkTools.delegateName:
+            return await performWorkDelegate(args)
+        case WorkTools.statusName:
+            return await performWorkStatus(args)
+        case WorkTools.continueName:
+            return await performWorkContinue(args)
+        case WorkTools.stopName:
+            return await performWorkStop(args)
+        case WorkTools.diffName:
+            return await performWorkDiff(args)
+        case WorkTools.mergeName:
+            return await performWorkMerge(
+                args, callID: callID, callSeq: callSeq,
+                approved: approved, approvalID: approvalID,
+                approvalIdem: approvalIdem
+            )
+        case WorkTools.discardName:
+            return await performWorkDiscard(
+                args, callID: callID, callSeq: callSeq,
+                approved: approved, approvalID: approvalID,
+                approvalIdem: approvalIdem
             )
         default:
             return ToolOutcome(status: .error, errorKind: .toolFailed, message: "工具 \(tool) 还没接入")
@@ -955,6 +983,368 @@ public final class ToolExecutor: ToolRunning, Sendable {
             meta: .object(meta),
             untrustedSource: "connector:\(connector):\(tool)"
         )
+    }
+
+    // MARK: - P8.2 工作台工具（7 个 work_*）
+
+    private func workOutcome(_ error: WorkBoardError) -> ToolOutcome {
+        switch error {
+        case .argsInvalid(let message), .notFound(let message), .stateConflict(let message):
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: message)
+        case .sandboxUnavailable(let message):
+            return ToolOutcome(status: .error, errorKind: .toolFailed, message: "sandbox_unavailable：\(message)")
+        case .modelUnavailable(let message):
+            return ToolOutcome(status: .error, errorKind: .toolFailed, message: "model_unavailable：\(message)")
+        case .worktreeFailed(let message):
+            return ToolOutcome(status: .error, errorKind: .toolFailed, message: "worktree_failed：\(message)")
+        case .mergeConflict(let files):
+            let list = files.joined(separator: ", ")
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "merge_conflict：合并有冲突，未执行（主分支未动；任务保持待确认）：\(list)",
+                meta: .object(["error_code": .string("merge_conflict"), "conflicts": .array(files.map { .string($0) })])
+            )
+        }
+    }
+
+    private func workbenchMissingOutcome() -> ToolOutcome {
+        ToolOutcome(status: .error, errorKind: .toolFailed, message: "工作台还没接入，work_* 工具不可用")
+    }
+
+    private func nonEmptyArg(_ args: JSONValue, _ key: String) -> String? {
+        let value = args.string(key).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    private func performWorkDelegate(_ args: JSONValue) async -> ToolOutcome {
+        guard let board = workbench else { return workbenchMissingOutcome() }
+        guard let title = nonEmptyArg(args, "title") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少任务标题（title）")
+        }
+        guard let prompt = nonEmptyArg(args, "prompt") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少任务单（prompt）")
+        }
+        guard let repoText = nonEmptyArg(args, "repo") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少仓库路径（repo）")
+        }
+        let repoURL: URL
+        switch gate.check(repoText, mode: .read) {
+        case .inRoot(let real):
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: real.path, isDirectory: &isDir), isDir.boolValue else {
+                return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "仓库目录不存在：\(real.path)")
+            }
+            repoURL = real
+        case .denied(let denial):
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "repo 必须在工作区授权根内：\(denial.message)"
+            )
+        case .needsApproval:
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "repo 必须在工作区授权根内，不在根外偷偷建任务：\(repoText)"
+            )
+        }
+        let modelArg = nonEmptyArg(args, "model")
+        if let modelArg, WorkerModelCatalog.option(forID: modelArg) == nil {
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "未知 worker 模型：\(modelArg)（可选：\(WorkerModelCatalog.all.map(\.id).joined(separator: " / "))）"
+            )
+        }
+        let result = await board.delegate(
+            title: title, prompt: prompt, repo: repoURL, modelID: modelArg
+        )
+        switch result {
+        case .failure(let error):
+            return workOutcome(error)
+        case .success(let task):
+            let budget = await board.currentConfig()
+            let content = """
+            已派给工作台：\(task.taskID)（\(task.title)）
+            模型：\(WorkTools.modelLabel(task.model))（\(task.model)） · 仓库：\(task.repo) · 分支：\(task.branch)
+            worktree：\(task.worktree)
+            当前状态：\(task.status.displayName)（后台异步跑；完成 / 失败会另出提醒，不占本回合）
+            \(WorkTools.budgetLine(budget))
+            """
+            return ToolOutcome(
+                status: .ok, content: content, summary: "已派活 \(task.taskID)",
+                meta: .object([
+                    "task_id": .string(task.taskID),
+                    "status": .string(task.status.rawValue),
+                    "model": .string(task.model),
+                    "branch": .string(task.branch),
+                    "worktree": .string(task.worktree),
+                ])
+            )
+        }
+    }
+
+    private func workTaskText(_ task: WorkTask, includePrompt: Bool) -> String {
+        var lines: [String] = []
+        lines.append("任务 \(task.taskID)：\(task.title)")
+        lines.append("状态：\(task.status.displayName)（最近动作：\(task.lastAction ?? "-")）")
+        lines.append("模型：\(WorkTools.modelLabel(task.model))（\(task.model)） · 角色：\(task.role)")
+        lines.append("仓库：\(task.repo) · 分支：\(task.branch) · 基线：\(String(task.baseline.prefix(12)))")
+        lines.append("worktree：\(task.worktree)")
+        lines.append("耗时：\(task.durationSeconds) 秒 · 改动文件：\(task.filesChanged)")
+        if let error = task.errorCode, !error.isEmpty {
+            lines.append("错误：\(error)（\(WorkTools.errorLabel(error))）")
+        }
+        if let last = task.lastResult, !last.isEmpty {
+            lines.append("上次结果：\(last)")
+        }
+        if includePrompt {
+            lines.append("任务单：\(task.prompt)")
+            if !task.instructions.isEmpty {
+                lines.append("返工 / 继续指令：")
+                for (index, instruction) in task.instructions.enumerated() {
+                    lines.append("  \(index + 1). \(instruction)")
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func performWorkStatus(_ args: JSONValue) async -> ToolOutcome {
+        if let taskID = nonEmptyArg(args, "task_id") {
+            guard let task = try? projector.workTask(id: taskID) else {
+                return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "找不到任务：\(taskID)")
+            }
+            return ToolOutcome(
+                status: .ok, content: workTaskText(task, includePrompt: true),
+                summary: "\(task.taskID) · \(task.status.displayName)",
+                meta: .object(["task": task.json])
+            )
+        }
+        guard let board = workbench else { return workbenchMissingOutcome() }
+        let state = (try? projector.workState()) ?? .empty
+        let routes = ModelRoutes.load(projector: projector)
+        let selection = WorkerModelCatalog.defaultSelection(from: routes)
+        let models = await board.availableModels()
+        let sandbox = await board.sandboxReport()
+        var lines: [String] = []
+        lines.append("工作台配置：并发 \(state.config.concurrency) · 总超时 \(state.config.timeoutMin) min · 最大步数 \(state.config.maxSteps) · token 上限 \(WorkConfig.tokenLimit)")
+        if models.isEmpty {
+            lines.append("可用 worker 模型：无（还没配置模型 key；模型不可用会拒绝派活）")
+        } else {
+            let list = models.map { option -> String in
+                let mark = option.id == selection.modelID ? "（默认）" : ""
+                return "\(option.id)（\(option.displayName)，思考 \(option.thinking.rawValue)\(mark)）"
+            }.joined(separator: "、")
+            lines.append("可用 worker 模型：\(list)")
+        }
+        lines.append("沙箱：\(sandbox.summary)")
+        if state.tasks.isEmpty {
+            lines.append("任务：当前没有任务")
+        } else {
+            lines.append("任务（\(state.tasks.count)）：")
+            for task in state.sortedTasks {
+                lines.append(contentsOf: workTaskText(task, includePrompt: false).split(separator: "\n").map { "  " + $0 })
+            }
+        }
+        var meta: [String: JSONValue] = [
+            "config": state.config.json,
+            "default_model": .string(selection.modelID),
+            "models": .array(models.map(\.json)),
+            "sandbox": .object([
+                "available": .bool(sandbox.available),
+                "sandboxed": .bool(sandbox.sandboxed),
+                "summary": .string(sandbox.summary),
+            ]),
+            "tasks": .array(state.sortedTasks.map(\.json)),
+        ]
+        if let reason = sandbox.reason { meta["sandbox_reason"] = .string(reason) }
+        return ToolOutcome(
+            status: .ok, content: lines.joined(separator: "\n"),
+            summary: "工作台：\(state.tasks.count) 个任务" + (models.isEmpty ? " · 无可用模型" : ""),
+            meta: .object(meta)
+        )
+    }
+
+    private func performWorkContinue(_ args: JSONValue) async -> ToolOutcome {
+        guard let board = workbench else { return workbenchMissingOutcome() }
+        guard let taskID = nonEmptyArg(args, "task_id") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少任务 id（task_id）")
+        }
+        let instruction = nonEmptyArg(args, "instruction")
+        switch await board.continueTask(taskID: taskID, instruction: instruction) {
+        case .failure(let error):
+            return workOutcome(error)
+        case .success(let task):
+            return ToolOutcome(
+                status: .ok,
+                content: "已继续（新会话 · 已附现状摘要）：\(task.taskID) · 状态：\(task.status.displayName)",
+                summary: "已继续 \(task.taskID)",
+                meta: .object(["task_id": .string(task.taskID), "status": .string(task.status.rawValue)])
+            )
+        }
+    }
+
+    private func performWorkStop(_ args: JSONValue) async -> ToolOutcome {
+        guard let board = workbench else { return workbenchMissingOutcome() }
+        guard let taskID = nonEmptyArg(args, "task_id") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少任务 id（task_id）")
+        }
+        switch await board.stop(taskID: taskID) {
+        case .failure(let error):
+            return workOutcome(error)
+        case .success(let task):
+            return ToolOutcome(
+                status: .ok,
+                content: "已停止：\(task.taskID)（状态：\(task.status.displayName)；worktree 与改动保留）",
+                summary: "已停止 \(task.taskID)",
+                meta: .object(["task_id": .string(task.taskID), "status": .string(task.status.rawValue)])
+            )
+        }
+    }
+
+    private func performWorkDiff(_ args: JSONValue) async -> ToolOutcome {
+        guard let board = workbench else { return workbenchMissingOutcome() }
+        guard let taskID = nonEmptyArg(args, "task_id") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少任务 id（task_id）")
+        }
+        switch await board.diffSummary(taskID: taskID) {
+        case .failure(let error):
+            return workOutcome(error)
+        case .success(let summary):
+            return ToolOutcome(
+                status: .ok, content: summary.render(maxChars: 6_000),
+                summary: "\(taskID) diff：\(summary.chineseStatLine)",
+                meta: .object([
+                    "task_id": .string(taskID),
+                    "files_changed": .int(Int64(summary.filesChanged)),
+                    "add": .int(Int64(summary.additions)),
+                    "del": .int(Int64(summary.deletions)),
+                    "files": .array(summary.changedPaths.map { .string($0) }),
+                ]),
+                untrustedSource: "worker:\(taskID)"
+            )
+        }
+    }
+
+    private func performWorkMerge(
+        _ args: JSONValue,
+        callID: String,
+        callSeq: Int64,
+        approved: Bool,
+        approvalID: String?,
+        approvalIdem: String?
+    ) async -> ToolOutcome {
+        guard let board = workbench else { return workbenchMissingOutcome() }
+        guard let taskID = nonEmptyArg(args, "task_id") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少任务 id（task_id）")
+        }
+        guard let task = try? projector.workTask(id: taskID) else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "找不到任务：\(taskID)")
+        }
+        guard task.status == .needsReview else {
+            let hint: String
+            if task.status == .paused {
+                hint = "任务已暂停，先继续跑完再合并"
+            } else if task.status == .merged {
+                hint = "任务已合并"
+            } else {
+                hint = "任务状态是「\(task.status.displayName)」，不能合并"
+            }
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: hint)
+        }
+        let idem = approvalIdem ?? "work_merge:\(taskID)"
+        switch await board.previewMerge(taskID: taskID) {
+        case .failure(let error):
+            return workOutcome(error)
+        case .success(let dryRun):
+            var files = 0
+            var additions = 0
+            var deletions = 0
+            if case .success(let summary) = await board.diffSummary(taskID: taskID) {
+                files = summary.filesChanged
+                additions = summary.additions
+                deletions = summary.deletions
+            }
+            if !approved {
+                let preview = WorkTools.mergePreview(
+                    taskID: taskID, sourceBranch: task.branch, targetBranch: dryRun.targetBranch,
+                    filesChanged: files, additions: additions, deletions: deletions
+                )
+                return await requestApproval(
+                    callID: callID, callSeq: callSeq, tool: WorkTools.mergeName, args: args,
+                    preview: preview, stage: 1, idem: idem
+                )
+            }
+            let receipt = approvalID.map { ApprovalCenter.receiptID(for: $0) }
+            switch await board.merge(taskID: taskID, approvalID: approvalID, receiptID: receipt) {
+            case .failure(let error):
+                return workOutcome(error)
+            case .success(let commit):
+                return ToolOutcome(
+                    status: .ok,
+                    content: "已合并到 \(dryRun.targetBranch)：\(commit)（--no-ff，未 push）",
+                    summary: "已合并到 \(dryRun.targetBranch) · 未 push",
+                    meta: .object([
+                        "task_id": .string(taskID),
+                        "target_branch": .string(dryRun.targetBranch),
+                        "merge_commit": .string(commit),
+                        "pushed": .bool(false),
+                    ])
+                )
+            }
+        }
+    }
+
+    private func performWorkDiscard(
+        _ args: JSONValue,
+        callID: String,
+        callSeq: Int64,
+        approved: Bool,
+        approvalID: String?,
+        approvalIdem: String?
+    ) async -> ToolOutcome {
+        guard let board = workbench else { return workbenchMissingOutcome() }
+        guard let taskID = nonEmptyArg(args, "task_id") else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "缺少任务 id（task_id）")
+        }
+        guard let task = try? projector.workTask(id: taskID) else {
+            return ToolOutcome(status: .error, errorKind: .toolInvalidArgs, message: "找不到任务：\(taskID)")
+        }
+        switch task.status {
+        case .running:
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "任务还在运行，请先 work_stop 再丢弃"
+            )
+        case .merged, .archived, .discarded:
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "任务状态是「\(task.status.displayName)」，不能丢弃"
+            )
+        default:
+            break
+        }
+        let idem = approvalIdem ?? "work_discard:\(taskID)"
+        let queued = task.status == .queued
+        if !approved {
+            let preview = WorkTools.discardPreview(
+                taskID: taskID, branch: task.branch, worktree: task.worktree, queued: queued
+            )
+            return await requestApproval(
+                callID: callID, callSeq: callSeq, tool: WorkTools.discardName, args: args,
+                preview: preview, stage: 1, idem: idem
+            )
+        }
+        let receipt = approvalID.map { ApprovalCenter.receiptID(for: $0) }
+        switch await board.discard(taskID: taskID, approvalID: approvalID, receiptID: receipt) {
+        case .failure(let error):
+            return workOutcome(error)
+        case .success:
+            return ToolOutcome(
+                status: .ok,
+                content: "已丢弃：\(taskID)（worktree 与分支 \(task.branch) 已删除）",
+                summary: "已丢弃 \(taskID)",
+                meta: .object(["task_id": .string(taskID), "status": .string(WorkTaskStatus.discarded.rawValue)])
+            )
+        }
     }
 
     // MARK: - 文件·读

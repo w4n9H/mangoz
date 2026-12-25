@@ -18,6 +18,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var edgeHost: NSHostingView<AnyView>?
     /// P3.8：独立「工作账单」弹窗（单实例复用）
     private var workBill: WorkBillWindowController?
+    /// P8.3：独立「工作台」窗口（单实例复用；关窗只停显示，后台任务继续）
+    private var workbench: WorkbenchWindowController?
 
     private var modelSink: AnyCancellable?
     private var lastSAutoHide = Date.distantPast
@@ -49,6 +51,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         // P6.6：设置窗 / 叙事层的「改关系初始…」→ 打开 M 进编辑态
         model.onOpenMRequested = { [weak self] in self?.openM() }
+        // P8.3：M 面板 / 审批卡「看 diff」→ 打开工作台（可带选中任务与页签）
+        model.onOpenWorkbenchRequested = { [weak self] taskID, tab in
+            self?.openWorkbench(taskID: taskID, tab: tab)
+        }
         // 模态框（选图 / 导出）或系统提示（麦克风 / 钥匙串授权）关掉后：不要把面板留在失焦状态，接回 key
         model.onModalHoldEnded = { [weak self] in
             guard let self, self.isMOpen, let panel = self.mPanel else { return }
@@ -93,6 +99,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         if workBill == nil { workBill = WorkBillWindowController(model: model) }
         let anchor: NSRect? = mPanel?.isVisible == true ? mPanel?.frame : nil
         workBill?.show(turn: turn, leftOf: anchor)
+    }
+
+    /// P8.3：打开工作台窗口；`taskID` 非空选中该任务，`tab` 为 `overview` / `diff`。
+    func openWorkbench(taskID: String? = nil, tab: String? = nil) {
+        if workbench == nil { workbench = WorkbenchWindowController(model: model) }
+        let mapped = tab.flatMap { WorkbenchStore.Tab(rawValue: $0) }
+        workbench?.show(taskID: taskID, tab: mapped)
     }
 
     func toggleFromHotKey() {

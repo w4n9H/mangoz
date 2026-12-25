@@ -70,7 +70,7 @@ public enum WorkerModelCatalog {
         ),
         WorkerModelOption(
             id: "minimax-m3.1-flash",
-            displayName: "M3.1-Flash",
+            displayName: "MiniMax-M3.1-Flash",
             requestID: ModelCatalog.m31Flash.requestID,
             thinking: ModelCatalog.m31Flash.defaultThinking,
             badge: "M3.1",
@@ -78,7 +78,7 @@ public enum WorkerModelCatalog {
         ),
         WorkerModelOption(
             id: "minimax-m4",
-            displayName: "M4",
+            displayName: "MiniMax-M4",
             requestID: ModelCatalog.m4.requestID,
             thinking: ModelCatalog.m4.defaultThinking,
             badge: "M4",
@@ -123,6 +123,7 @@ public final class NativeWorkerBackend: WorkerBackend, @unchecked Sendable {
 
     private let client: any ModelClient
     private let keyAvailable: @Sendable () -> Bool
+    private let webKeyProvider: @Sendable () -> String?
     private let probe: @Sendable () -> SandboxStatus
     private let allowNoSandbox: Bool
     private let clock: Clock
@@ -133,6 +134,7 @@ public final class NativeWorkerBackend: WorkerBackend, @unchecked Sendable {
     public init(
         client: any ModelClient,
         keyAvailable: @escaping @Sendable () -> Bool = { MiniMaxKeychain.readAPIKey() != nil },
+        webKeyProvider: @escaping @Sendable () -> String? = { nil },
         probe: @escaping @Sendable () -> SandboxStatus = { SandboxProbe.check() },
         allowNoSandbox: Bool = ProcessInfo.processInfo.environment["MANGOZ_WORK_NO_SANDBOX"] == "1",
         clock: Clock = SystemClock(),
@@ -140,6 +142,7 @@ public final class NativeWorkerBackend: WorkerBackend, @unchecked Sendable {
     ) {
         self.client = client
         self.keyAvailable = keyAvailable
+        self.webKeyProvider = webKeyProvider
         self.probe = probe
         self.allowNoSandbox = allowNoSandbox
         self.clock = clock
@@ -209,7 +212,8 @@ public final class NativeWorkerBackend: WorkerBackend, @unchecked Sendable {
             profileURL: sandboxed ? spec.sandboxProfileURL : nil,
             sandboxed: sandboxed,
             home: spec.home,
-            onShellSpawn: { pid in token.setShellPID(pid) }
+            onShellSpawn: { pid in token.setShellPID(pid) },
+            webKey: webKeyProvider()
         )
         let loop = WorkerLoop(
             client: client,
@@ -329,7 +333,10 @@ public final class FakeWorkerBackend: WorkerBackend, @unchecked Sendable {
             }
             return scripts.first ?? .noop
         }()
-        if isCancelled(taskID: spec.taskID) { return .cancelled }
+        // 取消只针对当前这一次 run（与 NativeWorkerBackend 的 per-run token 同口径）：
+        // 起跑前已取消 → 本次直接 cancelled；否则本次结束后清掉标记，后续 continue 新会话可重新跑。
+        if consumeCancelled(taskID: spec.taskID) { return .cancelled }
+        defer { clearCancelled(taskID: spec.taskID) }
         onEvent(.step(1))
 
         switch script {
@@ -373,6 +380,18 @@ public final class FakeWorkerBackend: WorkerBackend, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return cancelledTasks.contains(taskID)
+    }
+
+    private func consumeCancelled(taskID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelledTasks.remove(taskID) != nil
+    }
+
+    private func clearCancelled(taskID: String) {
+        lock.lock()
+        cancelledTasks.remove(taskID)
+        lock.unlock()
     }
 }
 

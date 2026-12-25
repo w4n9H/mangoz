@@ -46,8 +46,9 @@ public struct WorkConfig: Equatable, Sendable {
     public static let defaultMaxSteps = 60
     public static let minConcurrency = 1
     public static let maxConcurrency = 5
-    /// 单任务 token 上限（安全阀，prompt + completion；不可在 UI 改）。
-    public static let tokenLimit = 400_000
+    /// 单任务 token 上限（安全阀，prompt + completion 累计；不可在 UI 改）。
+    /// 2026-12-25 由 40 万调到 50 万：与 maxSteps=60 配套，仍靠派活拆细 + 75% 预算提醒兜底。
+    public static let tokenLimit = 500_000
 
     public static let defaults = WorkConfig(
         concurrency: defaultConcurrency,
@@ -112,6 +113,8 @@ public struct WorkTask: Equatable, Sendable {
     public var lastResult: String?
     public var lastAction: String?
     public var mergeCommit: String?
+    /// 创建任务时是否装上 `mangoz-push-guard` pre-push hook（P8 §6）。
+    public var pushGuard: Bool?
     public var createdAt: String
     public var updatedAt: String
 
@@ -133,6 +136,7 @@ public struct WorkTask: Equatable, Sendable {
         lastResult: String? = nil,
         lastAction: String? = nil,
         mergeCommit: String? = nil,
+        pushGuard: Bool? = nil,
         createdAt: String = "",
         updatedAt: String = ""
     ) {
@@ -153,6 +157,7 @@ public struct WorkTask: Equatable, Sendable {
         self.lastResult = lastResult
         self.lastAction = lastAction
         self.mergeCommit = mergeCommit
+        self.pushGuard = pushGuard
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -176,6 +181,7 @@ public struct WorkTask: Equatable, Sendable {
         lastResult = json.optionalString("last_result")
         lastAction = json.optionalString("last_action")
         mergeCommit = json.optionalString("merge_commit")
+        pushGuard = json["push_guard"]?.boolValue
         createdAt = json.string("created_at")
         updatedAt = json.string("updated_at")
     }
@@ -204,6 +210,7 @@ public struct WorkTask: Equatable, Sendable {
         if let lastResult { object["last_result"] = .string(lastResult) }
         if let lastAction { object["last_action"] = .string(lastAction) }
         if let mergeCommit { object["merge_commit"] = .string(mergeCommit) }
+        if let pushGuard { object["push_guard"] = .bool(pushGuard) }
         return .object(object)
     }
 }
@@ -229,6 +236,8 @@ public struct WorkTaskEvent: Equatable, Sendable {
     public var approvalID: String?
     public var receiptID: String?
     public var mergeCommit: String?
+    /// 是否装上 `mangoz-push-guard` pre-push hook（仅创建事件写；P8 §6）。
+    public var pushGuard: Bool?
 
     public init(
         taskID: String,
@@ -249,7 +258,8 @@ public struct WorkTaskEvent: Equatable, Sendable {
         lastResult: String? = nil,
         approvalID: String? = nil,
         receiptID: String? = nil,
-        mergeCommit: String? = nil
+        mergeCommit: String? = nil,
+        pushGuard: Bool? = nil
     ) {
         self.taskID = taskID
         self.action = action
@@ -270,6 +280,7 @@ public struct WorkTaskEvent: Equatable, Sendable {
         self.approvalID = approvalID
         self.receiptID = receiptID
         self.mergeCommit = mergeCommit
+        self.pushGuard = pushGuard
     }
 
     public var json: JSONValue {
@@ -289,11 +300,12 @@ public struct WorkTaskEvent: Equatable, Sendable {
         if let baseline, !baseline.isEmpty { object["baseline"] = .string(baseline) }
         if let durationSeconds { object["duration_s"] = .int(Int64(durationSeconds)) }
         if let filesChanged { object["files_changed"] = .int(Int64(filesChanged)) }
-        if let errorCode, !errorCode.isEmpty { object["error_code"] = .string(errorCode) }
+        if let errorCode { object["error_code"] = .string(errorCode) }
         if let lastResult, !lastResult.isEmpty { object["last_result"] = .string(lastResult) }
         if let approvalID, !approvalID.isEmpty { object["approval_id"] = .string(approvalID) }
         if let receiptID, !receiptID.isEmpty { object["rcpt_id"] = .string(receiptID) }
         if let mergeCommit, !mergeCommit.isEmpty { object["merge_commit"] = .string(mergeCommit) }
+        if let pushGuard { object["push_guard"] = .bool(pushGuard) }
         return .object(object)
     }
 }
@@ -343,6 +355,7 @@ public struct WorkMetaFold: Equatable, Sendable {
     private static let taskScalarKeys: [String] = [
         "title", "prompt", "model", "repo", "branch", "worktree", "baseline",
         "error_code", "last_result", "approval_id", "rcpt_id", "merge_commit", "role",
+        "push_guard",
     ]
 
     public private(set) var taskObjects: [String: JSONValue]
@@ -414,7 +427,11 @@ public struct WorkMetaFold: Equatable, Sendable {
 
         for key in Self.taskScalarKeys {
             guard let field = event[key], field != .null else { continue }
-            if case .string(let text) = field, text.isEmpty { continue }
+            if case .string(let text) = field, text.isEmpty {
+                // P8.2：`error_code: ""` 是显式清除（继续 / 成功合并后清掉上次失败原因）；其余空串忽略
+                if key == "error_code" { task.removeValue(forKey: key) }
+                continue
+            }
             task[key] = field
         }
         if let rawStatus = event["status"]?.stringValue, WorkTaskStatus(rawValue: rawStatus) != nil {

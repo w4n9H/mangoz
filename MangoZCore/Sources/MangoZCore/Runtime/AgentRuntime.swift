@@ -264,11 +264,14 @@ public actor AgentRuntime: WakeRunning {
             requestID: route.model, thinking: route.thinking, sampling: sampling
         )
         let webEnabled = deepSeekKeyProvider() != nil
-        let toolWires = ToolRegistry.requestSpecs(webEnabled: webEnabled).map(\.wire)
+        // P8.2：醒来回合工具表 = 常驻 + 只读 `work_status` / `work_diff`（防递归派活）
+        let toolWires = ToolRegistry.wakeSpecs(webEnabled: webEnabled).map(\.wire)
         let workspaceRoots = workspaceRootPaths()
         let toolsContext = ToolsContext(
-            conventions: ToolRegistry.conventions(webEnabled: webEnabled, workspaceRoots: workspaceRoots),
-            digest: ToolRegistry.digest(webEnabled: webEnabled, workspaceRoots: workspaceRoots)
+            conventions: ToolRegistry.conventions(
+                webEnabled: webEnabled, workspaceRoots: workspaceRoots, wakeTurn: true
+            ),
+            digest: ToolRegistry.digest(webEnabled: webEnabled, workspaceRoots: workspaceRoots, wakeTurn: true)
         )
         let profile = try narrative.profile()
         let now = clock.now()
@@ -338,6 +341,17 @@ public actor AgentRuntime: WakeRunning {
         }
     }
 
+    /// P8.3：工作台窗口直接发起合并 / 丢弃审批卡（不经模型回合）。
+    /// 走同一个 `ToolExecutor`（参数校验、幂等、单次确认、24h 拒绝记忆），
+    /// 返回 `.pendingApproval` 的 `ToolExecution`（`approvalID` 非空，卡已写进账本与投影）。
+    public func requestWorkApproval(tool: String, taskID: String) async throws -> ToolExecution {
+        let callID = IDGen().entityID(prefix: "call_")
+        return try await tools.execute(
+            callID: callID, tool: tool,
+            arguments: .object(["task_id": .string(taskID)]), turn: nil
+        )
+    }
+
     private func runTurn(
         text: String,
         channel: String,
@@ -389,9 +403,14 @@ public actor AgentRuntime: WakeRunning {
         let specs = ToolRegistry.userTurnSpecs(webEnabled: webEnabled)
         let toolWires = specs.map(\.wire)
         let workspaceRoots = workspaceRootPaths()
+        let workConfig = (try? projector.workState())?.config
         let toolsContext = ToolsContext(
-            conventions: ToolRegistry.conventions(webEnabled: webEnabled, workspaceRoots: workspaceRoots),
-            digest: ToolRegistry.digest(webEnabled: webEnabled, workspaceRoots: workspaceRoots)
+            conventions: ToolRegistry.conventions(
+                webEnabled: webEnabled, workspaceRoots: workspaceRoots, workConfig: workConfig
+            ),
+            digest: ToolRegistry.digest(
+                webEnabled: webEnabled, workspaceRoots: workspaceRoots, workConfig: workConfig
+            )
         )
 
         // 3. 画像现读投影、召回带 seq（剔除本轮自己刚落的那条）；每轮层带最近工具结果 / 挂着的卡
@@ -569,9 +588,14 @@ public actor AgentRuntime: WakeRunning {
                     }
                     // 醒来回合只读闸：默认只放行 read 档 + wake_schedule；
                     // 允许完全访问模式（meta.access == full_access）下放开，写 / 外部 / 不可逆照常执行（免卡）。
-                    let allowed = tools.allowsFullAccess()
-                        || tools.isReadOnly(tool: call.name, arguments: args)
-                        || call.name == "wake_schedule"
+                    // P8.2：工作台写类（派活 / 继续 / 停止 / 合并 / 丢弃）醒来回合永不执行（完全访问也不放开，防递归派活）
+                    let isWorkWrite = ToolRegistry.workToolNames.contains(call.name)
+                        && !WorkTools.readOnlyNames.contains(call.name)
+                    let allowed = !isWorkWrite && (
+                        tools.allowsFullAccess()
+                            || tools.isReadOnly(tool: call.name, arguments: args)
+                            || call.name == "wake_schedule"
+                    )
                     let execution: ToolExecution
                     if allowed {
                         execution = try await tools.execute(
@@ -729,9 +753,14 @@ public actor AgentRuntime: WakeRunning {
         let webEnabled = deepSeekKeyProvider() != nil
         let toolWires = ToolRegistry.userTurnSpecs(webEnabled: webEnabled).map(\.wire)
         let workspaceRoots = workspaceRootPaths()
+        let workConfig = (try? projector.workState())?.config
         let toolsContext = ToolsContext(
-            conventions: ToolRegistry.conventions(webEnabled: webEnabled, workspaceRoots: workspaceRoots),
-            digest: ToolRegistry.digest(webEnabled: webEnabled, workspaceRoots: workspaceRoots)
+            conventions: ToolRegistry.conventions(
+                webEnabled: webEnabled, workspaceRoots: workspaceRoots, workConfig: workConfig
+            ),
+            digest: ToolRegistry.digest(
+                webEnabled: webEnabled, workspaceRoots: workspaceRoots, workConfig: workConfig
+            )
         )
         let profile = try narrative.profile()
         let now = clock.now()

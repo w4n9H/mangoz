@@ -269,4 +269,107 @@ final class WorkerToolsTests: XCTestCase {
         XCTAssertTrue(result.contains("exit_code: 130"), result)
         XCTAssertLessThan(Date().timeIntervalSince(start), 4.0)
     }
+
+    // MARK: - 联网工具（P8.3+：配 DeepSeek key 时开放 web_search / web_fetch）
+
+    func testWebToolsOnlyAvailableWhenKeyOrImplementationProvided() async {
+        XCTAssertFalse(tools.webEnabled)
+        XCTAssertEqual(tools.availableToolNames, WorkerTools.toolNames)
+        XCTAssertEqual(tools.definitions().count, 6)
+        let locked = await tools.executeAsync(name: "web_search", arguments: .object(["query": .string("swift")]))
+        XCTAssertTrue(locked.contains("没配 DeepSeek key"), locked)
+        let lockedFetch = await tools.executeAsync(name: "web_fetch", arguments: .object(["url": .string("https://example.com")]))
+        XCTAssertTrue(lockedFetch.contains("没配 DeepSeek key"), lockedFetch)
+
+        let withKey = WorkerTools(worktree: worktree, sandboxed: false, home: home, webKey: "sk-test")
+        XCTAssertTrue(withKey.webEnabled)
+        XCTAssertEqual(withKey.availableToolNames, WorkerTools.toolNames + WorkerTools.webToolNames)
+        let definitions = withKey.definitions()
+        XCTAssertEqual(definitions.count, 8)
+        let names = definitions.compactMap { $0["function"]?["name"]?.stringValue }
+        XCTAssertEqual(names, WorkerTools.toolNames + ["web_search", "web_fetch"])
+        let searchDefinition = definitions.first { $0["function"]?["name"] == .string("web_search") }
+        XCTAssertEqual(searchDefinition?["function"]?["parameters"]?["required"], .array([.string("query")]))
+        let fetchDefinition = definitions.first { $0["function"]?["name"] == .string("web_fetch") }
+        XCTAssertEqual(fetchDefinition?["function"]?["parameters"]?["required"], .array([.string("url")]))
+
+        let unknown = withKey.execute(name: "work_delegate", arguments: .object([:]))
+        XCTAssertTrue(unknown.contains("glob / grep / read / write / edit / shell_run / web_search / web_fetch"), unknown)
+        let syncWeb = withKey.execute(name: "web_search", arguments: .object(["query": .string("x")]))
+        XCTAssertTrue(syncWeb.contains("executeAsync"), syncWeb)
+    }
+
+    func testWebSearchFormatsHitsWrapsUntrustedAndHandlesEmpty() async {
+        let searchTools = WorkerTools(
+            worktree: worktree, sandboxed: false, home: home,
+            webSearch: { _, _ in
+                [
+                    SearchHit(
+                        title: "MangoZ 设计", url: "https://example.com/a", summary: "一份设计文档",
+                        score: 0.91, authority: 3, siteName: "Example", date: "2026-12-01"
+                    ),
+                    SearchHit(title: "", url: "https://example.com/b", summary: "", body: "正文片段"),
+                ]
+            },
+            webFetch: { _ in throw WebToolError.notFound(status: 404) }
+        )
+        XCTAssertTrue(searchTools.webEnabled)
+        let out = await searchTools.executeAsync(
+            name: "web_search",
+            arguments: .object(["query": .string("MangoZ 设计"), "count": .int(3)])
+        )
+        XCTAssertTrue(out.hasPrefix("<untrusted source=\"web_search\">"), out)
+        XCTAssertTrue(out.hasSuffix("</untrusted>"), out)
+        XCTAssertTrue(out.contains("1. MangoZ 设计\n   https://example.com/a"), out)
+        XCTAssertTrue(out.contains("Example · 2026-12-01 · score 0.91 · authority 3"), out)
+        XCTAssertTrue(out.contains("一份设计文档"), out)
+        XCTAssertTrue(out.contains("2. （无标题）"), out)
+        XCTAssertTrue(out.contains("正文片段"), out)
+
+        let missing = await searchTools.executeAsync(name: "web_search", arguments: .object(["query": .string("  ")]))
+        XCTAssertTrue(missing.contains("缺少参数 query"), missing)
+
+        let emptyTools = WorkerTools(
+            worktree: worktree, sandboxed: false, home: home,
+            webSearch: { _, _ in [] },
+            webFetch: { _ in throw WebToolError.notFound(status: 404) }
+        )
+        let empty = await emptyTools.executeAsync(name: "web_search", arguments: .object(["query": .string("无结果")]))
+        XCTAssertTrue(empty.contains("没有搜到结果"), empty)
+    }
+
+    func testWebFetchFormatsPageMapsErrorsAndValidatesURL() async {
+        let fetchTools = WorkerTools(
+            worktree: worktree, sandboxed: false, home: home,
+            webSearch: { _, _ in [] },
+            webFetch: { rawURL in
+                if rawURL.contains("denied") { throw WebToolError.unauthorized(status: 401) }
+                if rawURL.contains("timeout") { throw WebToolError.timeout }
+                return FetchedPage(
+                    url: URL(string: "https://example.com/page")!,
+                    title: "示例页",
+                    markdown: "# 标题\n正文",
+                    omittedLines: 2
+                )
+            }
+        )
+        let page = await fetchTools.executeAsync(
+            name: "web_fetch", arguments: .object(["url": .string("https://example.com/page")])
+        )
+        XCTAssertTrue(page.hasPrefix("<untrusted source=\"web_fetch\">"), page)
+        XCTAssertTrue(page.contains("示例页\nhttps://example.com/page\n\n# 标题\n正文"), page)
+        XCTAssertTrue(page.contains("截断 2 行"), page)
+        XCTAssertTrue(page.hasSuffix("</untrusted>"), page)
+
+        let denied = await fetchTools.executeAsync(
+            name: "web_fetch", arguments: .object(["url": .string("https://example.com/denied")])
+        )
+        XCTAssertTrue(denied.contains("没通过校验（401）"), denied)
+        let timeout = await fetchTools.executeAsync(
+            name: "web_fetch", arguments: .object(["url": .string("https://example.com/timeout")])
+        )
+        XCTAssertTrue(timeout.contains("超时"), timeout)
+        let noURL = await fetchTools.executeAsync(name: "web_fetch", arguments: .object([:]))
+        XCTAssertTrue(noURL.contains("缺少参数 url"), noURL)
+    }
 }

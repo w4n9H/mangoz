@@ -36,6 +36,7 @@ public actor WakeScheduler: WakeScheduling {
     private let clock: Clock
     private let idGen: IDGen
     private let timeZone: TimeZone
+    private let root: URL
     private let usageMeter: UsageMeter
     public nonisolated let ticks: TickLedger
 
@@ -75,6 +76,23 @@ public actor WakeScheduler: WakeScheduling {
     /// 门 2 延后到点再评（内存节流：避免 tick 每分钟刷侧账）。
     private var deferredUntilByProspect: [String: Date] = [:]
     private var deferredUntilByWake: [String: Date] = [:]
+    /// P8.2 工作台 `worker_event` 队列（key = `<task_id>:<kind>`）/ 5 min 去重 / 重启 seen 水合。
+    private var pendingWorkerEvents: [String: PendingWorkerEvent] = [:]
+    private var pendingWorkerOrder: [String] = []
+    private var recentWorkerEvents: [String: Date] = [:]
+    private var workerSeenHydrated = false
+    private var workerSeenKeys: Set<String> = []
+
+    private struct PendingWorkerEvent {
+        let key: String
+        let taskID: String
+        let kind: String
+        let filesChanged: Int
+        let additions: Int
+        let deletions: Int
+        let errorCode: String?
+        let evidenceSeq: Int64
+    }
 
     private struct PendingConnector {
         var event: ConnectorEvent
@@ -102,6 +120,7 @@ public actor WakeScheduler: WakeScheduling {
         self.clock = clock
         self.idGen = idGen
         self.timeZone = timeZone
+        self.root = root
         self.usageMeter = usageMeter ?? UsageMeter(clock: clock, timeZone: timeZone)
         self.ticks = tickLedger ?? TickLedger(root: root, clock: clock, timeZone: timeZone)
         self.runner = runner
@@ -390,6 +409,8 @@ public actor WakeScheduler: WakeScheduling {
         for item in pending {
             await perform(item.path, item: item, now: at)
         }
+        // P8.2：静默 / 占用期间积压的 worker_event 醒来后补一条合并摘要
+        await deliverPendingWorkerEvents(now: at)
     }
 
     /// 合盖补账入口（App boot / 回前台）：与 `tick` 同一条补账路径，幂等可重复调。
@@ -1418,6 +1439,132 @@ public actor WakeScheduler: WakeScheduling {
         )
     }
 
+    // MARK: - P8.2 worker_event（工作台任务完成 / 失败 / 中断 → 规则模板气泡）
+
+    /// 入队一条工作台事件（`TaskBoard` 在 `needs_review`（有改动）/ `failed` / `interrupted` 时调）。
+    /// 同一 `(task_id, kind)` 5 min 内去重（内存 + `meta.work.seen` 最近 200，重启不重放；
+    /// 5 min 后同进程内再次同键可再提醒）；不调模型，立刻过三道门，静默 / 用户占用则保留顺延。
+    public func enqueueWorkerEvent(taskID: String, kind: String) async {
+        guard !taskID.isEmpty, !kind.isEmpty else { return }
+        let key = "\(taskID):\(kind)"
+        let now = clock.now()
+        if !workerSeenHydrated {
+            workerSeenHydrated = true
+            workerSeenKeys = Set(((try? projector.workState().seen) ?? []))
+        }
+        if let last = recentWorkerEvents[key], now.timeIntervalSince(last) < 300 {
+            return
+        }
+        if recentWorkerEvents[key] == nil, workerSeenKeys.contains(key) {
+            return
+        }
+        guard let task = try? projector.workTask(id: taskID) else { return }
+        let filesChanged = task.filesChanged
+        var additions = 0
+        var deletions = 0
+        if kind == "needs_review", filesChanged > 0, !task.worktree.isEmpty,
+           FileManager.default.fileExists(atPath: task.worktree) {
+            let manager = WorktreeManager(
+                repo: URL(fileURLWithPath: task.repo, isDirectory: true),
+                worktreesRoot: AppPaths.worktreesRoot(root: root)
+            )
+            if let summary = try? manager.diffSummary(
+                worktree: URL(fileURLWithPath: task.worktree, isDirectory: true),
+                baseline: task.baseline
+            ) {
+                additions = summary.additions
+                deletions = summary.deletions
+            }
+        }
+        let events = (try? reader.readAll()) ?? []
+        let evidenceSeq = events.last { event -> Bool in
+            guard event.type == .system else { return false }
+            let payload = SystemPayload(json: event.payload)
+            guard payload.op == "work", payload.key == "task" else { return false }
+            return payload.value?.string("task_id") == taskID
+        }?.seq ?? 0
+
+        recentWorkerEvents[key] = now
+        workerSeenKeys.insert(key)
+        if let seenEvent = try? await writer.appendWork(
+            key: "seen", value: .object(["keys": .array([.string(key)])])
+        ) {
+            try? projector.apply(seenEvent)
+        }
+        pendingWorkerEvents[key] = PendingWorkerEvent(
+            key: key, taskID: taskID, kind: kind,
+            filesChanged: filesChanged, additions: additions, deletions: deletions,
+            errorCode: task.errorCode, evidenceSeq: evidenceSeq
+        )
+        if !pendingWorkerOrder.contains(key) { pendingWorkerOrder.append(key) }
+        await deliverPendingWorkerEvents(now: now)
+    }
+
+    /// 三道门（门 1 有事吗 / 门 2 能说吗 / 门 3 说得出处吗）→ 规则模板写 `assistant_message(kind:"work")`。
+    /// 多条积压合并成一条摘要；静默 / 用户占用返回，留待下一次 `tick` 顺延。
+    private func deliverPendingWorkerEvents(now: Date) async {
+        guard !pendingWorkerEvents.isEmpty else { return }
+        let budget = await budgetSnapshot(now: now)
+        let gate2 = WakeGate.canSpeak(
+            now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
+            budget: budget, userBusy: userBusy, isMorningBrief: false,
+            preferences: relationPreferences(), recentChatExempt: true
+        )
+        switch gate2 {
+        case .deferred, .silent:
+            return
+        case .pass:
+            break
+        }
+        let events = (try? reader.readAll()) ?? []
+        let existing = Set(events.map(\.seq))
+        var deliverable: [PendingWorkerEvent] = []
+        for key in pendingWorkerOrder {
+            guard let item = pendingWorkerEvents[key] else { continue }
+            let matter = WakeGate.matter(evidenceSeqs: [item.evidenceSeq], existingSeqs: existing)
+            guard matter.passed else { continue }
+            let evidence = WakeGate.evidence(evidenceSeqs: [item.evidenceSeq], allowedSeqs: existing)
+            guard evidence.passed else { continue }
+            deliverable.append(item)
+        }
+        guard !deliverable.isEmpty else { return }
+        let entries = deliverable.map { item in
+            (taskID: item.taskID, kind: item.kind, filesChanged: item.filesChanged,
+             additions: item.additions, deletions: item.deletions, errorCode: item.errorCode)
+        }
+        let evidenceSeqs = deliverable.map(\.evidenceSeq)
+        let text: String
+        let grounding: JSONValue
+        if deliverable.count > 1 {
+            text = WorkTools.summaryText(entries: entries)
+            grounding = WorkTools.summaryGrounding(entries: entries, evidenceSeqs: evidenceSeqs)
+        } else if let only = deliverable.first {
+            text = WorkTools.bubbleText(
+                taskID: only.taskID, kind: only.kind,
+                filesChanged: only.filesChanged, additions: only.additions,
+                deletions: only.deletions, errorCode: only.errorCode
+            )
+            grounding = WorkTools.bubbleGrounding(
+                taskID: only.taskID, kind: only.kind,
+                filesChanged: only.filesChanged, additions: only.additions,
+                deletions: only.deletions, errorCode: only.errorCode,
+                evidenceSeqs: evidenceSeqs
+            )
+        } else {
+            return
+        }
+        let turn = await writer.newTurnID()
+        guard let message = try? await writer.appendAssistantMessage(
+            text: text, ctxHash: "", usage: nil, turn: turn, kind: "work", grounding: grounding
+        ) else { return }
+        try? projector.apply(message)
+        await usageMeter.record("proactive_speak")
+        for item in deliverable {
+            pendingWorkerEvents.removeValue(forKey: item.key)
+        }
+        pendingWorkerOrder.removeAll { pendingWorkerEvents[$0] == nil }
+    }
+
     // MARK: - 门 1 / 门 2 / 门 3 接线
 
     private func budgetSnapshot(now: Date) async -> WakeBudgetSnapshot {
@@ -1427,7 +1574,8 @@ public actor WakeScheduler: WakeScheduling {
         var proactive = 0
         var brief = 0
         for message in messages where message.role == "assistant" {
-            guard message.kind == "proactive" || message.kind == "brief" || message.kind == "weekly" else {
+            guard message.kind == "proactive" || message.kind == "brief"
+                || message.kind == "weekly" || message.kind == "work" else {
                 continue
             }
             guard let ts = Timestamp.parse(message.ts),

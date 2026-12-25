@@ -48,7 +48,7 @@ final class WorkStoreProjectorTests: XCTestCase {
         XCTAssertEqual(WorkConfig.defaults.concurrency, 3)
         XCTAssertEqual(WorkConfig.defaults.timeoutMin, 90)
         XCTAssertEqual(WorkConfig.defaults.maxSteps, 60)
-        XCTAssertEqual(WorkConfig.tokenLimit, 400_000)
+        XCTAssertEqual(WorkConfig.tokenLimit, 500_000)
         XCTAssertEqual(WorkConfig.defaults.timeoutSeconds, 5_400)
     }
 
@@ -329,6 +329,59 @@ final class WorkStoreProjectorTests: XCTestCase {
         ])
         XCTAssertNil(try projector.metaValue("work"), "无 work 事件不写 meta.work（旧库行为不变）")
         XCTAssertEqual(try projector.workState(), .empty)
+    }
+
+    func testPushGuardIsWrittenOnlyWhenPresentAndFoldedThrough() throws {
+        let withGuard = WorkTaskEvent(taskID: "wt_1a2b", action: "created", status: .queued, pushGuard: true)
+        XCTAssertEqual(withGuard.json["push_guard"], .bool(true))
+        XCTAssertNil(WorkTaskEvent(taskID: "wt_1a2b", action: "created").json["push_guard"])
+
+        let projector = try makeProjector()
+        try projector.apply([
+            workEvent(1, key: "task", value: WorkTaskEvent(
+                taskID: "wt_1a2b", action: "created", status: .queued, prompt: "做点事", pushGuard: true
+            ).json),
+            workEvent(2, key: "task", value: WorkTaskEvent(taskID: "wt_1a2b", action: "started", status: .running).json),
+        ])
+        let task = try XCTUnwrap(try projector.workTask(id: "wt_1a2b"))
+        XCTAssertEqual(task.pushGuard, true, "后续事件不清掉 push_guard")
+        XCTAssertEqual(task.json["push_guard"], .bool(true))
+        // 显式 false（已有用户 hook 等未装上的仓库）同样落盘
+        try projector.apply([
+            workEvent(3, key: "task", value: WorkTaskEvent(
+                taskID: "wt_2b3c", action: "created", status: .queued, pushGuard: false
+            ).json)
+        ])
+        XCTAssertEqual(try XCTUnwrap(try projector.workTask(id: "wt_2b3c")).pushGuard, false)
+    }
+
+    func testEmptyErrorCodeClearsPreviousFailureWhileOtherEmptyStringsAreIgnored() throws {
+        let projector = try makeProjector()
+        try projector.apply([
+            workEvent(1, key: "task", value: WorkTaskEvent(
+                taskID: "wt_fail", action: "created", status: .queued, title: "标题", prompt: "做点事"
+            ).json),
+            workEvent(2, key: "task", value: WorkTaskEvent(
+                taskID: "wt_fail", action: "failed", status: .failed,
+                errorCode: "model_error", lastResult: "模型出错"
+            ).json),
+        ])
+        let failed = try XCTUnwrap(try projector.workTask(id: "wt_fail"))
+        XCTAssertEqual(failed.errorCode, "model_error")
+        XCTAssertEqual(failed.lastResult, "模型出错")
+
+        // 空串 error_code = 显式清除；空 title/prompt 等仍忽略（不覆盖旧值）
+        try projector.apply([
+            workEvent(3, key: "task", value: WorkTaskEvent(
+                taskID: "wt_fail", action: "resumed", status: .running, title: "", prompt: "", errorCode: ""
+            ).json),
+        ])
+        let resumed = try XCTUnwrap(try projector.workTask(id: "wt_fail"))
+        XCTAssertNil(resumed.errorCode, "error_code: \"\" 清除上次失败原因")
+        XCTAssertEqual(resumed.status, .running)
+        XCTAssertEqual(resumed.title, "标题", "空 title 不覆盖")
+        XCTAssertEqual(resumed.prompt, "做点事", "空 prompt 不覆盖")
+        XCTAssertNil(resumed.json["error_code"])
     }
 
     func testCorruptMetaWorkFallsBackToEmpty() throws {

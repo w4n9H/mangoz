@@ -441,4 +441,67 @@ final class WorkerLoopTests: XCTestCase {
         )
         XCTAssertEqual(client.requests.first?.messages.first?.content, WorkPrompt.general)
     }
+
+    // MARK: - 联网工具（P8.3+）
+
+    func testWebSearchToolCallFlowsThroughLoopAndWrapsUntrusted() async throws {
+        let searchTools = WorkerTools(
+            worktree: worktree, sandboxed: false, home: home,
+            webSearch: { _, _ in
+                [SearchHit(title: "MangoZ", url: "https://example.com", summary: "资料摘要")]
+            },
+            webFetch: { url in
+                FetchedPage(url: URL(string: url) ?? URL(fileURLWithPath: "/"), title: "t", markdown: "m", omittedLines: 0)
+            }
+        )
+        let client = ScriptedModelClient { request in
+            if request.messages.contains(where: { $0.role == "tool" }) {
+                return ModelResponse(text: "查到了", finishReason: "stop")
+            }
+            return ModelResponse(
+                text: "",
+                finishReason: "tool_calls",
+                usage: TokenUsage(prompt: 10, completion: 2),
+                toolCalls: [toolCall("call_w", "web_search", #"{"query":"MangoZ 设计","count":3}"#)]
+            )
+        }
+        let loop = WorkerLoop(
+            client: client, tools: searchTools, modelRequestID: "DeepSeek-Flash",
+            thinking: .low, role: WorkPrompt.generalRole, clock: SystemClock(), retryDelay: 0
+        )
+        let outcome = await loop.run(spec: makeSpec())
+        XCTAssertEqual(outcome, .finished(note: "查到了"))
+
+        let requests = client.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests[0].tools.count, 8)
+        XCTAssertTrue(requests[0].messages[0].content.contains("web_search / web_fetch"), requests[0].messages[0].content)
+        let toolMessage = try XCTUnwrap(requests[1].messages.last { $0.role == "tool" })
+        XCTAssertTrue(toolMessage.content.contains("<untrusted source=\"web_search\">"), toolMessage.content)
+        XCTAssertTrue(toolMessage.content.contains("https://example.com"), toolMessage.content)
+        XCTAssertTrue(toolMessage.content.contains("资料摘要"), toolMessage.content)
+    }
+
+    func testBudgetReminderInjectedAt75Percent() async throws {
+        let client = ScriptedModelClient { request in
+            if request.messages.contains(where: { $0.role == "tool" }) {
+                return ModelResponse(text: "收尾", finishReason: "stop", usage: TokenUsage(prompt: 10, completion: 5))
+            }
+            return ModelResponse(
+                text: "", finishReason: "tool_calls",
+                usage: TokenUsage(prompt: 700, completion: 100),
+                toolCalls: [toolCall("c1", "read", #"{"path":"README.md"}"#)]
+            )
+        }
+        // tokenLimit 1000：第一步用 800（≥75%）→ 工具结果尾附预算提醒；第二步收尾正常完成
+        let outcome = await makeLoop(client: client).run(spec: makeSpec(tokenLimit: 1_000)) { _ in }
+        XCTAssertEqual(outcome, .finished(note: "收尾"))
+        let requests = client.requests
+        XCTAssertEqual(requests.count, 2)
+        let toolMessage = try XCTUnwrap(requests[1].messages.last { $0.role == "tool" })
+        XCTAssertTrue(toolMessage.content.contains("[预算提醒]"), toolMessage.content)
+        XCTAssertTrue(toolMessage.content.contains("800/1000"), toolMessage.content)
+        XCTAssertTrue(toolMessage.content.contains("立即停止展开新检索"), toolMessage.content)
+        XCTAssertTrue(toolMessage.content.contains("写入目标文件"), toolMessage.content)
+    }
 }

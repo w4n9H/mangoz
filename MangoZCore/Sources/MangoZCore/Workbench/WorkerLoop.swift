@@ -172,12 +172,13 @@ public struct WorkerLoop: Sendable {
     ) async -> WorkerOutcome {
         let startedAt = clock.now()
         var messages: [ChatMessage] = [
-            ChatMessage(role: "system", content: WorkPrompt.systemPrompt(role: spec.role)),
+            ChatMessage(role: "system", content: WorkPrompt.systemPrompt(role: spec.role, webEnabled: tools.webEnabled)),
             ChatMessage(role: "user", content: spec.prompt),
         ]
         let definitions = tools.definitions()
         var steps = 0
         var totalTokens = 0
+        var budgetWarned = false
 
         while true {
             if token.isCancelled || Task.isCancelled { return .cancelled }
@@ -257,6 +258,16 @@ public struct WorkerLoop: Sendable {
                 ))
                 compactToolHistory(&messages)
             }
+            // P8.3+：用掉 75% 预算时给模型一次收尾机会（先落盘再收尾，别等 100% 直接失败丢产出）
+            if !budgetWarned, totalTokens * 4 >= spec.tokenLimit * 3,
+               let index = messages.lastIndex(where: { $0.role == "tool" }) {
+                budgetWarned = true
+                let note = "\n\n[预算提醒] 已用 \(totalTokens)/\(spec.tokenLimit) tokens（已达 75%）。剩余预算不多：立即停止展开新检索 / 新探查，把已有发现写入目标文件，提交后收尾。"
+                messages[index] = ChatMessage(
+                    role: "tool", content: messages[index].content + note,
+                    toolCallID: messages[index].toolCallID
+                )
+            }
         }
     }
 
@@ -301,7 +312,7 @@ public struct WorkerLoop: Sendable {
     private func runTool(name: String, arguments: JSONValue, token: WorkerCancelToken) async -> String {
         let tools = self.tools
         return await Task.detached(priority: .utility) {
-            tools.execute(name: name, arguments: arguments, shouldCancel: { token.isCancelled })
+            await tools.executeAsync(name: name, arguments: arguments, shouldCancel: { token.isCancelled })
         }.value
     }
 

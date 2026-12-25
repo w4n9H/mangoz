@@ -1,7 +1,7 @@
 import XCTest
 @testable import MangoZCore
 
-/// P7.6 工具目录 24 项 + 启用清单 + `assert()`（P3 设计 §4；P7.6 瘦身 33 → 24）。
+/// P7.6 工具目录 24 项 + P8.2 工作台 7 项 → 31 项 + 启用清单 + `assert()`（P3 设计 §4；P7.6 瘦身 33 → 24）。
 final class ToolRegistryTests: XCTestCase {
     private let expectedRequestNames: [String] = [
         "glob", "grep", "read",
@@ -24,10 +24,17 @@ final class ToolRegistryTests: XCTestCase {
         "generate_image",
     ]
 
+    private let expectedWorkNames: [String] = [
+        "work_delegate", "work_status", "work_continue", "work_stop",
+        "work_diff", "work_merge", "work_discard",
+    ]
+
     private let expectedOnDemandNames: [String] = [
         "connector_list", "connector_call",
         "style_note", "procedural_learn", "question_ask",
         "prospective_add", "relationship_propose", "user_model_propose",
+        "work_delegate", "work_status", "work_continue", "work_stop",
+        "work_diff", "work_merge", "work_discard",
     ]
 
     private let expectedRevisionNames: [String] = [
@@ -43,6 +50,8 @@ final class ToolRegistryTests: XCTestCase {
         "connector_list", "connector_call",
         "style_note", "procedural_learn", "question_ask",
         "prospective_add", "relationship_propose", "user_model_propose",
+        "work_delegate", "work_status", "work_continue", "work_stop",
+        "work_diff", "work_merge", "work_discard",
     ]
 
     private let removedNames: [String] = [
@@ -54,13 +63,13 @@ final class ToolRegistryTests: XCTestCase {
 
     func testCatalogCounts() {
         let all = ToolRegistry.catalog
-        XCTAssertEqual(all.count, 24, "P7.6 瘦身：33 → 24")
+        XCTAssertEqual(all.count, 31, "P7.6 瘦身 24 + P8.2 工作台 7 = 31")
         XCTAssertEqual(all.filter(\.resident).count, 16, "常驻 15 可调 + approve 卡机制 1")
-        XCTAssertEqual(all.filter { !$0.resident }.count, 8, "按需 8（连接器 2 + 修订 6）")
-        XCTAssertEqual(Set(all.map(\.spec.name)).count, 24, "名字必须唯一")
+        XCTAssertEqual(all.filter { !$0.resident }.count, 15, "按需 15（连接器 2 + 修订 6 + 工作台 7）")
+        XCTAssertEqual(Set(all.map(\.spec.name)).count, 31, "名字必须唯一")
 
         let byAvailability = Dictionary(grouping: all, by: \.availability)
-        XCTAssertEqual(byAvailability[.enabled]?.count, 23, "常驻可调 15 + 修订 6 + 连接器 2")
+        XCTAssertEqual(byAvailability[.enabled]?.count, 30, "常驻可调 15 + 修订 6 + 连接器 2 + 工作台 7")
         XCTAssertEqual(byAvailability[.mechanism]?.count, 1)
         XCTAssertEqual(all.filter { $0.availability.isPlanned }.count, 0, "P7.6：screen_capture / screen_act 已从目录删除")
         for name in removedNames {
@@ -73,50 +82,50 @@ final class ToolRegistryTests: XCTestCase {
         XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: true).count, 15)
         XCTAssertTrue(ToolRegistry.requestSpecs(webEnabled: true).allSatisfy { $0.schema.lint().isEmpty })
         XCTAssertEqual(ToolRegistry.onDemandNames, expectedOnDemandNames)
-        XCTAssertEqual(ToolRegistry.enabledOnDemandNames, expectedEnabledOnDemandNames, "P7.6：按需 8（连接器 2 + 修订 6）")
-        XCTAssertEqual(ToolRegistry.enabledOnDemandNames.count, 8)
+        XCTAssertEqual(ToolRegistry.enabledOnDemandNames, expectedEnabledOnDemandNames, "按需 15（连接器 2 + 修订 6 + 工作台 7）")
+        XCTAssertEqual(ToolRegistry.enabledOnDemandNames.count, 15)
         XCTAssertEqual(ToolRegistry.revisionToolNames, expectedRevisionNames)
         XCTAssertEqual(ToolRegistry.connectorToolNames, expectedConnectorNames)
 
         let steady = ToolRegistry.userTurnSpecs(webEnabled: true)
         XCTAssertEqual(steady.map(\.name), expectedRequestNames + expectedEnabledOnDemandNames)
-        XCTAssertEqual(steady.count, 23)
+        XCTAssertEqual(steady.count, 30)
         XCTAssertTrue(steady.allSatisfy { $0.schema.lint().isEmpty })
         let steadyOff = ToolRegistry.userTurnSpecs(webEnabled: false)
         XCTAssertEqual(steadyOff.map(\.name), expectedFixedFifteen + expectedEnabledOnDemandNames)
-        XCTAssertEqual(steadyOff.count, 21)
+        XCTAssertEqual(steadyOff.count, 28)
     }
 
     func testCapabilityProfileFiltersOnDemandTools() {
-        // 能力档：W1 关连接器与修订 → 15 / 13；W2 / W3 只开连接器操作 2 → 17 / 15；W4 / steady → 23 / 21
+        // 能力档：W1 关连接器与修订 → 22 / 20（常驻 15/13 + 工作台 7）；W2 / W3 只开连接器操作 2 → 24 / 22；W4 / steady → 30 / 28
         let w1 = CapabilityProfile(stage: .w1)
         let w2 = CapabilityProfile(stage: .w2)
         let w3 = CapabilityProfile(stage: .w3)
         let w4 = CapabilityProfile(stage: .w4)
         let steady = CapabilityProfile.steady
 
-        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: w1).map(\.name), expectedRequestNames)
-        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: w1).map(\.name), expectedFixedFifteen)
-        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: w1).count, 15)
-        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: w1).count, 13)
-        XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: w1), [])
+        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: w1).map(\.name), expectedRequestNames + expectedWorkNames)
+        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: w1).map(\.name), expectedFixedFifteen + expectedWorkNames)
+        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: w1).count, 22)
+        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: w1).count, 20)
+        XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: w1), expectedWorkNames)
 
         for profile in [w2, w3] {
             XCTAssertEqual(
                 ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).map(\.name),
-                expectedRequestNames + expectedConnectorNames
+                expectedRequestNames + expectedConnectorNames + expectedWorkNames
             )
             XCTAssertEqual(
                 ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).map(\.name),
-                expectedFixedFifteen + expectedConnectorNames
+                expectedFixedFifteen + expectedConnectorNames + expectedWorkNames
             )
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 17)
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 15)
-            XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: profile), expectedConnectorNames)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 24)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 22)
+            XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: profile), expectedConnectorNames + expectedWorkNames)
         }
         for profile in [w4, steady] {
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 23)
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 21)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 30)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 28)
             XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: profile), expectedEnabledOnDemandNames)
         }
 
@@ -126,6 +135,7 @@ final class ToolRegistryTests: XCTestCase {
         let convSteady = ToolRegistry.conventions(webEnabled: true, capabilities: steady)
         XCTAssertFalse(convW1.contains("connector"))
         XCTAssertFalse(convW1.contains("style_note"))
+        XCTAssertTrue(convW1.contains("工作台（work_*）"))
         XCTAssertTrue(convW2.contains("connector_call"))
         XCTAssertFalse(convW2.contains("style_note"))
         XCTAssertFalse(convW2.contains("修订成长只能走这 6 个工具"))
@@ -290,7 +300,7 @@ final class ToolRegistryTests: XCTestCase {
         XCTAssertTrue(text.contains("确认卡"))
         XCTAssertFalse(text.contains("按需能力这一档还关着"))
         XCTAssertTrue(text.contains(
-            "按需能力（要用时再取）：connector_list、connector_call、style_note、procedural_learn、question_ask、prospective_add、relationship_propose、user_model_propose；修订只在你说话的回合可调，醒来回合只读。"
+            "按需能力（要用时再取）：connector_list、connector_call、style_note、procedural_learn、question_ask、prospective_add、relationship_propose、user_model_propose、work_delegate、work_status、work_continue、work_stop、work_diff、work_merge、work_discard；修订只在你说话的回合可调，醒来回合只读。"
         ), text)
         XCTAssertFalse(text.contains("connector_subscribe"), "事件订阅暂停：约定里也不列订阅工具")
         XCTAssertTrue(text.contains(
@@ -430,5 +440,22 @@ final class ToolRegistryTests: XCTestCase {
             thirdIssues.contains { $0.contains("连接器组必须恰好 2 个") || $0.contains("连接器组只允许") },
             "\(thirdIssues)"
         )
+    }
+
+    func testWorkConventionsExposeWorkerBudgetAndSplittingGuidance() {
+        let config = WorkConfig(concurrency: 3, timeoutMin: 20, maxSteps: 12)
+        let text = ToolRegistry.conventions(webEnabled: false, workConfig: config)
+        XCTAssertTrue(text.contains("单条子任务上限 50 万 tokens（prompt + completion 累计）/ 最多 12 步 / 最长 20 分钟"), text)
+        XCTAssertTrue(text.contains("调研类每条只 1–2 个子问题"), text)
+        XCTAssertTrue(text.contains("写死输出文件路径并要求边查边写"), text)
+        XCTAssertTrue(text.contains("worker 会在任务分支自行 git commit，任务单里不要禁止 commit"), text)
+        let fallback = ToolRegistry.conventions(webEnabled: false)
+        XCTAssertTrue(fallback.contains("单条子任务有 tokens / 步数 / 时长上限"), fallback)
+        let wake = ToolRegistry.conventions(webEnabled: false, wakeTurn: true, workConfig: config)
+        XCTAssertFalse(wake.contains("单条子任务上限 50 万"), "醒来回合不放派活预算引导：\(wake)")
+        // digest 纳入预算约定：配置变化 → 稳定前缀缓存键变化
+        let d1 = ToolRegistry.digest(webEnabled: false, workConfig: config)
+        let d2 = ToolRegistry.digest(webEnabled: false, workConfig: WorkConfig(concurrency: 3, timeoutMin: 20, maxSteps: 13))
+        XCTAssertNotEqual(d1, d2)
     }
 }

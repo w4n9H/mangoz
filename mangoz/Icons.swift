@@ -15,6 +15,8 @@ struct ZIcon: View {
         case export
         /// P7.1：设置（三条滑杆；与叙事层 `layers` 并排）
         case sliders
+        /// P8.3：工作台（分栏看板）
+        case workbench
     }
 
     let kind: Kind
@@ -136,6 +138,21 @@ private struct IconShape: Shape {
                     height: 4 * scale
                 ))
             }
+        case .workbench:
+            // 工作台：分栏看板（外框 + 左栏竖线 + 右栏两条任务线）
+            path.addRoundedRect(
+                in: CGRect(x: rect.minX + 3 * scale, y: rect.minY + 4 * scale,
+                           width: 18 * scale, height: 16 * scale),
+                cornerSize: CGSize(width: 3 * scale, height: 3 * scale)
+            )
+            path.move(to: p(9, 4))
+            path.addLine(to: p(9, 20))
+            path.move(to: p(12, 8.8))
+            path.addLine(to: p(18, 8.8))
+            path.move(to: p(12, 12.4))
+            path.addLine(to: p(18, 12.4))
+            path.move(to: p(12, 16))
+            path.addLine(to: p(15.5, 16))
         }
         return path
     }
