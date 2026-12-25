@@ -67,7 +67,7 @@ if [[ $RC_TEST -ne 0 ]] && grep -cE 'sandbox_apply: Operation not permitted' "$L
     RC_TEST=$?
 fi
 CASES=$(grep -cE '^Test Case .* passed' "$LOG")
-FAILS=$(grep -cE '^Test Case .* failed|error:' "$LOG")
+FAILS=$(grep -cE '^Test Case .* failed|: error: ' "$LOG")
 if [[ $RC_PKG -eq 0 && $RC_TEST -eq 0 ]]; then
     echo "step1 PASS  swift build · swift test · ${CASES} cases"
 else
@@ -96,9 +96,10 @@ fi
 # ── 汇总 ──────────────────────────────────────────────────────────
 if [[ $FAILED -ne 0 ]]; then
     echo "---- 失败摘要（完整日志: ${LOG}）----"
-    # 只抓"带文件位置的 error"与失败的用例：`error:` 裸行会有 SPM manifest 的环境噪音
-    # （sandbox 降级前的第一次尝试），那不是本次要修的东西。
-    grep -E '^(/|Test Case .* failed)|: error: ' "$LOG" | head -20
+    # 只抓失败的用例与带 ": error: " 的诊断行：`error:` 裸行会有 SPM manifest 的环境噪音
+    # （sandbox 降级前的第一次尝试）；也不要用 ^/ 前缀匹配 —— 那会把所有以绝对路径开头的
+    # warning 算进来，20 行摘要被警告占满、真正失败的用例反而被 head 截掉。
+    grep -E '^Test Case .* failed|: error: ' "$LOG" | head -20
     exit 1
 fi
 

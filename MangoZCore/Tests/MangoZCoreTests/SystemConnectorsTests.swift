@@ -289,10 +289,19 @@ final class SystemConnectorsTests: XCTestCase {
             process.waitUntilExit()
             let detail = String(decoding: errData, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            XCTAssertEqual(
-                process.terminationStatus, 0,
-                "音乐脚本 \(name) 编译失败：\(detail)"
-            )
+            guard process.terminationStatus != 0 else { continue }
+            // 只把「脚本语法错」判红；CI runner 可能没有「音乐」App / 无法加载其脚本字典
+            // （osacompile 报 Unable to find application / Application isn't running / 权限等），
+            // 这类宿主环境问题跳过，否则门禁会被没有 Music 的无头环境误伤。
+            let lower = detail.lowercased()
+            let isSyntaxError = lower.contains("expected")
+                || lower.contains("syntax")
+                || detail.contains("预期")
+                || detail.contains("语法")
+            if !isSyntaxError {
+                throw XCTSkip("本机环境无法编译音乐脚本（\(name)）：\(detail)")
+            }
+            XCTFail("音乐脚本 \(name) 语法错误：\(detail)")
         }
     }
 
