@@ -91,36 +91,42 @@ public enum WorkSandbox {
     ]
 
     /// 任务专用 TMPDIR 下的绝对路径集合（profile 文本用）。
+    ///
+    /// Seatbelt 的路径匹配按字面量做，不会自动把 `/var/...` 折算成 `/private/var/...`：
+    /// 临时目录（`/var/folders/...`）这类经过符号链接的路径若只写解析后的形式，
+    /// worktree 内写入会被拒、`home/.mangoz` 的 deny 也能被未解析别名绕过。
+    /// 因此每个路径同时列出「标准化原样」与「解析符号链接后」两种写法。
     public static func profileText(_ paths: WorkSandboxPaths) -> String {
-        let worktree = quote(paths.resolvedWorktree.path)
-        let taskTmp = quote(paths.resolvedTaskTmp.path)
-        let git = paths.resolvedMainGitDir
+        let worktree = subpathRules(paths.worktree)
+        let taskTmp = subpathRules(paths.taskTmp)
+        let git = paths.mainGitDir
         let taskID = paths.taskID
-        let worktreeMeta = quote(git.appending(path: "worktrees").appending(path: taskID).path)
-        let objects = quote(git.appending(path: "objects").path)
-        let mangozRefs = quote(git.appending(path: "refs").appending(path: "heads").appending(path: "mangoz").path)
-        let mangozLogs = quote(
-            git.appending(path: "logs").appending(path: "refs").appending(path: "heads").appending(path: "mangoz").path
+        let worktreeMeta = subpathRules(git.appending(path: "worktrees").appending(path: taskID))
+        let objects = subpathRules(git.appending(path: "objects"))
+        let mangozRefs = subpathRules(
+            git.appending(path: "refs").appending(path: "heads").appending(path: "mangoz")
         )
-        let home = paths.resolvedHome
-        let homeMangoz = quote(home.appending(path: ".mangoz").path)
-        let homeSSH = quote(home.appending(path: ".ssh").path)
+        let mangozLogs = subpathRules(
+            git.appending(path: "logs").appending(path: "refs").appending(path: "heads").appending(path: "mangoz")
+        )
+        let homeMangoz = subpathRules(paths.home.appending(path: ".mangoz"))
+        let homeSSH = subpathRules(paths.home.appending(path: ".ssh"))
         return """
         (version 1)
         (allow default)
         (deny file-write*)
         (allow file-write*
-          (subpath \(worktree))
-          (subpath \(taskTmp))
-          (subpath \(worktreeMeta))
-          (subpath \(objects))
-          (subpath \(mangozRefs))
-          (subpath \(mangozLogs))
+          \(worktree)
+          \(taskTmp)
+          \(worktreeMeta)
+          \(objects)
+          \(mangozRefs)
+          \(mangozLogs)
           (literal "/dev/null")
           (literal "/dev/tty")
           (subpath "/dev/fd"))
-        (deny file-read* (subpath \(homeMangoz)) (subpath \(homeSSH)))
-        (allow file-read* (subpath \(worktree)) (subpath \(taskTmp)))
+        (deny file-read* \(homeMangoz) \(homeSSH))
+        (allow file-read* \(worktree) \(taskTmp))
         """
     }
 
@@ -186,6 +192,15 @@ public enum WorkSandbox {
             spawnPrefix: prefix,
             shouldCancel: shouldCancel
         )
+    }
+
+    /// 一条路径的 SBPL `subpath` 规则（原样 + 解析符号链接后，去重）。
+    private static func subpathRules(_ url: URL) -> String {
+        let standardized = url.standardizedFileURL
+        var forms = [standardized.path]
+        let resolved = standardized.resolvingSymlinksInPath().path
+        if resolved != forms[0] { forms.append(resolved) }
+        return forms.map { "(subpath \(quote($0)))" }.joined(separator: " ")
     }
 
     /// SBPL 字符串字面量（转义 `\` 与 `"`）。

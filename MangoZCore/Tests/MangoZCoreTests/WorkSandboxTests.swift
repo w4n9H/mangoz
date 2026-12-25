@@ -38,19 +38,37 @@ final class WorkSandboxTests: XCTestCase {
         XCTAssertTrue(text.contains("(deny file-write*)"))
         XCTAssertTrue(text.contains("(allow file-write*"))
 
+        let rawRoot = worktree.standardizedFileURL.path
         let root = worktree.resolvingSymlinksInPath().path
+        let rawTmp = taskTmp.standardizedFileURL.path
         let tmp = taskTmp.resolvingSymlinksInPath().path
         let git = mainGitDir.resolvingSymlinksInPath().path
+        let rawHome = home.standardizedFileURL.path
         let resolvedHome = home.resolvingSymlinksInPath().path
-        XCTAssertTrue(text.contains("(subpath \"\(root)\")"), "允许写 worktree")
-        XCTAssertTrue(text.contains("(subpath \"\(tmp)\")"), "允许写任务 TMPDIR")
+        // 允许路径：符号链接原样与解析后两种写法都要在（Seatbelt 按字面量匹配，见 profileText 注释）
+        for path in Set([rawRoot, root]) {
+            XCTAssertTrue(text.contains("(subpath \"\(path)\")"), "允许写 worktree：\(path)")
+        }
+        for path in Set([rawTmp, tmp]) {
+            XCTAssertTrue(text.contains("(subpath \"\(path)\")"), "允许写任务 TMPDIR：\(path)")
+        }
         XCTAssertTrue(text.contains("(subpath \"\(git)/worktrees/wt_1a2b\")"))
         XCTAssertTrue(text.contains("(subpath \"\(git)/objects\")"))
         XCTAssertTrue(text.contains("(subpath \"\(git)/refs/heads/mangoz\")"))
         XCTAssertTrue(text.contains("(subpath \"\(git)/logs/refs/heads/mangoz\")"))
         XCTAssertTrue(text.contains("(literal \"/dev/null\")"))
-        XCTAssertTrue(text.contains("(deny file-read* (subpath \"\(resolvedHome)/.mangoz\") (subpath \"\(resolvedHome)/.ssh\"))"))
-        XCTAssertTrue(text.contains("(allow file-read* (subpath \"\(root)\") (subpath \"\(tmp)\"))"))
+        // deny 同时覆盖未解析别名（/var/...）与解析后路径（/private/var/...），不能只写一种
+        let denyLine = text.split(separator: "\n").first { $0.contains("(deny file-read*") }
+        XCTAssertNotNil(denyLine)
+        for path in Set([rawHome, resolvedHome]) {
+            XCTAssertTrue(denyLine?.contains("(subpath \"\(path)/.mangoz\")") == true, "禁读 .mangoz：\(path)")
+            XCTAssertTrue(denyLine?.contains("(subpath \"\(path)/.ssh\")") == true, "禁读 .ssh：\(path)")
+        }
+        let allowReadLine = text.split(separator: "\n").first { $0.contains("(allow file-read*") }
+        XCTAssertNotNil(allowReadLine)
+        for path in Set([rawRoot, root, rawTmp, tmp]) {
+            XCTAssertTrue(allowReadLine?.contains("(subpath \"\(path)\")") == true, "允许读：\(path)")
+        }
         // 不能把整个 home / 主仓库根 / 磁盘根放行成可写
         XCTAssertFalse(text.contains("(allow file-write* (subpath \"\(resolvedHome)\"))"))
         XCTAssertFalse(text.contains("(allow file-write* (subpath \"\(root)/..\"))"))
