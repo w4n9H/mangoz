@@ -3,7 +3,7 @@ import Foundation
 /// Worker 的系统提示词（P8 §5）与任务单消息。
 ///
 /// 角色（研发 / 文档 / 数据等）P8.1–P8.3 不做：`systemPrompt(role:)` 只留 `general` 一个分支，
-/// 真需要时 P8.4+ 再按内置预设（提示词 + 工具子集）扩展（见 `docs/P8-workbench-design.md` 追加 4）。
+/// 真需要时 P8.4+ 再按内置预设（提示词 + 工具子集）扩展（见 `docs/P8-functional-design.md` 追加 4）。
 public enum WorkPrompt {
     /// 当前唯一角色；任务事件里 `role?` 缺省即此值。
     public static let generalRole = "general"

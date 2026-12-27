@@ -1,0 +1,228 @@
+# MangoZ 功能设计文档 · P9（信任与可交付：先止血、补齐可见性，再谈收敛）
+
+> 状态：设计草案 v1 · 2026-12-25 · **P9.1 ✅（2026-12-28，见 §16）**；Q1–Q5 待拍板（P9.1 按 Q3 建议值执行）
+> 版本历史：
+> v1.0（2026-12-25）：产品评审后的执行路线第一段。原路线 P8–P10（信任 / 收敛 / 验证）因 **P8 编号已被「工作台」占用**（`docs/P8-functional-design.md`）而顺延为 **P9（信任与可交付）/ P10（收敛与可验证）/ P11（验证与抉择，另文）**；本文为 P9。
+> 一句话：**不加任何新能力**。先堵「承诺与实现」的裂缝（shell 只读越界、授权只有两档、审批来源不可见）、补一张「今日一页」信任面、补 CI，然后发 `0.2.0`。
+> 前置：`docs/P0-functional-design.md`（§4 路线、D5 / D9 工程纪律、提交规范）、`docs/P3-functional-design.md`（工具契约 / 四档 effect / `ShellClassifier` / `PathGate` / 审批卡 + 回执）、`docs/P4-functional-design.md`（唤醒 / 预算）、`docs/P6-functional-design.md`（成长）、`docs/P7-functional-design.md`（连接器 2.0 / `meta.access` / 评估）、`docs/P8-functional-design.md`（工作台）。
+> 设计取舍参考（不引入依赖）：产品评审结论「信任是唯一资产、一次事故归零」——**先可见地拒绝、再信任地放行**。
+
+## 1. 目标与验收
+
+当前有两条必须同时解决的现实：① 对一个「记得你所有事、能跑命令、能发邮件、能删日程」的常驻助理，任何一次注入导致的误发 / 误删都会让用户永久卸载；而现有实现里「只读 shell 不过 `PathGate`、命令替换可绕过审批、全访问没有中间态」都能被注入触发——这是**产品承诺与实现的裂缝**，不是普通 bug 列表。② 用户离开一会（30 分钟卡过期默认拒）任务就断半路，烦够的人只能切「完全访问」，那是把全部安全边界一次关掉。
+
+P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
+
+1. **注入 / 越界路径全部有确定性测试且为绿**：未加引号的命令替换 / 进程替换一律降级 `write`；只读命令 argv 直执行不过 `zsh -lc`；只读路径逐个过 `PathGate`（收紧为「只读 = 工作区内只读」）；`sudo` / 不可逆模式检查扩到整串；新增用例 ≥ 18 个。
+2. **授权三档**：`普通 / 时间盒（30 分钟）/ 完全访问`。任何档位下**不可逆动作至少一次确认**；时间盒到期自动回落普通并留一条可查记录；醒着回合只读闸只对时间盒（有效期内）与完全访问放开。
+3. **「今日一页」信任面**：一张卡回答四个问题——今天她主动了几次、为什么、估花了多少、动了什么 / 回执在哪 / 可撤哪些——并带「暂停所有主动」「结束时间盒」「撤销待执行授权」；数据全来自账本投影，**不调模型**。
+4. **首启说清三件事**：数据会发往哪个模型服务、key 只存在本机钥匙串、账本只在本机可导出；并给出估算花费口径。
+5. **CI 补位**：push / PR 跑 Core 与 App 构建；只有 tag 才走 `release.yml` 发版。
+6. **发 `0.2.0`**：`./scripts/gate.sh` → `GATE GREEN`；README / CHANGELOG / 本稿状态与 Q 回填；顺带完成 `P7.8` 遗留的文档与手测点验。
+
+**工期**：原估 8–12 人日偏乐观。按实况（shell 改造 + 新用例、三档授权 + 过期留痕、今日一页读模型 + UI、CI、收尾发版）估 **15–20 人日**；专注约 2–3 周、业余节拍 3–4 周。若时间不够，**P9.1 / P9.2 / P9.5 不可砍**，P9.4 文案与 P9.6 里的 P7.8 回填可压缩。
+
+## 2. 范围
+
+**做**：只读 shell 封洞 + 只读 `PathGate`；授权三档与不可逆确认；审批卡来源标记；「今日一页」信任面；首启隐私与费用说明；`ci.yml`；发版 `0.2.0`。
+
+**不做**：任何新连接器 / 新工具 / 新叙事页签；不动 `schema v4` / 15 类事件 / 账本格式；不做叙事层收敛与成本预算（P10）；不做连接器事件订阅恢复（P10.3）；不引入向量、同步、账号、Windows / iOS；不新增第三方依赖。
+
+## 3. 工程骨架（增量）
+
+| 层 | 位置 | 改动 |
+|---|---|---|
+| 命令分类 | `MangoZCore/Sources/MangoZCore/Tools/ShellTools.swift`（`ShellClassifier` / `ShellVerdict`） | 替换语法降级 `write`；`sudo` / 不可逆判定扩整串 |
+| 只读执行 | 同上（`Shell.run`，现默认 `/bin/zsh -lc`） | 只读白名单改 **argv 直执行**（不经 shell）；只读路径抽取后过 `PathGate` |
+| 路径闸 | `MangoZCore/Sources/MangoZKit/PathGate.swift`（`PathGate` / `PathVerdict` / `PathGateDenial`） | 新增只读路径判定入口（每个路径参数 `inRoot` 才自动；硬边界 `denied`；根外写类 `needsApproval`） |
+| 访问档位 | `MangoZCore/Sources/MangoZCore/Runtime/AccessConfig.swift`（`AccessMode` / `AccessConfig`） | 增 `.timeBoxed` + `expiresAt`；过期视作 `.normal` |
+| 门禁执行 | `MangoZCore/Sources/MangoZCore/Tools/ToolExecutor.swift`（`allowsFullAccess()` / `fullAccess` / `autoApproved`） | 按三档给放行；`irreversible` 恒出卡；时间盒到期回落留痕；只读 shell 走新判定 |
+| 审批卡 | `MangoZCore/Sources/MangoZCore/Tools/ApprovalCenter.swift` + 预览结构 / App 卡视图 | 卡加「来源含外部内容」标记位；`irreversible` 双确认不变 |
+| 信任页读模型 | 新增 `MangoZCore/Sources/MangoZCore/Lookback/TrustFeed.swift`（纯函数） | `TrustPage.build(events:approvals:usage:now:timeZone:)` |
+| App 状态 / UI | `mangoz/AppModel.swift`、`NarrativeLayerView.swift`（`todaySection` 顶部）、`SettingsLayerView.swift`（访问模式下拉）、`OnboardingView.swift`（隐私与费用页） | 信任卡；三档下拉 + 倒计时；首启说明 |
+| CI | `.github/workflows/ci.yml`（新增） | push / PR 跑门禁；tag 仍走既有 `release.yml` |
+| 文档 | 本稿、`docs/P7-functional-design.md`（P7.8 回填）、`README.md`、`CHANGELOG.md` | 版本号 0.2.0、结论、手测 |
+
+## 4. P9.1 只读 shell 封洞与只读 `PathGate`
+
+### 4.1 分类规则（`ShellClassifier`）
+
+维持「默认拒绝」姿态，四类结果 `read / write / irreversible / denied` 不变，只收紧 `read` 入口：
+
+- **命令替换 / 进程替换降级**：tokenize 遇到**未加引号**的 `$(`、反引号 `` ` ``、`${`、`<(`、`>(` 一律直接 `write`（走确认卡；由人看）；单引号内与转义后的字面量不算。
+- **整串检查**：`sudo` / `doas`、不可逆模式（`rm -rf`、`dd of=`、`mkfs*`、`git push --force` / `reset --hard` / `clean -fd`、`kill -9` 等）从「逐段」扩到**原始整串**再判一遍；变量 / 参数里藏的命令不因分段而漏判。
+- **只读白名单不变**（`ls / cat / head / tail / wc / pwd / stat / file / date / which / echo / printf / sort / uniq / cut / tr / grep / rg / find / git / swift`），但：
+  - `read` 仅在**无重定向**、全部段在只读白名单、且**全部路径参数通过只读 `PathGate`** 时成立；
+  - `grep / rg / find / git / swift` 额外要求整串无 `$` / 反引号才允许自动（否则 `write` 确认）；
+  - 其余一律 `write`。
+
+### 4.2 只读执行不过 shell
+
+只读命令改由固定「命令名 → 绝对路径」表（`/bin/ls`、`/bin/cat`、`/usr/bin/head`、`/usr/bin/tail`、`/usr/bin/wc`、`/bin/pwd`、`/usr/bin/stat`、`/usr/bin/file`、`/bin/date`、`/usr/bin/which`、`/bin/echo`、`/usr/bin/printf`、`/usr/bin/sort`、`/usr/bin/uniq`、`/usr/bin/cut`、`/usr/bin/tr`、`/usr/bin/grep`、`/usr/bin/find`、`/usr/bin/git`、`/usr/bin/swift` 等，按本机存在性映射）**直接 `execve` 传 argv**，不经 `/bin/zsh -lc`；管道拆段分别执行（只在各段都是白名单、且无重定向时）；`~` / 通配符 / 环境变量展开**不自动做**，遇到即降级 `write`。
+> 取舍：只读白名单里少数依赖 shell 展开的用法（glob、`~`、管道内 `grep` 组合）会退回确认卡——这是**有意的体感代价**，卡上说明原因并提供「继续执行」确认，而不是静默变笨。
+
+### 4.3 只读路径过 `PathGate`
+
+- 从 argv 抽「路径类参数」：位置参数 + 按命令给的路径选项白名单（如 `find` 起始目录、`grep` 的 `<path...>`、`git -C`、`head/tail` 文件参数等）；`-` 开头且不是已知路径选项的参数跳过；无路径参数（如 `pwd`、`date`）只需 cwd 在根内。
+- 每个路径：绝对路径直接用，相对路径按当前 cwd 拼；`realpath` 解引用后判定：
+  - 在任一 `WorkspaceConfig` 授权根内 → `inRoot`（自动可跑）；
+  - 命中硬边界（`PathGateDenial`：`~/.ssh`、`.env*`、凭据 / 密钥后缀、`~/Library`、系统禁根、家目录本身、符号链接逃出根）→ `denied`（直接拒，**不出确认卡**，把 `message` 原文翻给用户）；
+  - 根外但非硬边界 → 不自动；整条命令降级 `write`（确认卡显示「读了工作区外的路径」）。
+- **口径统一**：只读语义收紧为「**工作区内只读**」——`cat ~/.ssh/id_rsa`、`cat /etc/hosts` 不再自动；确需读工作区外文件时，人确认后可执行（`irreversible` / 敏感文件仍不可）。
+
+### 4.4 测试（先红后绿，≥ 18 例）
+
+- `ShellClassifyTests`（扩）：未加引号 `$(...)` / 反引号 / `${...}` / `<(...)` / `>(...)` → 非 `read`（≥ 5）；单引号与转义 → 仍 `read`（2）；重定向 → `write`（1）；`sudo` / `doas` 带管道 / 带参数仍 `denied`（2）；`rm -rf` / `mv` 等藏在 `&&` / `;` / 参数串仍 `irreversible`（3）。
+- 只读 argv 执行（新 `ShellReadOnlyTests`）：`ls` / `cat` 工作区内自动、不经过 `sh`（注入 `echo` 的 `PATH` 或 `.zshenv` 不被执行）；管道两段白名单；工作区外路径 → 降级 `write`；`~/.ssh/id_rsa` / `.env` → `denied`；symlink 逃出 → `denied`（≥ 8）。
+- 门禁口径：`ToolExecutor` 层「只读 shell 实际执行路径」用例 ≥ 3（正常 / 根外 / 硬边界）。
+
+## 5. P9.2 授权中间态
+
+### 5.1 三档定义
+
+| 档位 | 行为 | 期限 | 醒着回合只读闸 |
+|---|---|---|---|
+| 普通（默认） | 写 / 外部动作出卡；不可逆双确认 | 无 | 只读 |
+| 时间盒 | 写 / 外部动作免确认；**不可逆仍至少一次确认** | 30 分钟（`expires_at`） | 视同放开（仅有效期内） |
+| 完全访问 | 写 / 外部动作免确认；**不可逆仍至少一次确认**（改变现契约，拍板 Q2） | 无 | 放开 |
+
+不变式（**不随档位放开**）：`sudo` 拒绝；`PathGate` 硬边界；红线（`RedlineGuard`）；连接器逐工具 scope 与「双确认」；不可逆动作；所有预算闸（`UsageMeter` 计数 / 时间盒不绕过预算，单测守住）。
+
+### 5.2 存储与回落（schema 不变，Q 拍板细节）
+
+- 仍走 `system(config, key:"access")` 事件折 `meta.access`，不新增事件类型与表列：
+  - 普通 / 完全访问：`{ "mode": "normal" | "full_access" }`（旧值原样兼容）；
+  - 时间盒：`{ "mode": "time_boxed", "expires_at": "<ISO8601>" }`；
+  - 到期回落：读侧 `AccessConfig.load(projector:now:)` 对过期直接视为 `.normal`（投影不可写）；下一个门禁 / tick 写一条 `system(config, key:"access", value:{mode:"normal", expired_from:"time_boxed"})` 留痕（幂等，防重复写）。
+- 投影重建确定性：`meta.access` 仍由配置事件折出，`expired_from` 字段只作展示与审计，不参与状态判定，重建逐字节一致。
+
+### 5.3 UI 与入口
+
+- M 输入条底部模式按钮：`普通模式 / 时间盒 30 分钟 / 完全访问`；时间盒显示倒计时（「还剩 18 分钟」），点开可「结束时间盒」立刻回普通。
+- 审批卡：标题下加一行小字——**「来源含外部内容（网页 / 邮件 / 连接器结果），请确认是否是你想要的」**。判定：本次回合上下文含 `<untrusted>` 块，或当前卡由连接器 / 网页内容触发的工具调用产生（只做提示，不自动改 effect）。
+- 首启与 `onboarding` 的文案同步（见 P9.4）。
+
+### 5.4 测试
+
+- `AccessModeTests`（扩）：旧值 `normal` / `full_access` 解码；`time_boxed` 有效 / 过期边界（提前 1 s / 过期 1 s）；`expires_at` 缺失或非法 → 回落 `.normal`；到期回落只写一次 `system` 事件且重建一致。
+- `ToolExecutor` 授权矩阵（扩）：三档 × `effect`（read/write/external/irreversible）× 预算耗尽；断言 `full_access` / `time_boxed` 下 `irreversible` 仍出卡；`time_boxed` 到期后立即出卡；`sudo` / `PathGate` 硬边界在三档下仍拒。
+- 审批卡来源标记：含 `<untrusted>` 的回合 → 卡带标记；纯用户指令 → 不带。
+
+## 6. P9.3 「今日一页」信任面
+
+### 6.1 读模型 `TrustPage`（纯函数，只读投影 + 账本，不调模型、不联网）
+
+`TrustPage.build(events:approvals:usage:now:timeZone:)`：
+
+| 格 | 数据来源（全部现成） |
+|---|---|
+| 今天主动了几次 | 今日 `assistant_message` 事件中 `kind ∈ {proactive, brief}` 的条数（与 `UsageMeter` 的主动预算口径一致） |
+| 为什么 | 每条对应的触发来源与摘要：`wake` / `heartbeat` / `connector_event` / `brief` / `ask` 事件的 `op` 与摘要 |
+| 估花了多少 | 今日 `assistant_message.usage`（已有 `TokenUsage`）按**当前模型单价快照**求和 + `UsageMeter` 的生图等 CNY 记录；界面标「估算 · 以账单为准」，口径与单价快照放 help |
+| 动了什么 / 回执在哪 | 今日 `tool_result(status: ok / pending)` 中带副作用的动作（`receipt_id` / `approval` / `blob` / `pointer` / 连接器写工具）清单 + 回执 ID，可跳对应审批卡或回执详情 |
+| 可撤哪些 | **只列能撤的**：待执行审批（未决）、生效中的时间盒授权、已连接的连接器写 scope；**明确写「已发出的邮件 / 已删除的内容不可撤，只留回执」** |
+
+### 6.2 动作（全部本地状态，不调模型）
+
+- **暂停所有主动**：暂停主动开口 / 心跳唤醒 N 小时（建议 2 小时，可改），写现有静音/偏好配置（投影读即生效）；按钮文案明示「不会停掉你发起的对话」。
+- **结束时间盒**：写 `system(config, key:"access")` 回 `normal`。
+- **撤销待执行授权**：列出未决审批 + 连接器写 scope，可逐条拒 / 收回。
+- **停止本次任务**（若正在写）：沿用 M 现有停止钮路径。
+
+### 6.3 界面落点
+
+放叙事层「今天」页签顶部（`NarrativeLayerView.todaySection` 之前加一张卡），不新增页签；P10.2 收敛后「今天」会成为默认首屏页签之一，卡自然成为第一眼。卡内不出现 seq / 账本术语 / 内部指标名（用「主动了几次 / 为什么 / 花了多少 / 动了什么」的人话）。
+
+### 6.4 测试
+
+- `TrustFeedTests`（新，纯函数造事件）：计数口径（proactive / brief / 被动回复不计）；「为什么」来源映射；费用估算舍入与无 usage 行；动作清单只含有副作用结果、不含只读；可撤清单只含待执行与时间盒；空数据返回空态而非假数。
+- 不新增 schema / 事件类型；`Projector` 不新增写路径。
+
+## 7. P9.4 首启隐私与费用说明
+
+- `OnboardingView` 首屏（或 `M` 首次展开）加一张紧凑说明卡（不占步骤数）：**数据发往 MiniMax（与可选 DeepSeek）模型服务用于生成回复；API key 只存本机钥匙串；对话与账本只存本机 `~/.mangoz`，可随时导出带走；后台主动会消耗你自己的额度，费用在「今天 → 今日一页」可估算查看**。
+- 费用口径同 P9.3；不在本版做预算拦截（P10.1）。
+- 审批卡 / 连接器授权处延续已有 `<untrusted>` 的可见翻译（「这段内容来自网页 / 邮件」，P9.2 卡上标记）。
+
+## 8. P9.5 CI
+
+- 新增 `.github/workflows/ci.yml`：`push`（main + 非 release 分支）与 `pull_request` 触发；`macos-15` runner、挑 Xcode、跑 `./scripts/gate.sh`（Core 单测 + App 构建 warnings=0），缓存 SwiftPM 依赖；总时长目标 ≤ 6 分钟。
+- `release.yml` 不变：仍只由 `v*` tag 触发（含复跑门禁 + 打包 + Release 正文）。
+- 不把 live 评测、任何联网模型调用放进 CI（P10.4 的 live 行为评测只在发版前人工跑）。
+
+## 9. 事件 / 投影 / 兼容（schema 保持 v4）
+
+- **不新增 EventType、不改表结构**；只扩 `meta.access` 的 JSON 值与既有 `system(config)` 事件。
+- 旧账兼容：`normal` / `full_access` 原样；非法 / 未知 `mode` 与坏 `expires_at` 一律回落 `.normal`。
+- 重建一致：`meta.access` 折库确定；时间盒到期本身不写事件（读侧判过期），回落事件只在主动发现时写一次。
+- `UsageMeter` 仍从既有事件回填，不新增账本字段。
+
+## 10. 分步与状态
+
+| 步 | 内容 | 状态 |
+|---|---|---|
+| P9.1 | shell 只读封洞（替换语法降级 / argv 直执行 / 只读 `PathGate` / 整串检查）+ 新用例 ≥ 18 | ✅ 2026-12-28（见 §16） |
+| P9.2 | 授权三档（时间盒 30 min + 到期回落留痕）+ 不可逆恒确认 + 审批卡来源标记 | ⬜ 待开工 |
+| P9.3 | 「今日一页」读模型 `TrustPage` + 叙事层「今天」顶部卡片 + 三个动作 | ⬜ 待开工 |
+| P9.4 | 首启隐私与费用说明 + 外部来源可见翻译 | ⬜ 待开工 |
+| P9.5 | `.github/workflows/ci.yml`（push / PR 门禁；tag 走 release） | ⬜ 待开工 |
+| P9.6 | 收尾发 `0.2.0`：P7.8 手测清单点验、Q1–Q5 回填、README / CHANGELOG、tag `v0.2.0` | ⬜ 待开工 |
+
+## 11. 手测清单（P9.6 由用户实机点验）
+
+1. 工作区内 `ls` / `cat` 自动跑；`cat ~/.ssh/id_rsa` 直接拒且给原因；`cat /etc/hosts` 出确认卡（提示读了工作区外）；`echo $(id)` / `` ls `pwd` `` / `cat <(ls)` 出确认卡不是自动；`rm -rf` 仍两段确认；`sudo ls` 直接拒。
+2. 输入条模式切到「时间盒 30 分钟」→ 普通写操作不再弹卡、`rm -rf` 仍弹卡；切回 / 过期后恢复弹卡；过期后能查到一条回落记录；倒计时与「结束时间盒」可用。
+3. 「今天 → 今日一页」：主动次数 / 原因 / 估算花费 / 动作与回执四项与账本对得上；点「暂停所有主动 2 小时」后不再主动开口；点未决审批的撤销可用；文案没有 seq / 账本术语；卡里没有假数（无数据=空态）。
+4. 从邮件 / 网页内容诱发的写操作，审批卡出现「来源含外部内容」提示；纯用户指令不出现。
+5. 首启能看到隐私与费用说明卡（数据去哪、key 在哪、账本可达、费用可查）。
+6. 新开 PR 能看到 CI 跑门禁；`v0.2.0` tag 仍触发既有 release。
+7. 全程 `./scripts/gate.sh` → `GATE GREEN`；构建产物 `CFBundleShortVersionString = 0.2.0`。
+
+## 12. 拍板问题（Q1–Q5，开工前定；建议值可默认采用）
+
+| # | 问题 | 建议 |
+|---|---|---|
+| Q1 | 目标用户 | **先做同类开发者 beta，不追大众**（分发 / 签名 / 定位收效在 P10，不在 P9） |
+| Q2 | 完全访问去留 | **保留三档**；`full_access` 下 `irreversible` 也保留一次确认（改现契约）；时间盒默认 30 分钟一档，不做自定义时长 |
+| Q3 | shell 只读边界 | **收紧到「工作区内只读」**；只读白名单 argv 直执行，`grep / rg / find / git / swift` 无 `$` / 反引号才放行；工作区外阅读降级确认卡，敏感文件直接拒 |
+| Q4 | 「今日一页」落点与费用口径 | 放**叙事层「今天」页签顶部**（不新增页签）；费用按 token × 当前单价快照估算、界面标「估算」，只显示本地消耗 |
+| Q5 | 首启隐私与费用说明必要性 | **必需**（单独紧凑卡，不占 onboarding 3 题；措辞只写事实，不写营销） |
+
+## 13. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| 只读 shell 收紧后功能体感变差（glob / `~` / 管道失效） | 降级到确认卡而非死拒，卡上写清原因；保留 `grep / rg / find / git / swift` 条件放行；手测项 1 覆盖典型用法 |
+| argv 直执行与 shell 语义差异（通配、引号） | 只读路径不支持 shell 展开即明确提示；单测覆盖；不假装支持 |
+| 时间盒被当成绕过预算 / 红线 / 安全边界的新洞 | §5.1 不变式写成 `ToolExecutor` 授权矩阵单测（三档 × effect × 预算），先红后绿 |
+| 不可逆恒确认惹恼完全访问老用户 | 拍板 Q2；文案写清「不可逆动作永远多问一次」；倒计时透明 |
+| 信任页变相成为第二个账本 / 内部工具外露 | 卡片只用人话四格 + 可撤动作；不出现 seq / 指标名；读模型纯函数无写路径 |
+| CI 跑太慢 / macOS runner 成本 | 仅 push main + PR；缓存 SwiftPM；不跑 live 评测、不跑 release 打包 |
+| 误伤 P7.8 手测结尾 | P9.6 把它们并入发版点验，不另起一轮 |
+
+## 14. 明确不做
+
+- 不加新连接器 / 新工具 / 新叙事层页签；不动 `schema v4` 与 15 类事件；不改账本格式。
+- 不做叙事层收敛、设置分类压缩、成本预算拦截（P10）。
+- 不恢复连接器事件订阅（P10.3）。
+- 不做签名 / 公证 / 自动更新（P10.6，先拍板再买账号）。
+- 不上向量 / 云同步 / 账号体系 / Windows / iOS；不把 W1–W4 狗粮流程做成用户可见的考核。
+
+## 15. 变更范围预估
+
+- Core：`Tools/ShellTools.swift`、`Tools/ToolExecutor.swift`、`Runtime/AccessConfig.swift`、`Tools/ApprovalCenter.swift`（提示标记）、新增 `Lookback/TrustFeed.swift`、可能 `PathGate.swift`（只读判定入口）；测试：`ShellClassifyTests`、新 `ShellReadOnlyTests`、`AccessModeTests`、`ToolExecutor` 授权矩阵用例、新 `TrustFeedTests`。
+- App：`AppModel.swift`（三档状态 / 信任页数据）、`MView.swift`（模式下拉 + 倒计时）、`NarrativeLayerView.swift`（今日一页）、`OnboardingView.swift`（隐私说明）、审批卡视图来源小字。
+- 工程：`.github/workflows/ci.yml`、`CHANGELOG.md`、`README.md`（版本号位点与安装示例）、`docs/P7-functional-design.md`（P7.8 回填）、本稿。
+
+## 16. 实现记录
+
+### P9.1（2026-12-28）只读 shell 封洞与只读 `PathGate`
+
+按 §4 与 Q3 建议值落地（只读语义收紧为「**工作区内只读**」）：
+
+- **分类器（`ShellClassifier`）**：① 替换语法降级：未加引号（及双引号内生效）的 `$(` / 反引号 / `${` / `<(` / `>(` 一律 `write`；单引号与反斜杠转义的字面量不算。② 整串检查：`sudo` / `doas` 逐段 + `env / command / xargs` 等包装链 + 参数串 + 替换内容；不可逆模式（`rm -rf`、`dd of=`、`git push --force` 等）额外扫非纯只读命令的参数后缀与替换内容；`sh / bash / zsh / dash / ksh / fish -c` 与 `eval` 的参数递归分类（嵌套 4 层）取最坏。③ 只读白名单不变，但新增：不受支持的 shell 展开（未加引号 / 双引号内的 `$`、未加引号的 `~`、通配符 `* ? [ {`）降级 `write`；`grep / rg / find / git / swift` 整串含 `$` / 反引号不自动；`sort -o / --output`、`uniq` 第二位置参数（输出文件）不算只读；带路径的命令名（`./ls`）不自动。④ 新 `ShellEvaluation` 带确认卡说明（替换语法 / 读了工作区外的路径 / 缺少固定可执行路径）。
+- **只读 argv 直执行（`ShellDirect` / `ShellRunner.runArgv`）**：21 个白名单命令映射固定绝对路径（按本机存在性，`rg` 依次找 `/opt/homebrew/bin/rg`、`/usr/local/bin/rg`、`/usr/bin/rg`）；`read` 时 `ToolExecutor` 用 `ShellClassifier.readOnlyPipeline` 取 argv，多段按管道由 `ShellRunner` 逐段 `posix_spawn` 连接（`/dev/null` 作首段 stdin），**不经过 `/bin/zsh -lc`**，`.zshenv` / 注入 `PATH` 不生效；缺失固定可执行路径的只读命令降级 `write`。取消 / 超时杀全部子进程组（`ShellCancelControl` 改多 pid 集合）。写类批准后仍走 zsh；`job` 后台任务不变。
+- **只读 `PathGate`**：`PathGate.checkReadOnly(_:cwd:)` 返回 `inRoot / needsApproval / denied`（不要求路径存在）：硬边界（禁根、家目录本身、`~/Library`、敏感文件、符号链接逃出根）→ `denied`（原文翻给用户、不出卡）；根外非硬边界 → 整条命令降级 `write`，确认卡追加「读了工作区外的路径：…」；每个只读路径参数按命令抽取（位置参数 + 已知路径选项：`grep / rg -f`、`find` 起始目录与 `-newer`、`git -C / --git-dir / --work-tree / --`、`file -f / -m` 等；`grep / rg` 首个位置参数是 pattern，不算路径）。`~` / 环境变量等仍不自动展开，但硬边界（如 `cat ~/.ssh/id_rsa`）先拒；只读执行前 `performShell` 仍先校验 cwd 在根内。
+- **测试**：`ShellClassifyTests` +7 方法（替换语法 7 命令 / 引号与转义 4 / 重定向 2 / sudo·doas 整串 5 / 参数串不可逆 5 + 2 反例 / shell 展开降级 6 / sort·uniq 输出 5）；新增 `ShellReadOnlyTests` 6 例（argv 直执行无 `.zshenv` / 无 `PATH` 注入、工作区内只读自动、管道分段、根外降级确认卡 + 卡上原因、敏感文件与符号链接硬拒不出卡、替换语法出确认卡）；`PathGateTests` +3 例（根内 / 根外 / 硬边界）。`GateTests.testShellNonZeroExitIsReportedAsError` 改用工作区内相对路径（工作区外只读现在按设计走确认卡）。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1101 例执行、0 失败、2 例既有 skip；App 构建 warnings=0）。
+- 已知边界：只读命令不再自动做 shell 展开（glob / `~` / `$VAR` / 管道中依赖展开的写法退回确认卡，卡上说明原因）；`job` 后台任务仍走 zsh（start 永远确认）；非 shell 解释器（`python -c` 等）里的隐藏破坏命令只按 `write` 确认，不升级为不可逆。

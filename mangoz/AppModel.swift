@@ -353,7 +353,7 @@ final class AppModel: ObservableObject {
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
-    /// 对话区性能（P9）：账本增量读游标 / 消息增量水位 / 显示窗口
+    /// 对话区性能（P7.9）：账本增量读游标 / 消息增量水位 / 显示窗口
     private var feedCursor: LedgerReader.Cursor?
     private var messageHighWater: Int64 = 0
     private var feedInitialized = false
@@ -1723,7 +1723,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 投影刷新（P9 对话区性能：增量 + 窗口化）：
+    /// 投影刷新（P7.9 对话区性能：增量 + 窗口化）：
     /// - 账本只从 `feedCursor` 起增量读新追加的行（首次才读全量），不再每次重读 / 重解码整本账；
     /// - 消息按 `messageHighWater` 增量追新，内存只留最近 `messageWindowLimit` 条（顶部可「加载更早」）；
     /// - 时间流 `feedItems` 只算窗口内的那段事件 / 消息 / 卡，成本不随历史增长；

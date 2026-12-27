@@ -784,7 +784,7 @@ struct MView: View {
 
     // MARK: - 工作台固定状态条（P8.3）
 
-    /// P8.3：M 面板输入框上方固定状态条（`docs/P8-workbench-design.md` §9.2）。
+    /// P8.3：M 面板输入框上方固定状态条（`docs/P8-functional-design.md` §9.2）。
     /// 只要存在非终态任务（running / queued / needs_review / paused / failed / interrupted）就常驻；
     /// 全部结束 / 归档后整条隐藏不占位。状态点取最高优先级：待确认（琥珀，不脉冲）> 在跑（绿，脉冲）
     /// > 失败（玫红）> 已暂停 / 已中断 / 排队（灰蓝）；文字随 tone 变色。整条可点 → 打开工作台。

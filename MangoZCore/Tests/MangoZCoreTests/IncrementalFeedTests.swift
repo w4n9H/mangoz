@@ -2,7 +2,7 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// P9 对话区性能：账本增量读 / 消息窗口查询 / 时间流窗口化依赖的底层接口。
+/// P7.9 对话区性能：账本增量读 / 消息窗口查询 / 时间流窗口化依赖的底层接口。
 final class IncrementalFeedTests: XCTestCase {
     private var root: URL!
     private let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
