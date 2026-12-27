@@ -231,7 +231,8 @@ final class GateTests: XCTestCase {
     }
 
     func testShellNonZeroExitIsReportedAsError() async throws {
-        let execution = try await execute("shell_run", .object(["command": .string("ls /definitely-not-exist-mangoz")]))
+        // 工作区内的相对路径才自动执行（工作区外只读要确认，见 P9.1）
+        let execution = try await execute("shell_run", .object(["command": .string("ls no-such-file-mangoz")]))
         XCTAssertEqual(execution.status, .error)
         XCTAssertEqual(execution.errorKind, .toolFailed)
         XCTAssertTrue(execution.message?.contains("退出码") ?? false, execution.message ?? "")

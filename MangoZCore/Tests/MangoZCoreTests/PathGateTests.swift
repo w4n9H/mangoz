@@ -150,4 +150,54 @@ final class PathGateTests: XCTestCase {
         XCTAssertTrue(url.path.hasSuffix("/work/note.txt"))
         XCTAssertThrowsError(try gate.resolve("../outside.txt", mode: .read))
     }
+
+    // MARK: - P9.1 只读路径判定
+
+    func testCheckReadOnlyInsideRoot() {
+        guard case .inRoot(let url) = gate.checkReadOnly("note.txt", cwd: root) else {
+            return XCTFail("根内相对路径应 inRoot：\(gate.checkReadOnly("note.txt", cwd: root))")
+        }
+        XCTAssertTrue(PathGate.isInside(url, root: root.resolvingSymlinksInPath()))
+        // 不存在但仍在根内的路径也不降级（命令自己报错即可）
+        guard case .inRoot = gate.checkReadOnly("nope.txt", cwd: root) else {
+            return XCTFail("根内不存在路径应 inRoot")
+        }
+    }
+
+    func testCheckReadOnlyOutsideRootNeedsApproval() {
+        let outside = home.appending(path: "Documents/out.md").path
+        guard case .needsApproval(let url) = gate.checkReadOnly(outside, cwd: root) else {
+            return XCTFail("根外非硬边界应 needsApproval：\(gate.checkReadOnly(outside, cwd: root))")
+        }
+        XCTAssertEqual(url.lastPathComponent, "out.md")
+        guard case .needsApproval = gate.checkReadOnly("/etc/hosts", cwd: root) else {
+            return XCTFail("/etc/hosts 应 needsApproval")
+        }
+    }
+
+    func testCheckReadOnlyHardBoundariesDenied() throws {
+        let fm = FileManager.default
+        try Data("SECRET=1".utf8).write(to: root.appending(path: ".env"))
+        guard case .denied(.sensitiveFile) = gate.checkReadOnly(".env", cwd: root) else {
+            return XCTFail(".env 应敏感文件拒绝：\(gate.checkReadOnly(".env", cwd: root))")
+        }
+        guard case .denied(.sensitiveFile) = gate.checkReadOnly("~/.ssh/id_rsa", cwd: root) else {
+            return XCTFail("~/.ssh/id_rsa 应敏感文件拒绝")
+        }
+        guard case .denied(.homeDirectory) = gate.checkReadOnly("~", cwd: root) else {
+            return XCTFail("家目录本身应拒绝")
+        }
+        guard case .denied(.library) = gate.checkReadOnly("~/Library/x.plist", cwd: root) else {
+            return XCTFail("~/Library 应拒绝")
+        }
+        guard case .denied(.forbiddenRoot) = gate.checkReadOnly("/System/Library/x", cwd: root) else {
+            return XCTFail("/System 下应拒绝")
+        }
+        let outside = base.appending(path: "outside.txt")
+        try Data("secret".utf8).write(to: outside)
+        try fm.createSymbolicLink(at: root.appending(path: "link.txt"), withDestinationURL: outside)
+        guard case .denied(.symlinkEscape) = gate.checkReadOnly("link.txt", cwd: root) else {
+            return XCTFail("符号链接逃出根应拒绝：\(gate.checkReadOnly("link.txt", cwd: root))")
+        }
+    }
 }

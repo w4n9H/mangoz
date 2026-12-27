@@ -458,31 +458,63 @@ public final class ToolExecutor: ToolRunning, Sendable {
         let effect: Effect
         let gate: GatePolicy
         let shellVerdict: ShellVerdict?
+        /// P9.1：降级 / 拒绝说明（确认卡展示）
+        let shellNote: String?
+
+        init(
+            effect: Effect, gate: GatePolicy, shellVerdict: ShellVerdict?, shellNote: String? = nil
+        ) {
+            self.effect = effect
+            self.gate = gate
+            self.shellVerdict = shellVerdict
+            self.shellNote = shellNote
+        }
     }
 
     private func planEffect(tool: String, spec: ToolSpec, args: JSONValue) -> EffectPlan {
         switch tool {
         case "shell_run":
-            switch ShellClassifier.classify(args.string("command")) {
+            let evaluation = ShellClassifier.evaluate(
+                args.string("command"),
+                cwd: gate.expand(args.string("cwd", default: ".")),
+                gate: gate
+            )
+            switch evaluation.verdict {
             case .read:
-                return EffectPlan(effect: .read, gate: .auto, shellVerdict: .read)
+                return EffectPlan(effect: .read, gate: .auto, shellVerdict: .read, shellNote: evaluation.note)
             case .write:
-                return EffectPlan(effect: .write, gate: .confirm, shellVerdict: .write)
+                return EffectPlan(effect: .write, gate: .confirm, shellVerdict: .write, shellNote: evaluation.note)
             case .irreversible:
-                return EffectPlan(effect: .irreversible, gate: .doubleConfirm, shellVerdict: .irreversible)
-            case .denied:
-                return EffectPlan(effect: .write, gate: .confirm, shellVerdict: ShellClassifier.classify(args.string("command")))
+                return EffectPlan(
+                    effect: .irreversible, gate: .doubleConfirm, shellVerdict: .irreversible,
+                    shellNote: evaluation.note
+                )
+            case .denied(let reason):
+                return EffectPlan(
+                    effect: .write, gate: .confirm, shellVerdict: .denied(reason: reason),
+                    shellNote: evaluation.note
+                )
             }
         case "job":
             switch args.string("action") {
             case "start":
-                let verdict = ShellClassifier.classify(args.string("command"))
-                switch verdict {
+                let evaluation = ShellClassifier.evaluate(
+                    args.string("command"),
+                    cwd: gate.expand(args.string("cwd", default: ".")),
+                    gate: gate
+                )
+                switch evaluation.verdict {
                 case .irreversible:
-                    return EffectPlan(effect: .irreversible, gate: .doubleConfirm, shellVerdict: verdict)
+                    return EffectPlan(
+                        effect: .irreversible, gate: .doubleConfirm, shellVerdict: evaluation.verdict,
+                        shellNote: evaluation.note
+                    )
                 default:
                     // 起后台任务本身就是写动作：永远先确认（包括只读命令）
-                    return EffectPlan(effect: .write, gate: .confirm, shellVerdict: verdict)
+                    return EffectPlan(
+                        effect: .write, gate: .confirm, shellVerdict: evaluation.verdict,
+                        shellNote: evaluation.note
+                    )
                 }
             case "status":
                 return EffectPlan(effect: .read, gate: .auto, shellVerdict: nil)
@@ -1782,21 +1814,20 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
         switch verdict {
         case .denied(let reason):
-            return ToolOutcome(
-                status: .denied,
-                message: "\(reason)：提权命令一律拒绝（sudo / doas 不执行）"
-            )
+            return Self.shellDeniedOutcome(reason)
         case .write:
             guard approved else {
+                var lines = [
+                    "目录：\(cwdURL.path)",
+                    "命令：\(command)",
+                    "可能改文件 / 装包 / 联网，批准后在新回合执行",
+                ]
+                if let note = plan.shellNote { lines.append(note) }
                 return await requestApproval(
                     callID: callID, callSeq: callSeq, tool: "shell_run", args: args,
                     preview: ApprovalPreview(
                         title: "跑命令 · 确认",
-                        lines: [
-                            "目录：\(cwdURL.path)",
-                            "命令：\(command)",
-                            "可能改文件 / 装包 / 联网，批准后在新回合执行",
-                        ],
+                        lines: lines,
                         effect: "write",
                         note: "不认识的命令一律按写类先确认；30 分钟不点默认拒"
                     )
@@ -1805,15 +1836,17 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return await runShellCommand(command: command, cwd: cwdURL, spec: spec)
         case .irreversible:
             guard approved else {
+                var lines = [
+                    "目录：\(cwdURL.path)",
+                    "命令：\(command)",
+                    "可能删除文件或改写历史，不可撤回",
+                ]
+                if let note = plan.shellNote { lines.append(note) }
                 return await requestApproval(
                     callID: callID, callSeq: callSeq, tool: "shell_run", args: args,
                     preview: ApprovalPreview(
                         title: "跑命令 · 不可逆",
-                        lines: [
-                            "目录：\(cwdURL.path)",
-                            "命令：\(command)",
-                            "可能删除文件或改写历史，不可撤回",
-                        ],
+                        lines: lines,
                         effect: "irreversible",
                         note: "不可逆动作：会再问一次；30 分钟不点默认拒"
                     )
@@ -1821,11 +1854,18 @@ public final class ToolExecutor: ToolRunning, Sendable {
             }
             return await runShellCommand(command: command, cwd: cwdURL, spec: spec)
         case .read:
-            return await runShellCommand(command: command, cwd: cwdURL, spec: spec)
+            // P9.1：只读走 argv 直执行（绝对路径命令表，不经 shell）
+            guard let segments = ShellClassifier.readOnlyPipeline(for: command) else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "内部错误：只读命令缺少直接执行参数"
+                )
+            }
+            return await runReadOnlyShell(segments: segments, cwd: cwdURL, spec: spec)
         }
     }
 
-    /// 跑一条 shell 并整理成 `ToolOutcome`（只读自动 / 批准后的写类共用；取消杀进程组）。
+    /// 跑一条 shell 并整理成 `ToolOutcome`（批准后的写类；取消杀进程组）。
     private func runShellCommand(
         command: String, cwd cwdURL: URL, spec: ToolSpec
     ) async -> ToolOutcome {
@@ -1834,33 +1874,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             let result = try await Self.runShellCancellable(
                 command: command, cwd: cwdURL, timeout: TimeInterval(spec.timeoutSeconds)
             )
-            let content = JobRegistry.combine(result)
-            let source = "shell:\(cwdURL.path)"
-            if result.timedOut {
-                return ToolOutcome(
-                    status: .timeout, content: content,
-                    summary: "exit 124 · 超时", errorKind: .timeout,
-                    message: "命令超过 \(spec.timeoutSeconds) 秒没跑完，已终止整个进程组",
-                    untrustedSource: source
-                )
-            }
-            if result.exitCode != 0 {
-                let stderr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                let message = "命令退出码 \(result.exitCode)"
-                    + (stderr.isEmpty ? "" : "：\(String(stderr.prefix(300)))")
-                return ToolOutcome(
-                    status: .error, content: content,
-                    summary: "exit \(result.exitCode)", errorKind: .toolFailed,
-                    message: message, untrustedSource: source
-                )
-            }
-            var summary = "exit 0"
-            if result.truncated { summary += "（输出截断）" }
-            return ToolOutcome(
-                status: .ok,
-                content: content.isEmpty ? "（没有输出）" : content,
-                summary: summary, untrustedSource: source
-            )
+            return Self.shellOutcome(result: result, cwd: cwdURL, spec: spec)
         } catch is CancellationError {
             return Self.cancelledOutcome()
         } catch {
@@ -1869,6 +1883,65 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 message: "命令执行出错：\(error.localizedDescription)"
             )
         }
+    }
+
+    /// 跑只读 argv 直执行（P9.1：每段绝对路径、管道由 ShellRunner 连接、不经 shell）。
+    private func runReadOnlyShell(
+        segments: [[String]], cwd cwdURL: URL, spec: ToolSpec
+    ) async -> ToolOutcome {
+        do {
+            let result = try await Self.runReadOnlyCancellable(
+                segments: segments, cwd: cwdURL, timeout: TimeInterval(spec.timeoutSeconds)
+            )
+            return Self.shellOutcome(result: result, cwd: cwdURL, spec: spec)
+        } catch is CancellationError {
+            return Self.cancelledOutcome()
+        } catch {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "命令执行出错：\(error.localizedDescription)"
+            )
+        }
+    }
+
+    private static func shellOutcome(result: ShellResult, cwd: URL, spec: ToolSpec) -> ToolOutcome {
+        let content = JobRegistry.combine(result)
+        let source = "shell:\(cwd.path)"
+        if result.timedOut {
+            return ToolOutcome(
+                status: .timeout, content: content,
+                summary: "exit 124 · 超时", errorKind: .timeout,
+                message: "命令超过 \(spec.timeoutSeconds) 秒没跑完，已终止整个进程组",
+                untrustedSource: source
+            )
+        }
+        if result.exitCode != 0 {
+            let stderr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = "命令退出码 \(result.exitCode)"
+                + (stderr.isEmpty ? "" : "：\(String(stderr.prefix(300)))")
+            return ToolOutcome(
+                status: .error, content: content,
+                summary: "exit \(result.exitCode)", errorKind: .toolFailed,
+                message: message, untrustedSource: source
+            )
+        }
+        var summary = "exit 0"
+        if result.truncated { summary += "（输出截断）" }
+        return ToolOutcome(
+            status: .ok,
+            content: content.isEmpty ? "（没有输出）" : content,
+            summary: summary, untrustedSource: source
+        )
+    }
+
+    private static func shellDeniedOutcome(_ reason: String) -> ToolOutcome {
+        if reason == "sudo" || reason == "doas" {
+            return ToolOutcome(
+                status: .denied,
+                message: "\(reason)：提权命令一律拒绝（sudo / doas 不执行）"
+            )
+        }
+        return ToolOutcome(status: .denied, message: reason)
     }
 
     private func performJob(
@@ -1932,10 +2005,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 )
             }
             if let verdict = plan.shellVerdict, case .denied(let reason) = verdict {
-                return ToolOutcome(
-                    status: .denied,
-                    message: "\(reason)：提权命令一律拒绝（sudo / doas 不执行）"
-                )
+                return Self.shellDeniedOutcome(reason)
             }
             let irreversible = effect == .irreversible
             guard approved else {
@@ -2548,6 +2618,29 @@ public final class ToolExecutor: ToolRunning, Sendable {
         }
     }
 
+    /// P9.1：可取消地跑只读 argv 直执行（多段按管道连接；取消杀整组）。
+    static func runReadOnlyCancellable(
+        segments: [[String]], cwd: URL, timeout: TimeInterval
+    ) async throws -> ShellResult {
+        let control = ShellCancelControl()
+        let task = Task.detached(priority: .userInitiated) {
+            ShellRunner.runArgv(
+                segments, cwd: cwd, timeout: timeout,
+                onSpawn: { pid in control.spawned(pid) }
+            )
+        }
+        return try await withTaskCancellationHandler {
+            let result = await task.value
+            if control.isCancelled {
+                throw CancellationError()
+            }
+            return result
+        } onCancel: {
+            control.cancel()
+            task.cancel()
+        }
+    }
+
     static func snippet(_ text: String, limit: Int) -> String {
         let flattened = text
             .replacingOccurrences(of: "\r\n", with: " ")
@@ -2604,16 +2697,16 @@ public final class ToolExecutor: ToolRunning, Sendable {
     }
 }
 
-/// 可取消 shell 的进程组开关：取消发生在 spawn 前 / 后都能立刻杀掉子进程组。
+/// 可取消 shell 的进程组开关：取消发生在 spawn 前 / 后都能立刻杀掉所有子进程组（管道多进程）。
 private final class ShellCancelControl: @unchecked Sendable {
     private let lock = NSLock()
-    private var pid: pid_t = 0
+    private var pids: Set<pid_t> = []
     private var cancelled = false
 
     func spawned(_ pid: pid_t) {
         lock.lock()
-        self.pid = pid
         let alreadyCancelled = cancelled
+        if !alreadyCancelled { pids.insert(pid) }
         lock.unlock()
         if alreadyCancelled {
             Self.terminate(pid)
@@ -2623,9 +2716,10 @@ private final class ShellCancelControl: @unchecked Sendable {
     func cancel() {
         lock.lock()
         cancelled = true
-        let pid = self.pid
+        let all = pids
+        pids.removeAll()
         lock.unlock()
-        if pid > 0 {
+        for pid in all {
             Self.terminate(pid)
         }
     }

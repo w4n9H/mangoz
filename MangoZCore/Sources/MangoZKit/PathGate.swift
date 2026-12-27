@@ -65,6 +65,16 @@ public struct PathGateError: Error, Equatable, Sendable {
     public var message: String { denial.message }
 }
 
+/// 只读路径判定（P9.1）：只读自动执行只允许授权根内；根外但非硬边界需确认；硬边界直接拒。
+public enum ReadOnlyPathVerdict: Equatable, Sendable {
+    /// 解析符号链接后的真实路径在任一授权根内（只读自动可跑）
+    case inRoot(URL)
+    /// 在根外但没碰硬边界（降级为 write 确认卡）
+    case needsApproval(URL)
+    /// 硬边界拒绝（清盘：不执行、无副作用）
+    case denied(PathGateDenial)
+}
+
 /// 访问边界闸（P3 §5.3）：**授权根 / 真路径 / 敏感文件 / 硬边界**。
 ///
 /// 两级：读 / 列 / 搜只在根内（根外 denied）；写类根内自动、出根但过硬边界 → `needsApproval`。
@@ -167,6 +177,44 @@ public struct PathGate: Sendable {
             if lexicalInside { return .denied(.symlinkEscape(real.path)) }
             return .needsApproval(real)
         }
+    }
+
+    /// 只读路径判定（P9.1）：相对路径按 `cwd` 拼（缺省按 `expand`）；不要求路径存在。
+    /// 硬边界（禁根 / 家目录本身 / `~/Library` / 敏感文件 / 符号链接逃出根）→ `denied`；
+    /// 根外但非硬边界 → `needsApproval`（上层降级为确认卡）；根内 → `inRoot`。
+    public func checkReadOnly(_ raw: String, cwd: URL? = nil) -> ReadOnlyPathVerdict {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lexical: URL
+        if trimmed.hasPrefix("/") {
+            lexical = URL(fileURLWithPath: trimmed).standardizedFileURL
+        } else if trimmed == "~" || trimmed.hasPrefix("~/") {
+            lexical = expand(trimmed)
+        } else if let cwd {
+            lexical = cwd.standardizedFileURL.appendingPathComponent(trimmed).standardizedFileURL
+        } else {
+            lexical = expand(trimmed)
+        }
+        let real = PathGate.realPath(for: lexical)
+
+        if PathGate.isForbiddenPath(real.path) || PathGate.isForbiddenPath(lexical.path) {
+            return .denied(.forbiddenRoot(real.path))
+        }
+        if real.path == home.path || lexical.path == home.path {
+            return .denied(.homeDirectory(real.path))
+        }
+        let library = home.appendingPathComponent("Library")
+        if PathGate.isInside(real, root: library) || PathGate.isInside(lexical, root: library) {
+            return .denied(.library(real.path))
+        }
+        if PathGate.isSensitive(real) || PathGate.isSensitive(lexical) {
+            return .denied(.sensitiveFile(real.path))
+        }
+
+        let realInside = roots.contains { PathGate.isInside(real, root: $0) }
+        let lexicalInside = lexicalRoots.contains { PathGate.isInside(lexical, root: $0) }
+        if realInside { return .inRoot(real) }
+        if lexicalInside { return .denied(.symlinkEscape(real.path)) }
+        return .needsApproval(real)
     }
 
     /// 便捷：只接受根内（其它都抛错）。

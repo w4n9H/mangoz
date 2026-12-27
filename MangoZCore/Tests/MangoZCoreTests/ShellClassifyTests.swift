@@ -63,6 +63,71 @@ final class ShellClassifyTests: XCTestCase {
         XCTAssertEqual(ShellClassifier.classify("   "), .write, "空命令按不认识处理 → confirm")
     }
 
+    // MARK: - P9.1 只读封洞
+
+    func testUnquotedSubstitutionDowngradesToWrite() {
+        let commands = [
+            "echo $(id)", "echo `id`", "echo ${HOME}", "cat <(ls)", "cat >(cat)",
+            "grep -rn \"$(id)\" .", "ls $(pwd)",
+        ]
+        for command in commands {
+            XCTAssertNotEqual(ShellClassifier.classify(command), .read, "替换语法不能自动只读：\(command)")
+            XCTAssertEqual(ShellClassifier.classify(command), .write, "应为 write：\(command)")
+        }
+    }
+
+    func testQuotedAndEscapedSubstitutionStayRead() {
+        XCTAssertEqual(ShellClassifier.classify("echo '$(id)'"), .read)
+        XCTAssertEqual(ShellClassifier.classify("echo \\$(id)"), .read)
+        XCTAssertEqual(ShellClassifier.classify("echo \"\\$(id)\""), .read)
+        XCTAssertEqual(ShellClassifier.classify("echo 'id`x`'"), .read)
+    }
+
+    func testRedirectionStillWrite() {
+        XCTAssertEqual(ShellClassifier.classify("ls > out.txt"), .write)
+        XCTAssertEqual(ShellClassifier.classify("cat a.txt >> b.txt"), .write)
+    }
+
+    func testSudoDoasWholeStringDenied() {
+        XCTAssertEqual(ShellClassifier.classify("echo ok | sudo tee out.txt"), .denied(reason: "sudo"))
+        XCTAssertEqual(ShellClassifier.classify("sudo -u root ls"), .denied(reason: "sudo"))
+        XCTAssertEqual(ShellClassifier.classify("ls && doas cat x"), .denied(reason: "doas"))
+        XCTAssertEqual(ShellClassifier.classify("sh -c \"sudo ls\""), .denied(reason: "sudo"))
+        XCTAssertEqual(ShellClassifier.classify("echo $(sudo id)"), .denied(reason: "sudo"))
+    }
+
+    func testIrreversibleHiddenInArgumentStrings() {
+        let commands = [
+            "sh -c \"rm -rf build\"",
+            "bash -c 'git push --force'",
+            "env FOO=1 rm -rf x",
+            "echo start ; rm -r -f x",
+            "echo $(rm -rf /)",
+        ]
+        for command in commands {
+            XCTAssertEqual(ShellClassifier.classify(command), .irreversible, "应判不可逆：\(command)")
+        }
+        XCTAssertEqual(ShellClassifier.classify("sh -c \"echo hi\""), .write, "普通 -c 仍只是确认")
+        XCTAssertEqual(ShellClassifier.classify("echo 'rm -rf'"), .read, "只 print 字面量不算执行")
+    }
+
+    func testUnsupportedShellExpansionDowngradesRead() {
+        let commands = ["ls *.swift", "cat ~/notes.txt", "echo $HOME", "ls {a,b}"]
+        for command in commands {
+            XCTAssertEqual(ShellClassifier.classify(command), .write, "shell 展开不自动执行：\(command)")
+        }
+        XCTAssertEqual(ShellClassifier.classify("grep '$HOME' file"), .write, "grep 组整串含 $ 不放行")
+        XCTAssertEqual(ShellClassifier.classify("find . -name '*.swift'"), .read, "引号内通配符是字面量")
+    }
+
+    func testSortAndUniqOutputFormsAreNotRead() {
+        XCTAssertEqual(ShellClassifier.classify("sort -o out.txt a.txt"), .write)
+        XCTAssertEqual(ShellClassifier.classify("uniq a.txt b.txt"), .write)
+        XCTAssertEqual(ShellClassifier.classify("sort a.txt"), .read)
+        XCTAssertEqual(ShellClassifier.classify("uniq -c a.txt"), .read)
+        XCTAssertEqual(ShellClassifier.classify("sort -k2 -t, a.txt"), .read)
+    }
+
     func testRunnerCapturesOutput() {
         let result = ShellRunner.run(command: "echo hello; echo err >&2", cwd: cwd, timeout: 5)
         XCTAssertFalse(result.timedOut)
