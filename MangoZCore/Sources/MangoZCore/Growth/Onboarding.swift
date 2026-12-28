@@ -433,13 +433,7 @@ public enum OnboardingStore {
 
     /// 最新一份可解码的答案；非法 value 忽略、往前找上一份。
     public static func answers(events: [LedgerEvent]) -> OnboardingAnswers? {
-        for event in onboardingEvents(in: events).reversed() {
-            let payload = SystemPayload(json: event.payload)
-            if let value = payload.value, let answers = OnboardingAnswers(json: value) {
-                return answers
-            }
-        }
-        return nil
+        latestAnswers(in: onboardingEvents(in: events))
     }
 
     /// 第一条 onboarding 事件的本地日期 `yyyy-MM-dd`（Day 1）。
@@ -448,5 +442,44 @@ public enum OnboardingStore {
               let date = Timestamp.parse(first.ts)
         else { return nil }
         return Timestamp.dayString(from: date, timeZone: timeZone)
+    }
+
+    // MARK: 投影查询（P10.5 补 M4a：只取 `system` 类型事件，不扫整本账）
+
+    /// 投影版 onboarding 事件（按 seq 升序；走 `type` 索引，只解码 `system` 事件）。
+    public static func onboardingEvents(projector: Projector) throws -> [LedgerEvent] {
+        try projector.events(type: .system)
+            .compactMap { $0.ledgerEvent() }
+            .filter(isOnboardingEvent)
+            .sorted { $0.seq < $1.seq }
+    }
+
+    /// 投影版首启判定：`events` 传当前账本事件（判「是否只有 `system` 事件」仍用调用方已有数组）。
+    public static func isNeeded(events: [LedgerEvent], projector: Projector) throws -> Bool {
+        guard try onboardingEvents(projector: projector).isEmpty else { return false }
+        return events.allSatisfy { $0.type == .system }
+    }
+
+    /// 投影版最新一份可解码答案。
+    public static func answers(projector: Projector) throws -> OnboardingAnswers? {
+        latestAnswers(in: try onboardingEvents(projector: projector))
+    }
+
+    /// 投影版 Day 1。
+    public static func dayOne(projector: Projector, timeZone: TimeZone = .current) throws -> String? {
+        guard let first = try onboardingEvents(projector: projector).first,
+              let date = Timestamp.parse(first.ts)
+        else { return nil }
+        return Timestamp.dayString(from: date, timeZone: timeZone)
+    }
+
+    private static func latestAnswers(in onboardingEvents: [LedgerEvent]) -> OnboardingAnswers? {
+        for event in onboardingEvents.reversed() {
+            let payload = SystemPayload(json: event.payload)
+            if let value = payload.value, let answers = OnboardingAnswers(json: value) {
+                return answers
+            }
+        }
+        return nil
     }
 }

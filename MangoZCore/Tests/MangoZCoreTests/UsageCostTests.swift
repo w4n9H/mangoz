@@ -149,6 +149,28 @@ final class UsageCostTests: XCTestCase {
         XCTAssertEqual(report.week, report.today)
     }
 
+    /// P10.5 补（M4a）：调用方只传周窗口事件（不含更早的 models 配置）时，显式传当前路由应与全量事件同数。
+    func testRoutesOverrideMatchesRouteEventOutsideWindow() {
+        let routes = ModelRoutes(
+            chat: ModelRoute(model: ModelCatalog.deepSeekFlash.requestID, thinking: .low),
+            nightly: ModelRoute(model: ModelCatalog.m31Flash.requestID, thinking: .low),
+            heartbeat: ModelRoutes.defaults.heartbeat
+        )
+        let routeEvent = routeConfig(1, "2026-12-01T08:00:00+08:00", routes)
+        let windowEvents = [
+            assistant(10, "2026-12-18T09:00:00+08:00", kind: "chat",
+                      TokenUsage(prompt: 100_000, completion: 10_000)),
+            nightly(11, "2026-12-18T09:30:00+08:00", day: "2026-12-17",
+                    prompt: 100_000, completion: 10_000),
+        ]
+        let full = UsageCost.report(events: [routeEvent] + windowEvents, now: now, timeZone: tz)
+        let windowed = UsageCost.report(events: windowEvents, now: now, timeZone: tz, routes: routes)
+        XCTAssertEqual(windowed, full)
+        // 不传 routes 且窗口里没有配置事件：回落默认路由（M4），金额与显式路由不同
+        let fallback = UsageCost.report(events: windowEvents, now: now, timeZone: tz)
+        XCTAssertNotEqual(fallback.today.tokenCNY, full.today.tokenCNY)
+    }
+
     // MARK: - 与今日一页共用一套数字
 
     func testTodayTotalMatchesTrustPageSpend() {

@@ -485,3 +485,14 @@ P11 只做验证与抉择，判据先写死（详细另文）：找 **5–8** �
 - **测试（+2 例）**：`P10_5IncrementalReadTests` 新增 `testRecentTurnsAndToolResultsMatchFullScan`（`recentTurns` 与旧全量倒扫在 exclude / limit 组合下逐项等价；`toolResults` 的 seq 升序、`beforeSeq`、空集合）、`testApprovalLatestTimestampsAndAskApprovalEvents`（同卡多条审批事件取最后一条 ts；`askApprovalEvents` 只含 `tool == ask` 的审批）。既有 `ToolLoopTests.testSecondTurnSeesRecentToolResultsAndPendingCardSummary`、`AccessModeTests`（外部来源标记）、`RevisionToolsTests`（冻结 / 证据 / 预算 / 提问去重）全部回归通过。
 - `./scripts/gate.sh` → `GATE GREEN`（Core 1155 例通过 / 日志 1157 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
 - 已知边界：修订门 / 外部来源判定现在依赖投影与账本同步——生产路径「落账即 `projector.apply`」且启动 `ProjectionSync.catchUp`，投影落后于账本时这两处会按投影现状判定（与 P10.5 其它热路径同口径）；`AgentRuntime.resumeApproved`（:733）与 `finishWake`（:1043）两处 `readAll()` 不在本次范围（属审批回放 / 唤醒收尾低频路径，未改）。
+
+### P10.5 补丁（2026-12-28，P10.7 前 code review）：M4a 叙事层 / 用量 / 首启刷新收口
+
+- **起因**：code review（M4）——`feedEvents` 只追加不裁剪（本机真实账本 10 天约 1.8k 条、~110 KB/天），而 `refreshFromProjection` 在每次心跳（≤60 s）、审批定时器（10 s）与账本变化时：叙事层开着就 `refreshNarrative(events: feedEvents)` 全量重建；`refreshUsage` 与 `OnboardingStore.isNeeded/answers/dayOne` 各扫全量 `feedEvents`；`UsageCost.report` 的 `currentRoutes` 还要遍历全部事件找最后一条 `models` 配置。0.3.0 前只做 **M4a 最小版**（M4b 的 `feedEvents` 窗口化推 0.3.1）。
+- **修复**：
+  - `UsageCost.report` 增可选 `routes: ModelRoutes? = nil`（调用方已有当前路由就直接传，不再在事件里找 `models` 配置；不传仍走旧 `currentRoutes(events:)` 逻辑）。
+  - `mangoz/AppModel.swift`：`refreshUsage()` 改查投影本周窗口 `Projector.events(from: ISOWeek.window.start, to: end)` → `ledgerEvent()` 并传 `routes: routes`（今日含在周窗口内；查询失败保留上次读数，不显示成空）；`refreshFromProjection` 里 `refreshNarrative` 加门——叙事层打开时只在账本有新事件（`ledgerChanged`）或侧账 ticks 文件指纹（size-mtime，`AppModel.fileStamp`）变了才重建，心跳 / 10 s 审批定时器 / 进度刷新空转跳过（打开叙事层仍由 `openNarrative` 直接刷新，`setSelfProfile` / `saveLookback` / `refreshReconcileSummary` / 写后显式调用点不变）；`OnboardingStore` 三扫描改走投影 `system` 事件查询，异常时回落旧全量扫描。
+  - `MangoZCore/Growth/Onboarding.swift`：新增投影版查询 `onboardingEvents(projector:)` / `isNeeded(events:projector:)` / `answers(projector:)` / `dayOne(projector:timeZone:)`（只查 `type = system`，不扫整本账）；`answers(events:)` 抽出 `latestAnswers(in:)` 共用。
+- **测试（+3 例）**：`UsageCostTests.testRoutesOverrideMatchesRouteEventOutsideWindow`（窗口外路由配置 + 窗口内用量：显式 `routes:` 与全量事件同数；不传回落默认路由金额不同）；`OnboardingTests.testProjectorQueriesMatchEventScan`（投影版 onboarding 事件 / 答案 / Day 1 / 首启判定与全量扫描等价，含坏 value 忽略与全新账本）；`P10_5IncrementalReadTests.testWeekWindowProjectionWithRoutesMatchesFullUsageReport`（投影本周窗口 + 显式路由报告 == 全量账本报告，窗口外配置与上周事件不混入）。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1158 例通过 / 日志 1160 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界（M4a 最小版）：`feedEvents` 仍只追加不裁剪（M4b 窗口化推 0.3.1）；叙事层打开后每次账本变化或 ticks 变化仍按全量 `feedEvents` 重建（不再随心跳 / 审批定时器空转）；`narrativeDays` 仍随历史线性增长；`refreshEval(events:)` 忽略入参，第二层开着时每轮仍查几个轻量投影配置；`refreshReconcileSummary` 每次刷新仍起 Task 查摘要（摘要变化才重算叙事）。

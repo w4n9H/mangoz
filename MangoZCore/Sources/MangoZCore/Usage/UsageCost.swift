@@ -97,11 +97,13 @@ public enum UsageCost {
     ///
     /// - `usage.spendCNY` 是 `UsageMeter` 的今日按次记录：`generate_image` 已由账本 `price_cny` 计入，
     ///   这里排除它、其余 kind 计入 `otherCNY`（今日 / 本周都加，因为周窗口包含今天）。
+    /// - `routes`：调用方已有当前路由时直接传入（App 已从投影读），免去在窗口内事件里再找 `models` 配置。
     public static func report(
         events: [LedgerEvent],
         now: Date = Date(),
         timeZone: TimeZone = .current,
-        usage: TrustUsage = .empty
+        usage: TrustUsage = .empty,
+        routes: ModelRoutes? = nil
     ) -> UsageReport {
         let sorted = events.sorted { $0.seq < $1.seq }
         let todayKey = Timestamp.dayString(from: now, timeZone: timeZone)
@@ -111,9 +113,9 @@ public enum UsageCost {
             ?? Calendar(identifier: .gregorian).startOfDay(for: now)
         let dayEnd = dayStart.addingTimeInterval(86_400)
 
-        let routes = currentRoutes(events: sorted)
-        let chatPricing = ModelPricing.snapshot(for: routes.chat.model)
-        let nightlyPricing = ModelPricing.snapshot(for: routes.nightly.model)
+        let resolved = routes ?? currentRoutes(events: sorted)
+        let chatPricing = ModelPricing.snapshot(for: resolved.chat.model)
+        let nightlyPricing = ModelPricing.snapshot(for: resolved.nightly.model)
 
         var todayAcc = Accumulator()
         var weekAcc = Accumulator()

@@ -903,4 +903,53 @@ final class P10_5IncrementalReadTests: XCTestCase {
         XCTAssertEqual(asks.map(\.seq), [3, 4, 5], "只取 approval 且 tool == ask")
         XCTAssertEqual(asks.map { ApprovalPayload(json: $0.payload).id }, ["a2", "a3", "a3"])
     }
+
+    /// P10.5 补（M4a）：App 用量刷新改走投影本周窗口 + 显式路由，结果应与全量账本扫描一致。
+    func testWeekWindowProjectionWithRoutesMatchesFullUsageReport() throws {
+        let projector = try makeProjector(name: "db/usage.sqlite")
+        defer { projector.close() }
+        let routes = ModelRoutes(
+            chat: ModelRoute(model: ModelCatalog.deepSeekFlash.requestID, thinking: .low),
+            nightly: ModelRoute(model: ModelCatalog.m31Flash.requestID, thinking: .low),
+            heartbeat: ModelRoutes.defaults.heartbeat
+        )
+        let now = try ts("2026-12-18T10:00:00+08:00")  // 周五
+        let tz = TimeZone(secondsFromGMT: 8 * 3600)!
+        let routeEvent = makeEvent(
+            1, "2026-12-01T08:00:00.000+08:00", .system, source: .user,
+            payload: SystemPayload(op: "config", key: "models", value: routes.json).json
+        )
+        let chat = makeEvent(
+            2, "2026-12-18T09:00:00.000+08:00", .assistantMessage, source: .assistant, turn: "t1",
+            payload: AssistantMessagePayload(
+                text: "回复", kind: "chat", ctxHash: "h",
+                usage: TokenUsage(prompt: 100_000, completion: 10_000)
+            ).json
+        )
+        let nightly = makeEvent(
+            3, "2026-12-18T07:00:00.000+08:00", .nightly, source: .system,
+            payload: NightlyPayload(
+                day: "2026-12-17", status: "ok",
+                usage: NightlyUsage(prompt: 100_000, completion: 10_000, calls: 1)
+            ).json
+        )
+        // 上周日 23:59（ISO 周窗口外）
+        let lastWeek = makeEvent(
+            4, "2026-12-13T23:59:00.000+08:00", .assistantMessage, source: .assistant, turn: "t2",
+            payload: AssistantMessagePayload(
+                text: "上周", kind: "chat", ctxHash: "h",
+                usage: TokenUsage(prompt: 999_999, completion: 999_999)
+            ).json
+        )
+        let events = [routeEvent, chat, nightly, lastWeek]
+        try projector.apply(events)
+
+        let window = ISOWeek.window(containing: now, timeZone: tz)
+        let weekEvents = try projector.events(from: window.start, to: window.end).compactMap { $0.ledgerEvent() }
+        XCTAssertEqual(weekEvents.map(\.seq), [2, 3], "窗口只留本周事件；路由配置与上周事件都在窗外")
+        let windowed = UsageCost.report(events: weekEvents, now: now, timeZone: tz, routes: routes)
+        let full = UsageCost.report(events: events, now: now, timeZone: tz)
+        XCTAssertEqual(windowed, full)
+        XCTAssertGreaterThan(windowed.week.totalTokens, 0)
+    }
 }

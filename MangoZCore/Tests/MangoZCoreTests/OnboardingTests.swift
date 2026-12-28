@@ -345,6 +345,48 @@ final class OnboardingTests: XCTestCase {
         XCTAssertNil(OnboardingStore.dayOne(events: [events[2]], timeZone: tz))
     }
 
+    /// P10.5 补（M4a）：投影查询版（只扫 `system` 类型事件）与旧的全量事件扫描答案一致。
+    func testProjectorQueriesMatchEventScan() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "mangoz-onboarding-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projector = try Projector(databaseURL: root.appending(path: "db/mangoz.sqlite"))
+        defer { projector.close() }
+
+        let first = OnboardingAnswers(name: "旧称呼")
+        let second = OnboardingAnswers(name: "新称呼", proactive: .quiet)
+        let events: [LedgerEvent] = [
+            system(1, "2026-12-20T23:55:00.000+08:00", op: "start"),
+            system(2, "2026-12-21T00:05:00.000+08:00", op: "onboarding", key: "answers", value: first.json),
+            system(3, "2026-12-21T00:06:00.000+08:00", op: "config", key: "models", value: .object([:])),
+            LedgerEvent(
+                seq: 4, ts: "2026-12-21T00:07:00.000+08:00", type: .userMessage, source: .user,
+                payload: UserMessagePayload(text: "嗨").json
+            ),
+            system(9, "2026-12-22T10:00:00.000+08:00", op: "onboarding", key: "answers", value: second.json),
+            system(10, "2026-12-23T10:00:00.000+08:00", op: "onboarding", key: "answers", value: .string("x")),
+        ]
+        try projector.apply(events)
+
+        XCTAssertEqual(
+            try OnboardingStore.onboardingEvents(projector: projector).map(\.seq),
+            OnboardingStore.onboardingEvents(in: events).map(\.seq)
+        )
+        XCTAssertEqual(try OnboardingStore.answers(projector: projector), OnboardingStore.answers(events: events))
+        XCTAssertEqual(
+            try OnboardingStore.dayOne(projector: projector, timeZone: tz),
+            OnboardingStore.dayOne(events: events, timeZone: tz)
+        )
+        XCTAssertFalse(try OnboardingStore.isNeeded(events: events, projector: projector))
+
+        // 只有 system 事件的新账本：投影版仍判需要引导
+        let freshProjector = try Projector(databaseURL: root.appending(path: "db/fresh.sqlite"))
+        defer { freshProjector.close() }
+        let fresh: [LedgerEvent] = [system(11, "2026-12-23T11:00:00.000+08:00", op: "start")]
+        try freshProjector.apply(fresh)
+        XCTAssertTrue(try OnboardingStore.isNeeded(events: fresh, projector: freshProjector))
+    }
+
     // MARK: - 6. RelationPreferences
 
     func testRelationPreferencesDefaultsEqualWakeLimits() {

@@ -341,6 +341,8 @@ final class AppModel: ObservableObject {
     private var messageHighWater: Int64 = 0
     private var feedInitialized = false
     private var messageWindowLimit = AppModel.messagePageSize
+    /// 叙事层刷新门控（M4a）：上次 `refreshNarrative` 时侧账 ticks 文件的指纹（size-mtime）
+    private var narrativeTickStamp = ""
     /// 窗口内各回合工作账单缓存（WorkBillView 弹窗按 turn 取，不扫全账本）
     private var feedBills: [String: TurnBill] = [:]
     /// 每页对话区保留 / 每次「加载更早」拉取的消息条数
@@ -1787,9 +1789,23 @@ final class AppModel: ObservableObject {
         routes = ModelRoutes.load(projector: session.projector)
         approvals = (try? session.projector.approvals()) ?? []
         if ledgerChanged {
-            onboardingNeeded = forceOnboardingForDebug || OnboardingStore.isNeeded(events: feedEvents)
-            onboardingAnswers = OnboardingStore.answers(events: feedEvents)
-            onboardingDayOne = OnboardingStore.dayOne(events: feedEvents, timeZone: .current)
+            let onboarding: (needed: Bool, answers: OnboardingAnswers?, dayOne: String?)
+            do {
+                onboarding = (
+                    needed: try OnboardingStore.isNeeded(events: feedEvents, projector: session.projector),
+                    answers: try OnboardingStore.answers(projector: session.projector),
+                    dayOne: try OnboardingStore.dayOne(projector: session.projector, timeZone: .current)
+                )
+            } catch {
+                onboarding = (
+                    needed: OnboardingStore.isNeeded(events: feedEvents),
+                    answers: OnboardingStore.answers(events: feedEvents),
+                    dayOne: OnboardingStore.dayOne(events: feedEvents, timeZone: .current)
+                )
+            }
+            onboardingNeeded = forceOnboardingForDebug || onboarding.needed
+            onboardingAnswers = onboarding.answers
+            onboardingDayOne = onboarding.dayOne
         }
         // 修订板只在第二层（叙事 / 设置）可见：对话层不为它扫全量事件建索引
         if secondLayer != nil {
@@ -1835,10 +1851,15 @@ final class AppModel: ObservableObject {
         lookbackConfig = LookbackConfig.load(projector: session.projector)
         if ledgerChanged || secondLayer != nil {
             refreshEval(events: feedEvents)
-            refreshUsage(events: feedEvents)
+            refreshUsage()
         }
         if narrativeOpen {
-            refreshNarrative(events: feedEvents)
+            // M4a：心跳（≤60 s）/ 审批定时器（10 s）/ 进度刷新都会走到这里；叙事层只在账本真有新事件
+            // 或侧账 ticks 变了才全量重建（打开叙事层的首次由 openNarrative 负责）。
+            let tickChanged = Self.fileStamp(TickLedger(root: session.root).file) != narrativeTickStamp
+            if ledgerChanged || tickChanged {
+                refreshNarrative(events: feedEvents)
+            }
         }
         refreshReconcileSummary()
     }
@@ -1846,13 +1867,19 @@ final class AppModel: ObservableObject {
     // MARK: - 用量与预算（P10.1）
 
     /// 重算用量读模型 + 读 `meta.usage`（与「今日一页」共用 `UsageCost`，数字只有一套）。
-    private func refreshUsage(events: [LedgerEvent]) {
+    /// M4a：只查本周窗口的投影事件（今日含在周窗口内）+ 当前路由，不再扫全量 `feedEvents`。
+    private func refreshUsage() {
         guard let session else { return }
         let now = clock?.now() ?? Date()
         let config = UsageConfig.load(projector: session.projector)
         if usageConfig != config { usageConfig = config }
+        let window = ISOWeek.window(containing: now, timeZone: .current)
+        guard let projected = try? session.projector.events(from: window.start, to: window.end) else {
+            return  // 查询失败保留上次读数，不显示成空
+        }
+        let weekEvents = projected.compactMap { $0.ledgerEvent() }
         let report = UsageCost.report(
-            events: events, now: now, timeZone: .current, usage: .empty
+            events: weekEvents, now: now, timeZone: .current, usage: .empty, routes: routes
         )
         if usageReport != report { usageReport = report }
     }
@@ -1875,7 +1902,7 @@ final class AppModel: ObservableObject {
             let event = try await session.writer.appendSystemConfig(key: "usage", value: next.json)
             try session.projector.apply(event)
             usageConfig = UsageConfig.load(projector: session.projector)
-            refreshUsage(events: feedEvents)
+            refreshUsage()
             return nil
         } catch {
             usageConfig = previous
@@ -2151,7 +2178,10 @@ final class AppModel: ObservableObject {
         guard let session else { return }
         let now = clock?.now() ?? Date()
         let events = events ?? feedEvents
-        let ticks = TickLedger(root: session.root).read()
+        let tickLedger = TickLedger(root: session.root)
+        // 先记指纹再读：读取间隙里若又追加了 tick，下一轮还会因指纹不同再算一次（不漏刷）
+        narrativeTickStamp = Self.fileStamp(tickLedger.file)
+        let ticks = tickLedger.read()
         let selfProfile = SelfProfileConfig.load(projector: session.projector)
         if self.selfProfile != selfProfile { self.selfProfile = selfProfile }
         let days = LookbackFeed.build(
@@ -2192,6 +2222,14 @@ final class AppModel: ObservableObject {
             timeZone: .current
         )
         if trustPage != trust { trustPage = trust }
+    }
+
+    /// 侧账 ticks 文件指纹（size-mtime，一次 stat）；文件不存在返回空串。
+    private static func fileStamp(_ url: URL) -> String {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize, let modified = values.contentModificationDate
+        else { return "" }
+        return "\(size)-\(modified.timeIntervalSinceReferenceDate)"
     }
 
     /// 原文卡：按 seq 找事件（账本原文在 `narrativeEvents`）。
