@@ -296,6 +296,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var proceduresBoard = ProceduresBoard()
     /// P5.8 原始档案概览（「今天」顶部：账本卷数 / 最后 seq / 路径）
     @Published private(set) var archiveOverview = ArchiveOverview()
+    /// P9.3 今日一页（信任面读模型；纯函数从账本 + 投影算，不调模型）
+    @Published private(set) var trustPage = TrustPage.empty
     /// 合盖补账摘要（内存，来自 `WakeScheduler.reconcileSummary`）
     @Published private(set) var reconcileSummary: ReconcileSummary?
     /// 主权动作 / 配置保存失败原因（叙事层顶部短提示）
@@ -2174,6 +2176,14 @@ final class AppModel: ObservableObject {
         driftReport = try? session.projector.driftReport()
         let lastSeq = events.last?.seq ?? (try? session.projector.lastSeq()) ?? 0
         archiveOverview = ArchiveOverview.build(root: session.root, lastSeq: lastSeq)
+        let trust = TrustPage.build(
+            events: events,
+            approvals: (try? session.projector.approvals()) ?? approvals,
+            usage: .empty,
+            now: now,
+            timeZone: .current
+        )
+        if trustPage != trust { trustPage = trust }
     }
 
     /// 原文卡：按 seq 找事件（账本原文在 `narrativeEvents`）。
@@ -2205,6 +2215,104 @@ final class AppModel: ObservableObject {
     /// 「今天」当前事流总组数（用于底部跟随刷新）。
     var narrativeGroupCount: Int {
         narrativeDays.reduce(0) { $0 + $1.groups.count }
+    }
+
+    // MARK: 今日一页动作（P9.3；全本地状态，不调模型）
+
+    /// 主动开口 / 心跳唤醒已暂停到什么时候（`meta.eval.policy.proactive_paused_until` 未到期）。
+    var proactivePausedText: String? {
+        guard let until = evalPolicy.proactivePausedUntil else { return nil }
+        let remaining = until.timeIntervalSince(clock?.now() ?? Date())
+        guard remaining > 0 else { return nil }
+        let minutes = max(1, Int(ceil(remaining / 60)))
+        return "所有主动已暂停 · 还剩 \(minutes) 分钟"
+    }
+
+    /// 暂停所有主动开口 / 心跳唤醒 N 小时（默认 2）：写 `system(eval policy)` 局部 patch，投影读即生效；
+    /// 不会停掉你发起的对话。
+    func pauseProactive(hours: Int = 2) {
+        guard let session else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        let now = clock?.now() ?? Date()
+        let until = now.addingTimeInterval(TimeInterval(max(1, hours)) * 3_600)
+        let patch = EvalPolicy(proactivePausedUntil: until)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let event = try await session.writer.appendEval(
+                    key: "policy", value: patch.json, source: .user
+                )
+                try session.projector.apply(event)
+                self.narrativeNotice = nil
+                self.refreshFromProjection()
+            } catch {
+                self.narrativeNotice = "没停成：\(Self.shortReason(error))"
+            }
+        }
+    }
+
+    /// 今日一页「结束时间盒」：写 `system(config, key:"access")` 回普通模式。
+    func endTimeBoxFromTrust() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let error = await self.setAccessMode(.normal) {
+                self.narrativeNotice = error
+            } else {
+                self.narrativeNotice = nil
+                self.refreshFromProjection()
+            }
+        }
+    }
+
+    /// 今日一页「撤销待执行审批」：只写 `approval(rejected)`，不执行、不请求模型。
+    func revokeTrustApproval(_ approvalID: String) {
+        guard let center = approvalCenter else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await center.reject(approvalID)
+                self.narrativeNotice = nil
+                self.refreshFromProjection()
+            } catch let error as ApprovalCenterError {
+                self.narrativeNotice = "没撤掉：\(error.description)"
+            } catch {
+                self.narrativeNotice = "没撤掉：\(Self.shortReason(error))"
+            }
+        }
+    }
+
+    /// 今日一页「收回连接器写权限」：逐条 `revoke_scope`（退回到只读）。
+    func revokeTrustConnectorWrite(_ id: String) {
+        guard let hub = connectorHub, let manifest = ConnectorManifests.manifest(id: id) else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let state = try await hub.state(for: id)
+                var revoked = false
+                for scope in manifest.scopes where scope.isWrite && state.hasScope(scope.id) {
+                    _ = try await hub.revokeScope(connector: id, scope: scope.id)
+                    revoked = true
+                }
+                self.narrativeNotice = revoked ? nil : "本来就没有写权限"
+                self.refreshFromProjection()
+            } catch {
+                self.narrativeNotice = "没撤掉：\(Self.shortReason(error))"
+            }
+        }
+    }
+
+    /// 今日一页「看审批卡」：回对话层并滚到那张卡。
+    func showCardFromTrust(_ approvalID: String) {
+        secondLayer = nil
+        requestCardScroll(to: approvalID)
     }
 
     /// 主权动作统一入口：失败只置 `narrativeNotice`（零写入），成功刷新投影 / 读模型。

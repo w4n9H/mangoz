@@ -244,10 +244,11 @@ struct NarrativeLayerView: View {
             .padding(.top, 2)
     }
 
-    // MARK: - 今天（折叠事流 + 原始档案概览）
+    // MARK: - 今天（今日一页 + 折叠事流 + 原始档案概览）
 
     private var todaySection: some View {
         VStack(spacing: 0) {
+            trustCard
             archiveOverview
             todayScopeBar
             ScrollViewReader { proxy in
@@ -339,6 +340,278 @@ struct NarrativeLayerView: View {
         func jump() { proxy.scrollTo("narrative-bottom", anchor: .bottom) }
         DispatchQueue.main.async(execute: jump)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: jump)
+    }
+
+    // MARK: - 今日一页（P9.3 信任面：主动几次 / 为什么 / 花了多少 / 动了什么 / 能撤什么）
+
+    private var trustCard: some View {
+        let page = model.trustPage
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("今日一页")
+                    .font(ZTheme.serif(12.5, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                Spacer(minLength: 0)
+                if page.spend != nil {
+                    Text(ModelPricing.estimateNote)
+                        .font(ZTheme.mono(8))
+                        .foregroundStyle(ZTheme.muted)
+                        .help("费用按今天的 token 用量 × 当前对话模型单价快照（\(ModelPricing.snapshotDate)，每百万 token 人民币估算价）加上生图每张单价，只在本机计算；实际以账单为准。")
+                }
+            }
+            if page.isEmpty {
+                Text("今天还没主动找过你，也没动过什么。")
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.muted)
+            } else {
+                trustData(page)
+            }
+            trustRevocable(page)
+            Text(TrustPage.irreversibleNote)
+                .font(ZTheme.mono(8))
+                .foregroundStyle(ZTheme.muted)
+            Divider().overlay(ZTheme.lineSoft)
+            trustActions
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ZTheme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func trustData(_ page: TrustPage) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("今天主动了几次")
+                    .font(ZTheme.mono(8))
+                    .foregroundStyle(ZTheme.muted)
+                Text("\(page.proactiveCount) 次")
+                    .font(ZTheme.serif(15, .semibold))
+                    .foregroundStyle(page.proactiveCount > 0 ? ZTheme.green : ZTheme.ink2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("估算花了多少")
+                    .font(ZTheme.mono(8))
+                    .foregroundStyle(ZTheme.muted)
+                if let spend = page.spend {
+                    Text(cnyText(spend.totalCNY))
+                        .font(ZTheme.serif(15, .semibold))
+                        .foregroundStyle(ZTheme.ink)
+                    Text(spendDetail(spend))
+                        .font(ZTheme.mono(8))
+                        .foregroundStyle(ZTheme.muted)
+                        .lineLimit(1)
+                } else {
+                    Text("还没有记录")
+                        .font(ZTheme.sans(11))
+                        .foregroundStyle(ZTheme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        if !page.proactive.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                trustCaption("为什么")
+                ForEach(page.proactive.prefix(3)) { entry in
+                    HStack(alignment: .top, spacing: 5) {
+                        Text(entry.timeLabel)
+                            .font(ZTheme.mono(8.5))
+                            .foregroundStyle(ZTheme.muted)
+                            .frame(width: 34, alignment: .leading)
+                        tag(entry.kindLabel, color: entry.kindLabel == "清晨简报" ? ZTheme.amber : ZTheme.green)
+                        Text(entry.reason + (entry.summary.isEmpty ? "" : " · \(entry.summary)"))
+                            .font(ZTheme.sans(10))
+                            .foregroundStyle(ZTheme.ink2)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
+                        Spacer(minLength: 0)
+                    }
+                }
+                if page.proactive.count > 3 {
+                    trustCaption("还有 \(page.proactive.count - 3) 次")
+                }
+            }
+        }
+
+        if !page.actions.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                trustCaption("动了什么 · 回执")
+                ForEach(page.actions.prefix(3)) { action in
+                    HStack(alignment: .top, spacing: 5) {
+                        Text(action.timeLabel)
+                            .font(ZTheme.mono(8.5))
+                            .foregroundStyle(ZTheme.muted)
+                            .frame(width: 34, alignment: .leading)
+                        Text(action.toolLabel)
+                            .font(ZTheme.sans(10, .medium))
+                            .foregroundStyle(ZTheme.ink)
+                            .fixedSize()
+                        Text(action.summary)
+                            .font(ZTheme.sans(10))
+                            .foregroundStyle(ZTheme.ink2)
+                            .lineLimit(1)
+                        if action.pending { tag("待批准", color: ZTheme.amber) }
+                        Spacer(minLength: 0)
+                        if let receipt = action.receiptID {
+                            Text(receipt)
+                                .font(ZTheme.mono(8))
+                                .foregroundStyle(ZTheme.muted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: 76, alignment: .trailing)
+                                .help("回执：\(receipt)")
+                        }
+                        if let approvalID = action.approvalID {
+                            Button("看卡") { model.showCardFromTrust(approvalID) }
+                                .buttonStyle(.plain)
+                                .font(ZTheme.sans(9.5, .medium))
+                                .foregroundStyle(ZTheme.green)
+                                .help("回到对话层看这张审批卡")
+                        }
+                    }
+                }
+                if page.actions.count > 3 {
+                    trustCaption("还有 \(page.actions.count - 3) 件，完整时间流在下面")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func trustRevocable(_ page: TrustPage) -> some View {
+        if !page.pendingApprovals.isEmpty || page.timeBox != nil || !page.connectorWrites.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                trustCaption("还能撤的")
+                if let timeBox = page.timeBox {
+                    HStack(spacing: 6) {
+                        Text("时间盒还有 \(timeBox.remainingMinutes) 分钟（到 \(timeBox.untilLabel)）")
+                            .font(ZTheme.sans(10))
+                            .foregroundStyle(ZTheme.ink2)
+                        Spacer(minLength: 0)
+                        Button("结束时间盒") { model.endTimeBoxFromTrust() }
+                            .buttonStyle(.plain)
+                            .font(ZTheme.sans(10, .semibold))
+                            .foregroundStyle(ZTheme.amber)
+                            .help("立刻回到普通模式：写操作 / 外部动作重新出确认卡")
+                    }
+                }
+                ForEach(page.pendingApprovals) { item in
+                    HStack(spacing: 6) {
+                        Text("\(item.timeLabel) \(item.toolLabel) · \(item.title)")
+                            .font(ZTheme.sans(10))
+                            .foregroundStyle(ZTheme.ink2)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button("撤销") {
+                            confirmDialog = ZConfirmDialog(
+                                title: "撤销这条待执行操作？",
+                                message: "\(item.toolLabel) · \(item.title)\n撤销后不会执行。",
+                                confirmTitle: "撤销",
+                                action: {
+                                    confirmDialog = nil
+                                    model.revokeTrustApproval(item.id)
+                                }
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .font(ZTheme.sans(10, .semibold))
+                        .foregroundStyle(ZTheme.rose)
+                        .help("撤销后不会执行，只留一条拒绝记录")
+                    }
+                }
+                ForEach(page.connectorWrites) { item in
+                    HStack(spacing: 6) {
+                        Text("\(item.name)：\(item.scopeTitles.joined(separator: "、"))")
+                            .font(ZTheme.sans(10))
+                            .foregroundStyle(ZTheme.ink2)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button("收回写权限") {
+                            confirmDialog = ZConfirmDialog(
+                                title: "收回「\(item.name)」的写权限？",
+                                message: "收回后只能读；下次要写会重新问你。",
+                                confirmTitle: "收回",
+                                action: {
+                                    confirmDialog = nil
+                                    model.revokeTrustConnectorWrite(item.id)
+                                }
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .font(ZTheme.sans(10, .semibold))
+                        .foregroundStyle(ZTheme.rose)
+                        .help("收回后连接器退回到只读")
+                    }
+                }
+            }
+        }
+    }
+
+    private var trustActions: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Button {
+                    model.pauseProactive(hours: 2)
+                } label: {
+                    Text("暂停所有主动 2 小时")
+                        .font(ZTheme.sans(10, .semibold))
+                        .foregroundStyle(ZTheme.greenDeep)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(ZTheme.greenSoft)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("暂停主动开口与心跳唤醒 2 小时；不会停掉你发起的对话。")
+                .accessibilityLabel("暂停所有主动 2 小时")
+                if model.isWriting {
+                    Button {
+                        model.stop()
+                    } label: {
+                        ghostButton("停止本次任务", color: ZTheme.rose)
+                    }
+                    .buttonStyle(.plain)
+                    .help("立刻停下正在跑的这次任务")
+                }
+                Spacer(minLength: 0)
+            }
+            if let paused = model.proactivePausedText {
+                Text(paused)
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.amber)
+            }
+            Text("不会停掉你发起的对话")
+                .font(ZTheme.mono(8))
+                .foregroundStyle(ZTheme.muted)
+        }
+    }
+
+    private func trustCaption(_ text: String) -> some View {
+        Text(text)
+            .font(ZTheme.mono(8, .semibold))
+            .foregroundStyle(ZTheme.muted)
+    }
+
+    private func cnyText(_ value: Double) -> String {
+        if value < 0.01 { return "不到 ¥0.01" }
+        return String(format: "¥%.2f", value)
+    }
+
+    private func spendDetail(_ spend: TrustPage.Spend) -> String {
+        if spend.imageCount > 0 { return "含生图 \(spend.imageCount) 张" }
+        if spend.otherCNY > 0 { return "含按次记录 ¥\(String(format: "%.2f", spend.otherCNY))" }
+        return "按今天用量估算"
     }
 
     private var archiveOverview: some View {

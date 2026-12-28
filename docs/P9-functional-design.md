@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P9（信任与可交付：先止血、补齐可见性，再谈收敛）
 
-> 状态：设计草案 v1 · 2026-12-25 · **P9.1 ✅ / P9.2 ✅（2026-12-28，见 §16）**；Q1–Q5 待拍板（P9.1 / P9.2 按 Q2 / Q3 建议值执行）
+> 状态：设计草案 v1 · 2026-12-25 · **P9.1 ✅ / P9.2 ✅ / P9.3 ✅（2026-12-28，见 §16）**；Q1–Q5 待拍板（P9.1 / P9.2 / P9.3 按 Q2 / Q3 / Q4 建议值执行）
 > 版本历史：
 > v1.0（2026-12-25）：产品评审后的执行路线第一段。原路线 P8–P10（信任 / 收敛 / 验证）因 **P8 编号已被「工作台」占用**（`docs/P8-functional-design.md`）而顺延为 **P9（信任与可交付）/ P10（收敛与可验证）/ P11（验证与抉择，另文）**；本文为 P9。
 > 一句话：**不加任何新能力**。先堵「承诺与实现」的裂缝（shell 只读越界、授权只有两档、审批来源不可见）、补一张「今日一页」信任面、补 CI，然后发 `0.2.0`。
@@ -163,7 +163,7 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 |---|---|---|
 | P9.1 | shell 只读封洞（替换语法降级 / argv 直执行 / 只读 `PathGate` / 整串检查）+ 新用例 ≥ 18 | ✅ 2026-12-28（见 §16） |
 | P9.2 | 授权三档（时间盒 30 min + 到期回落留痕）+ 不可逆恒确认 + 审批卡来源标记 | ✅ 2026-12-28（见 §16） |
-| P9.3 | 「今日一页」读模型 `TrustPage` + 叙事层「今天」顶部卡片 + 三个动作 | ⬜ 待开工 |
+| P9.3 | 「今日一页」读模型 `TrustPage` + 叙事层「今天」顶部卡片 + 三个动作 | ✅ 2026-12-28（见 §16） |
 | P9.4 | 首启隐私与费用说明 + 外部来源可见翻译 | ⬜ 待开工 |
 | P9.5 | `.github/workflows/ci.yml`（push / PR 门禁；tag 走 release） | ⬜ 待开工 |
 | P9.6 | 收尾发 `0.2.0`：P7.8 手测清单点验、Q1–Q5 回填、README / CHANGELOG、tag `v0.2.0` | ⬜ 待开工 |
@@ -239,3 +239,19 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - **测试**：`AccessModeTests` 扩至 10 例：`testAccessConfigDefaultsRoundtripAndFoldsMeta`（三档文案 / 旧值解码 / 时间盒 `expires_at` / 缺失或非法回落）、`testTimeBoxBoundaryAndEffectiveMode`（提前 1 s / 正好到期 / 过期 1 s；`needsExpiryTrace`）、`testTimeBoxExpiresToNormalAndTraceWrittenOnce`（读侧视普通 / 留痕幂等只写一次 / 新投影重放一致）、`testTimeBoxSkipsCardsUntilExpiryAndKeepsIrreversibleConfirm`（时间盒写与命令免卡、`rm -rf` 仍出卡、到期立即恢复出卡并留痕一次）、`testHardBoundariesHoldInAllThreeModes`（`sudo` / `~/Library` / 工作区外读三档均拒且不出卡）、`testApprovalCardMarksExternalContext`（同回合先 `read` 后出的写卡带 `external`、纯用户回合不带）、`testFullAccessAutoApprovesWriteEditTrashShellAndJobs`（完全访问下 `rm -rf` 改为出卡 + 批准后执行，全部动作仅 1 张不可逆卡）。
 - `./scripts/gate.sh` → `GATE GREEN`（Core 1106 例通过 / 日志 1108 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
 - 已知边界：时间盒与完全访问共用同一个 `meta.access` 槽位（切到普通 / 完全访问即结束当前时间盒）；时间盒剩余时间以 `expires_at` 为准，App 倒计时按分钟向上取整、10 s 粒度刷新；`connector_call` 删除类在免卡档位仍走两段确认（§5.1 不变式）；本步不涉及任何预算 / 红线逻辑（预算属 P10.1，本步只保持不变式）。
+
+### P9.3（2026-12-28）「今日一页」信任面
+
+按 §6 与 Q4 建议值落地（放叙事层「今天」页签顶部，不新增页签；不调模型、不新增 schema / 事件 / 写路径）：
+
+- **读模型（新增 `Lookback/TrustFeed.swift`）**：`TrustPage.build(events:approvals:usage:now:timeZone:)` 纯函数（`TrustUsage` 承接 `UsageMeter` 的按次 CNY 记录；`ModelPricing` 单价快照 2026-12-28）。五块：
+  1. **今天主动了几次**：今日 `assistant_message.kind ∈ {proactive, brief}` 计数（与主动预算口径一致；`chat` / `weekly` 等不计）。
+  2. **为什么**：按同回合 `wake(op:"fire").source` 映射人话来源（`self_scheduled` / `prospective_due` / `heartbeat` / `connector_event` / `day_rhythm_morning` / `ask`）；无 wake 时按同回合回答提问卡（`user_message.ask_id`）或事件来源兜底；每条带时间、类型（主动开口 / 清晨简报）与摘要。
+  3. **估算花了多少**：今日所有 `assistant_message.usage` 按**当前对话模型**（事件里最后一条 `models` 配置路由，缺省 M4）单价快照估算（`ModelPricing`：M4 ¥5.76 / ¥23.04、M3.1-Flash ¥1.08 / ¥4.32、DeepSeek-Flash ¥0.50 / ¥2.00 每百万 token；2026-12-28 快照、按 1 USD ≈ 7.2 CNY 折算、输出按输入 4× 估）并四舍五入到分；生图花费按今日 `tool_result(generate_image, ok).meta.price_cny` 求和（与 `UsageMeter.recordSpend` 同源，账本可重建）；其它按次记录走 `TrustUsage`。无任何用量 → `spend == nil`（空态，不显示 ¥0.00 假数）；界面固定标「估算 · 以账单为准」，单价口径放 help。
+  4. **动了什么 / 回执在哪**：今日 `tool_result(status: ok / pending_approval / pending_answer)` 中有副作用的（`tool_call.effect != read` 或带 `receipt_id / approval / blob / pointer`）清单 + 人话动作名与回执 ID；只读 `grep / read` 等不进。
+  5. **可撤哪些**：只列能撤的——未决审批（`status == requested`、未过期、排除问询卡 `ask`）、生效中的时间盒（按事件折 `meta.access`，显示剩余分钟与到期时刻）、已连接连接器的写 scope（`ConnectorStates.current` + manifest `isWrite`，scope 标题去括号取短句）；固定脚注「已发出的邮件 / 已删除的内容不可撤，只留回执」。
+- **App 状态（`AppModel`）**：新增 `@Published trustPage`（在 `refreshNarrative` 里用 `feedEvents` + 投影审批计算，等值不发布）；动作全本地：`pauseProactive(hours: 2)` 写 `system(eval policy, {"proactive_paused_until": now+2h}, source: .user)`（局部 patch，投影局部合并；投影读即生效，不改 onboard / 其他 policy）、`endTimeBoxFromTrust()` 走现有 `setAccessMode(.normal)`、`revokeTrustApproval(_:)` 走 `ApprovalCenter.reject`（只写 rejected，不执行不调模型）、`revokeTrustConnectorWrite(_:)` 逐条 `revokeScope`、`showCardFromTrust(_:)` 回对话层滚到卡；`proactivePausedText` 显示已暂停剩余分钟。
+- **UI（`NarrativeLayerView.todaySection` 顶部 `trustCard`）**：卡片放「今天」页签顶部（`archiveOverview` 之前），人话四格 + 可撤清单 + 固定不可撤脚注 + 按钮行「暂停所有主动 2 小时」（注明「不会停掉你发起的对话」）/ 时间盒「结束时间盒」/ 未决审批「撤销」（`ZConfirmDialog` 确认）/ 连接器「收回写权限」（`ZConfirmDialog` 确认）/ 正在写时「停止本次任务」（走现有 `stop()`）；动过的动作有审批卡可点「看卡」；列表各最多显示 3 条（其余显示「还有 N 条 / 件」）；卡片不出现 seq / 账本 / 内部指标名。
+- **测试（新增 `TrustFeedTests`，6 例）**：`testProactiveCountAndReasonMapping`（5 条主动计数：brief / self_scheduled / heartbeat / connector_event / ask 来源映射，chat 与 weekly 不计、非今天不计数）、`testSpendEstimateRoundingAndMissingUsage`（M4 token 0.8064→0.81、生图 0.143→0.14、其它按次 1.0、合计 1.95；只有生图也非 nil；无 usage → nil 且空态）、`testSpendFollowsCurrentChatRoute`（切 DeepSeek-Flash 路由后估算 0.07）、`testActionsListOnlySideEffectResults`（只读 grep 不进；写 / 待批准连接器写 / 生图 / pointer pin 进；失败写不进；回执与审批 id 保留）、`testRevocableListOnlyPendingApprovalsTimeBoxAndConnectorWrites`（只列未到期未决审批，过期 / ask / 已批准不列；时间盒剩余 10 分钟；邮件写权限短句「代你发邮件」；到期与收回后为空态）、`testEmptyDataReturnsEmptyState`（空数据五项全空 + 确定性 + 脚注文案）。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1112 例通过 / 日志 1114 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界：① 单价快照是估算常量（2026-12-28，USD 7.2 折算、输出按输入 4× 估），仅用于展示，实际以账单为准；P10.1 会复用同一 `ModelPricing` 扩用量读模型；② 所有 `assistant_message` 按当前 `chat` 路由单价估算（账本不记每条消息的模型 id）；③ 生图花费取账本 `meta.price_cny`，`UsageMeter` 其它按次记录经 `TrustUsage` 传入（当前为空）；④ 「暂停所有主动」只写 `proactive_paused_until`（`EvalPolicy.applying` 期间日上限 0），不清其他 policy 字段；不提供「恢复」按钮（到期自动恢复；红线降级仍在设置「评估」页签恢复）；⑤ 今日一页卡片固定在「今天」页签顶部（不随事流滚动），列表最多各显示 3 条；不影响既有事流与原始档案概览。

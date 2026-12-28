@@ -6,6 +6,7 @@
 
 ### Added
 
+- **今日一页（P9.3）**：叙事层「今天」页签顶部新增信任卡（不新增页签、不调模型、无新 schema / 事件）：**今天主动了几次**（`proactive` / `brief` 条数）、**为什么**（同回合 wake 来源映射 + 摘要）、**估算花了多少**（今日 `assistant_message.usage` × 当前对话模型单价快照 + 生图 `meta.price_cny`，四舍五入到分，固定标「估算 · 以账单为准」，无用量显示空态不显示 ¥0.00）、**动了什么 / 回执在哪**（有副作用的 `tool_result` 清单 + 回执 ID，可跳审批卡）、**还能撤的**（未决审批、生效中的时间盒、已连接连接器写 scope；固定脚注「已发出的邮件 / 已删除的内容不可撤，只留回执」）。动作：暂停所有主动 2 小时（写 `eval policy` 的 `proactive_paused_until`，注明不会停掉你发起的对话）、结束时间盒、撤销待执行审批 / 收回连接器写权限、正在写时停止本次任务。新增 `Lookback/TrustFeed.swift`（`TrustPage.build` 纯函数 + `ModelPricing` 快照）与 `TrustFeedTests` 6 例。
 - **授权三档（P9.2）**：访问模式扩为 `普通 / 时间盒 30 分钟 / 完全访问`（`meta.access` 扩 `{"mode":"time_boxed","expires_at":…}`，旧值原样兼容）。时间盒 30 分钟有效期内写 / 外部动作免确认卡、到期自动回落普通并写一条 `{"mode":"normal","expired_from":"time_boxed"}` 留痕（幂等只写一次，读侧过期即视为普通）；**不可逆动作在所有档位至少确认一次**（完全访问 / 时间盒下删文件、`work_merge` / `work_discard`、连接器删除仍出卡）；`sudo`、`PathGate` 硬边界、连接器 scope、预算闸不随档位放开；醒来回合只读闸仅对完全访问与有效期内时间盒放开。M 输入条三档菜单 + 时间盒倒计时「还剩 N 分钟」与「结束时间盒」。审批卡新增「来源含外部内容（网页 / 邮件 / 连接器结果）」提示位（`approval.preview.external`：本回合上下文已有 `<untrusted>` 工具结果，或卡由连接器调用产生；只提示不改 effect）。测试：`AccessModeTests` 扩至 10 例（三档配置往返、时间盒边界提前 1 s / 过期 1 s、缺失或非法 `expires_at` 回落、到期留痕只写一次且投影重建一致、时间盒免卡与到期出卡、三档硬边界、审批卡来源标记）。
 
 ### Changed
