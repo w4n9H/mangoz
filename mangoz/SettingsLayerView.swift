@@ -110,15 +110,9 @@ struct SettingsLayerView: View {
             .help("返回对话层")
             .accessibilityLabel("返回对话层")
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text("设置")
-                    .font(ZTheme.serif(15, .semibold))
-                    .foregroundStyle(ZTheme.ink)
-                Text("Settings · 第二层")
-                    .font(ZTheme.mono(8.5))
-                    .foregroundStyle(ZTheme.muted)
-                    .lineLimit(1)
-            }
+            Text("设置")
+                .font(ZTheme.serif(15, .semibold))
+                .foregroundStyle(ZTheme.ink)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -189,7 +183,7 @@ struct SettingsLayerView: View {
     }
 
     private var footer: some View {
-        Text("ESC 回对话 · 改动即写账本")
+        Text("ESC 回对话")
             .font(ZTheme.mono(9))
             .foregroundStyle(ZTheme.muted)
             .frame(maxWidth: .infinity)
@@ -349,6 +343,9 @@ struct SettingsLayerView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { set(!isOn) }
         .help(help)
     }
 
@@ -504,7 +501,7 @@ struct SettingsLayerView: View {
                             .lineLimit(1)
                     }
                     compactButton(
-                        model.quotaLoading ? "刷新中" : "刷新",
+                        model.quotaLoading ? "刷新中" : "刷新额度",
                         color: ZTheme.green,
                         disabled: model.quotaLoading || !model.hasStoredKey,
                         help: "重新查询订阅额度（只读，不写账本）",
@@ -695,7 +692,7 @@ struct SettingsLayerView: View {
                         }
                         Spacer(minLength: 6)
                         compactButton(
-                            "保存", color: ZTheme.green, filled: true, disabled: trimmed.isEmpty,
+                            "保存 MiniMax key", color: ZTheme.green, filled: true, disabled: trimmed.isEmpty,
                             help: "保存到钥匙串", action: save
                         )
                     }
@@ -767,13 +764,13 @@ struct SettingsLayerView: View {
                 Spacer(minLength: 6)
                 if model.deepSeekKeyConfigured {
                     compactButton(
-                        "清除", color: ZTheme.muted,
+                        "清除 DeepSeek key", color: ZTheme.muted,
                         help: "删掉钥匙串里的 DeepSeek key；下一回合不再给联网工具",
                         action: clearDeepSeek
                     )
                 }
                 compactButton(
-                    "保存", color: ZTheme.green, filled: true, disabled: deepSeekTrimmed.isEmpty,
+                    "保存 DeepSeek key", color: ZTheme.green, filled: true, disabled: deepSeekTrimmed.isEmpty,
                     help: "保存到钥匙串（不校验）", action: saveDeepSeek
                 )
             }
@@ -970,7 +967,7 @@ struct SettingsLayerView: View {
                     )
                     .accessibilityLabel("每日 token 预算")
                     compactButton(
-                        "保存", color: ZTheme.green, filled: true,
+                        "保存预算", color: ZTheme.green, filled: true,
                         help: "保存每日 token 预算；留空保存 = 不设限"
                     ) {
                         saveUsageBudget()
@@ -1219,7 +1216,7 @@ struct SettingsLayerView: View {
             .controlSize(.mini)
             .accessibilityLabel("导出包带图片 blobs")
             compactButton(
-                model.exportingArchive ? "导出中…" : "导出…",
+                model.exportingArchive ? "导出中…" : "导出包…",
                 color: ZTheme.green,
                 disabled: model.exportingArchive,
                 help: "把账本（按隐私选项）导出成 .mangozpack；导入 / 硬删用 mangozctl import / scrub（见 README）",
@@ -1298,26 +1295,32 @@ struct SettingsLayerView: View {
     }
 
     private var relationRow: some View {
-        HStack(spacing: 6) {
-            Text("关系初始")
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.ink)
-            Text(relationshipSummaryLine)
-                .font(ZTheme.mono(9.5))
-                .foregroundStyle(ZTheme.muted)
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            compactButton(
-                "完善…", color: ZTheme.green,
-                help: "打开完善关系初始（3 个必答 + 4 个可补；预填当前答案，保存写一条新的 onboarding）"
-            ) {
-                // P7.1：关第二层进 P6 编辑态（M 不收起）
-                model.closeSecondLayer()
-                model.beginOnboardingEditing(openPanel: true)
+        Button {
+            // P7.1：关第二层进 P6 编辑态（M 不收起）
+            model.closeSecondLayer()
+            model.beginOnboardingEditing(openPanel: true)
+        } label: {
+            HStack(spacing: 6) {
+                Text("关系初始")
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink)
+                Text(relationshipSummaryLine)
+                    .font(ZTheme.mono(9.5))
+                    .foregroundStyle(ZTheme.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text("完善 ›")
+                    .font(ZTheme.sans(9.5, .semibold))
+                    .foregroundStyle(ZTheme.green)
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
+        .buttonStyle(.plain)
+        .help("打开完善关系初始（3 个必答 + 4 个可补；预填当前答案，保存写一条新的 onboarding）")
+        .accessibilityLabel("完善关系初始")
     }
 
     private var genderRow: some View {

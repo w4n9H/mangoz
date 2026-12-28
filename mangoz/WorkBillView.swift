@@ -253,10 +253,6 @@ struct WorkBillView: View {
                         .strokeBorder(ZTheme.lineSoft, lineWidth: 1)
                 )
                 .padding(.leading, 15)
-                Text("只在这次回复里看得到，不存档")
-                    .font(ZTheme.mono(9))
-                    .foregroundStyle(ZTheme.muted)
-                    .padding(.leading, 15)
             }
         }
     }
@@ -342,12 +338,6 @@ struct WorkBillView: View {
             .help(detail.isEmpty ? row.title : "点开看参数与结果")
             .accessibilityLabel(row.title)
 
-            if row.failed, !detail.isEmpty {
-                Text(isExpanded ? "收起" : "看详情")
-                    .font(ZTheme.mono(9))
-                    .foregroundStyle(ZTheme.muted)
-                    .padding(.leading, 15)
-            }
             if isExpanded, !detail.isEmpty {
                 Text(detail)
                     .font(ZTheme.mono(10))

@@ -204,18 +204,6 @@ struct WorkbenchView: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.hidden)
-
-            Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("worktree：~/.mangoz/worktrees/")
-                Text("并行上限 \(store.config.concurrency) · 同仓库可并行 · 不自动 push")
-            }
-            .font(ZTheme.mono(8.5))
-            .foregroundStyle(ZTheme.muted)
-            .lineLimit(2)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(hex: 0xFBF9F3))
     }
@@ -254,14 +242,6 @@ struct WorkbenchView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(selected ? ZTheme.green.opacity(0.38) : Color.clear, lineWidth: 1)
             )
-            .overlay(alignment: .leading) {
-                if selected {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(ZTheme.greenDeep)
-                        .frame(width: 2.5)
-                        .padding(.vertical, 7)
-                }
-            }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -908,8 +888,8 @@ struct WorkbenchView: View {
                             .strokeBorder(ZTheme.line, lineWidth: 1)
                     )
                     .onSubmit { store.addComment() }
-                WBButton(title: "添加", kind: .soft, small: true) { store.addComment() }
-                WBButton(title: "取消", kind: .plain, small: true) { store.cancelComment() }
+                WBButton(title: "添加评论", kind: .soft, small: true) { store.addComment() }
+                WBButton(title: "取消评论", kind: .plain, small: true) { store.cancelComment() }
             }
         }
         .padding(.horizontal, 12)
@@ -1187,14 +1167,7 @@ struct WorkbenchView: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     fieldLabel("仓库")
-                    WBCompactMenu(
-                        title: repoMenuTitle,
-                        width: 188,
-                        options: store.repoOptions.map { path in
-                            (id: path, label: URL(fileURLWithPath: path).lastPathComponent)
-                        },
-                        selected: store.newRepoPath
-                    ) { store.newRepoPath = $0 }
+                    repoPicker
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     fieldLabel("模型（便宜档干活）")
@@ -1249,9 +1222,45 @@ struct WorkbenchView: View {
             .foregroundStyle(ZTheme.muted)
     }
 
-    private var repoMenuTitle: String {
-        guard !store.newRepoPath.isEmpty else { return "选择仓库…" }
-        return URL(fileURLWithPath: store.newRepoPath).lastPathComponent
+    /// 仓库选择：页内单选胶囊（不再用 popover——新建任务本身已是弹层，弹层里不再叠一层）
+    @ViewBuilder
+    private var repoPicker: some View {
+        let options = store.repoOptions
+        if options.isEmpty {
+            Text("没有可用的仓库根（先在设置 → 工作区授权根添加）")
+                .font(ZTheme.sans(10))
+                .foregroundStyle(ZTheme.rose)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 220, alignment: .leading)
+        } else {
+            WBFlowLayout(spacing: 5, lineSpacing: 5) {
+                ForEach(options, id: \.self) { path in
+                    let selected = store.newRepoPath == path
+                    let label = URL(fileURLWithPath: path).lastPathComponent
+                    Button {
+                        store.newRepoPath = path
+                    } label: {
+                        Text(label)
+                            .font(ZTheme.mono(9.5, .semibold))
+                            .foregroundStyle(selected ? ZTheme.green : ZTheme.ink2)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(selected ? ZTheme.green.opacity(0.11) : Color.white.opacity(0.6))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(selected ? ZTheme.green : ZTheme.line, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(path)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .frame(maxWidth: 180, alignment: .leading)
+        }
     }
 
     @ViewBuilder
@@ -1466,110 +1475,11 @@ private struct WBModelBadge: View {
     }
 
     private var foreground: Color {
-        switch modelID {
-        case "deepseek-flash": return ZTheme.green
-        case "minimax-m3.1-flash": return Color(hex: 0x2A7A8C)
-        case "minimax-m4": return Color(hex: 0x7A5B9A)
-        default: return ZTheme.muted
-        }
+        modelID.isEmpty ? ZTheme.muted : ZTheme.ink2
     }
 
     private var background: Color {
-        switch modelID {
-        case "deepseek-flash": return ZTheme.green.opacity(0.09)
-        case "minimax-m3.1-flash": return Color(hex: 0x2A7A8C).opacity(0.12)
-        case "minimax-m4": return Color(hex: 0x7A5B9A).opacity(0.12)
-        default: return ZTheme.muted.opacity(0.10)
-        }
-    }
-}
-
-/// 工作台新建弹窗用的下拉（同设置层 `CompactMenu` 口径：扁平触发 + popover 选项）。
-private struct WBCompactMenu: View {
-    let title: String
-    let width: CGFloat
-    let options: [(id: String, label: String)]
-    let selected: String
-    let onPick: (String) -> Void
-
-    @State private var open = false
-    @State private var hovered = false
-
-    var body: some View {
-        Button {
-            open.toggle()
-        } label: {
-            HStack(spacing: 3) {
-                Text(title)
-                    .font(ZTheme.sans(11, .medium))
-                    .foregroundStyle(ZTheme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 6.5, weight: .semibold))
-                    .foregroundStyle(ZTheme.muted)
-            }
-            .padding(.horizontal, 8)
-            .frame(width: width, height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hovered || open ? ZTheme.lineSoft : ZTheme.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(ZTheme.line, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .help(title)
-        .accessibilityLabel(title)
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 1) {
-                if options.isEmpty {
-                    Text("没有可用的仓库根（先在设置 → 工作区授权根添加）")
-                        .font(ZTheme.sans(10.5))
-                        .foregroundStyle(ZTheme.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                } else {
-                    ForEach(options, id: \.id) { option in
-                        Button {
-                            open = false
-                            onPick(option.id)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(option.label)
-                                    .font(ZTheme.sans(10.5, option.id == selected ? .semibold : .regular))
-                                    .foregroundStyle(option.id == selected ? ZTheme.green : ZTheme.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 8)
-                                if option.id == selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 8, weight: .semibold))
-                                        .foregroundStyle(ZTheme.green)
-                                }
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .frame(minWidth: max(width, 120), alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(option.id == selected ? ZTheme.green.opacity(0.10) : Color.clear)
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(option.label)
-                    }
-                }
-            }
-            .padding(4)
-            .background(ZTheme.paper)
-            .fixedSize(horizontal: false, vertical: true)
-        }
+        ZTheme.muted.opacity(0.10)
     }
 }
 

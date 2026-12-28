@@ -236,7 +236,7 @@ struct OnboardingView: View {
                 Button {
                     advance(from: index)
                 } label: {
-                    primaryLabel(index == questions.count - 1 ? "完成" : "下一步")
+                    primaryLabel(index == questions.count - 1 ? "完成设置" : "下一步")
                 }
                 .buttonStyle(.plain)
                 .disabled(!canAdvance(question) || submitting)
@@ -274,7 +274,7 @@ struct OnboardingView: View {
             Button {
                 submitCurrent()
             } label: {
-                primaryLabel(submitting ? "保存中…" : "完成")
+                primaryLabel(submitting ? "保存中…" : "完成设置")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
@@ -313,7 +313,7 @@ struct OnboardingView: View {
                 Button {
                     submitCurrent()
                 } label: {
-                    primaryLabel(submitting ? "保存中…" : "保存")
+                    primaryLabel(submitting ? "保存中…" : "保存关系初始")
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSave || submitting)

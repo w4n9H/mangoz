@@ -49,7 +49,7 @@ struct ConnectorSettingsView: View {
                 .padding(.top, 7)
             }
 
-            Text("凭证只存在本机钥匙串；系统应用走 macOS 权限；账本只记连接状态和 scope。读是自动的，写每次都会先问你，删要问两次。")
+            Text("凭证只存在本机钥匙串；账本只记连接状态和 scope。")
                 .font(ZTheme.mono(8.5))
                 .foregroundStyle(ZTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -83,11 +83,11 @@ struct ConnectorSettingsView: View {
                     .fixedSize()
                 tag(badge.text, color: badge.color)
                 if !readScopes.isEmpty {
-                    tag("读", color: ZTheme.green)
+                    tag("读", color: ZTheme.ink2)
                         .help(readScopes.map(\.title).joined(separator: "；"))
                 }
                 if !writeScopes.isEmpty {
-                    tag("写", color: ZTheme.amber)
+                    tag("写", color: ZTheme.ink2)
                         .help(writeScopes.map(\.title).joined(separator: "；"))
                 }
                 if state.status == .connected, granted.isEmpty {
@@ -181,7 +181,7 @@ struct ConnectorSettingsView: View {
             Text("连接 QQ 邮箱")
                 .font(ZTheme.sans(11, .semibold))
                 .foregroundStyle(ZTheme.ink)
-            Text("填 QQ 邮箱地址和「应用专用密码」授权码（不是登录密码），只支持 QQ 邮箱。")
+            Text("填 QQ 邮箱地址和「应用专用密码」授权码（不是登录密码）。")
                 .font(ZTheme.mono(8.5))
                 .foregroundStyle(ZTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -207,10 +207,10 @@ struct ConnectorSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 5) {
-                actionButton("连接", color: ZTheme.green) {
+                actionButton("连接邮箱", color: ZTheme.green) {
                     submitMail()
                 }
-                actionButton("取消", color: ZTheme.muted) {
+                actionButton("取消连接", color: ZTheme.muted) {
                     mailPassword = ""
                     model.mailFormOpen = false
                 }

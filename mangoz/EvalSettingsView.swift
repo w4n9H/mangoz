@@ -117,12 +117,12 @@ struct EvalSettingsView: View {
                     HStack(spacing: 3) {
                         Text(row.1 ? "开" : "关")
                             .font(ZTheme.mono(7.5, .semibold))
-                            .foregroundStyle(row.1 ? ZTheme.green : ZTheme.muted)
+                            .foregroundStyle(row.1 ? ZTheme.ink2 : ZTheme.muted)
                             .padding(.horizontal, 3.5)
                             .padding(.vertical, 0.5)
                             .background(
                                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .fill((row.1 ? ZTheme.green : ZTheme.muted).opacity(0.12))
+                                    .fill((row.1 ? ZTheme.ink2 : ZTheme.muted).opacity(0.12))
                             )
                         Text(row.0)
                             .font(ZTheme.mono(8.5))

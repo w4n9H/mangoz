@@ -92,15 +92,9 @@ struct NarrativeLayerView: View {
             .help("返回对话层")
             .accessibilityLabel("返回对话层")
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(model.selfProfile.pronoun)记得的你")
-                    .font(ZTheme.serif(15, .semibold))
-                    .foregroundStyle(ZTheme.ink)
-                Text("Self-Narrative · 第二层 · 可续写 可修订")
-                    .font(ZTheme.mono(8.5))
-                    .foregroundStyle(ZTheme.muted)
-                    .lineLimit(1)
-            }
+            Text("\(model.selfProfile.pronoun)记得的你")
+                .font(ZTheme.serif(15, .semibold))
+                .foregroundStyle(ZTheme.ink)
             Spacer(minLength: 0)
             if model.exportingArchive {
                 Text("导出中…")
@@ -151,6 +145,7 @@ struct NarrativeLayerView: View {
     }
 
     private func resetTabScopedState() {
+        confirmDialog = nil
         rawSeq = nil
         selectedPersonID = nil
         expandedEpisodeID = nil
@@ -186,7 +181,7 @@ struct NarrativeLayerView: View {
     }
 
     private var footer: some View {
-        Text("ESC 回对话 · 原文都在 ~/.mangoz/ledger")
+        Text("ESC 回对话")
             .font(ZTheme.mono(9))
             .foregroundStyle(ZTheme.muted)
             .frame(maxWidth: .infinity)
@@ -454,7 +449,7 @@ struct NarrativeLayerView: View {
                             .font(ZTheme.mono(8.5))
                             .foregroundStyle(ZTheme.muted)
                             .frame(width: 34, alignment: .leading)
-                        tag(entry.kindLabel, color: entry.kindLabel == "清晨简报" ? ZTheme.amber : ZTheme.green)
+                        tag(entry.kindLabel, color: ZTheme.ink2)
                         Text(entry.reason + (entry.summary.isEmpty ? "" : " · \(entry.summary)"))
                             .font(ZTheme.sans(10))
                             .foregroundStyle(ZTheme.ink2)
@@ -661,7 +656,7 @@ struct NarrativeLayerView: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
-                    if isWeekly { tag("周记", color: ZTheme.amber) }
+                    if isWeekly { tag("周记", color: ZTheme.ink2) }
                     Spacer(minLength: 0)
                     if let range = group.seqRange {
                         Text(range.lowerBound == range.upperBound
@@ -695,7 +690,7 @@ struct NarrativeLayerView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(isWeekly ? ZTheme.amber.opacity(0.6) : ZTheme.line, lineWidth: 1)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
         )
     }
 
@@ -724,7 +719,7 @@ struct NarrativeLayerView: View {
                     Spacer(minLength: 0)
                     Text(row.seq.map { "seq \($0)" } ?? "无 seq")
                         .font(ZTheme.mono(8.5))
-                        .foregroundStyle(ZTheme.green)
+                        .foregroundStyle(ZTheme.muted)
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -817,7 +812,7 @@ struct NarrativeLayerView: View {
                                 manageMode = true
                                 selectedCommitments = []
                             } label: {
-                                ghostButton("管理")
+                                ghostButton("批量管理")
                             }
                             .buttonStyle(.plain)
                             .help("批量放弃承诺")
@@ -892,7 +887,7 @@ struct NarrativeLayerView: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .layoutPriority(1)
-                        tag(card.kindLabel, color: ZTheme.green)
+                        tag(card.kindLabel, color: ZTheme.ink2)
                         if card.isOverdue { tag("逾期", color: ZTheme.amber) }
                     }
                     HStack(spacing: 6) {
@@ -934,7 +929,7 @@ struct NarrativeLayerView: View {
                     Button {
                         model.completeCommitment(card.id)
                     } label: {
-                        primaryButton("完成")
+                        primaryButton("标为已完成")
                     }
                     .buttonStyle(.plain)
                     .help("标为已兑现")
@@ -1006,7 +1001,7 @@ struct NarrativeLayerView: View {
                 model.rescheduleCommitment(id, dueAt: dueAt)
                 rescheduleID = nil
             } label: {
-                primaryButton("确定")
+                primaryButton("改期")
             }
             .buttonStyle(.plain)
             Button {
@@ -1137,7 +1132,7 @@ struct NarrativeLayerView: View {
                                     .foregroundStyle(ZTheme.muted)
                             }
                             if let privacy = card.privacyLabel {
-                                tag(privacy, color: ZTheme.rose)
+                                tag(privacy, color: ZTheme.ink2)
                             }
                         }
                         Text(card.factCountLabel)
@@ -1197,7 +1192,7 @@ struct NarrativeLayerView: View {
                         .foregroundStyle(ZTheme.muted)
                 }
                 if let privacy = card.privacyLabel {
-                    tag(privacy, color: ZTheme.rose)
+                    tag(privacy, color: ZTheme.ink2)
                 }
                 Spacer(minLength: 0)
             }
@@ -1222,13 +1217,13 @@ struct NarrativeLayerView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         tag(
                             row.originLabel,
-                            color: row.isInference ? ZTheme.amber : ZTheme.green
+                            color: row.isInference ? ZTheme.amber : ZTheme.ink2
                         )
                     }
                     HStack(spacing: 6) {
                         Text("seq \(row.seq)")
                             .font(ZTheme.mono(8.5))
-                            .foregroundStyle(ZTheme.green)
+                            .foregroundStyle(ZTheme.muted)
                         if let day = row.observedDay {
                             Text(day)
                                 .font(ZTheme.mono(8.5))
@@ -1687,7 +1682,7 @@ struct NarrativeLayerView: View {
                     Button {
                         onboardingDetailExpanded.toggle()
                     } label: {
-                        ghostButton(onboardingDetailExpanded ? "收起 ▴" : "详情 ▾")
+                        ghostButton(onboardingDetailExpanded ? "收起详情" : "查看详情")
                     }
                     .buttonStyle(.plain)
                     .help("展开 / 收起关系初始的其余答案")
@@ -1695,7 +1690,7 @@ struct NarrativeLayerView: View {
                     Button {
                         model.beginOnboardingEditing()
                     } label: {
-                        ghostButton("改…")
+                        ghostButton("改关系初始…")
                     }
                     .buttonStyle(.plain)
                     .help("完善关系初始（写一条新的 onboarding）")
@@ -1909,10 +1904,10 @@ struct NarrativeLayerView: View {
 
     private func historyStatusColor(_ status: String) -> Color {
         switch status {
-        case "accepted": return ZTheme.green
+        case "accepted": return ZTheme.ink2
         case "rejected": return ZTheme.muted
         case "expired": return ZTheme.muted
-        default: return ZTheme.ink2
+        default: return ZTheme.muted
         }
     }
 
@@ -1960,7 +1955,7 @@ struct NarrativeLayerView: View {
     private func questionStateColor(_ state: QuestionLedgerRow.State) -> Color {
         switch state {
         case .pending: return ZTheme.amber
-        case .answered: return ZTheme.green
+        case .answered: return ZTheme.ink2
         case .expired: return ZTheme.muted
         }
     }
@@ -2084,8 +2079,8 @@ struct NarrativeLayerView: View {
         switch userModelValidityText(row) {
         case "已降权", "推断 · 已降权": return ZTheme.rose
         case "推断 · 待确认": return ZTheme.amber
-        case "长期有效": return ZTheme.green
-        default: return ZTheme.ink2
+        case "长期有效": return ZTheme.ink2
+        default: return ZTheme.muted
         }
     }
 

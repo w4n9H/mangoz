@@ -1857,7 +1857,7 @@ struct MessageBlobView: View {
             } else if loaded {
                 placeholder
             } else {
-                Color.clear.frame(width: 0, height: 0)
+                loadingPlaceholder
             }
         }
         // 只按 blob 自身内容 id 触发（不用全局消息 / 事件计数当 token）：
@@ -1890,6 +1890,23 @@ struct MessageBlobView: View {
             data = nil
             loaded = true
         }
+    }
+
+    /// 加载中占位：先占住和「已不在」同尺寸的框，图片到位前不让下面内容 / 按钮位移。
+    private var loadingPlaceholder: some View {
+        Text("图片加载中…")
+            .font(ZTheme.sans(10))
+            .foregroundStyle(ZTheme.muted)
+            .frame(width: 132, height: 76)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(ZTheme.lineSoft.opacity(0.3))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
+            .accessibilityLabel("图片加载中")
     }
 
     private var placeholder: some View {
