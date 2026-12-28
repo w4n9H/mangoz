@@ -556,25 +556,46 @@ struct NarrativeLayerView: View {
     }
 
     private var trustActions: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let paused = model.proactivePausedText != nil
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Button {
-                    model.pauseProactive(hours: 2)
-                } label: {
-                    Text("暂停所有主动 2 小时")
-                        .font(ZTheme.sans(10, .semibold))
-                        .foregroundStyle(ZTheme.greenDeep)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(ZTheme.greenSoft)
-                        )
-                        .contentShape(Rectangle())
+                if paused {
+                    Button {
+                        model.resumeProactive()
+                    } label: {
+                        Text("恢复主动")
+                            .font(ZTheme.sans(10, .semibold))
+                            .foregroundStyle(ZTheme.greenDeep)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(ZTheme.greenSoft)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("立刻恢复主动开口，不用等暂停到期；不会动其它评估策略。")
+                    .accessibilityLabel("恢复主动")
+                } else {
+                    Button {
+                        model.pauseProactive(hours: 2)
+                    } label: {
+                        Text("暂停所有主动 2 小时")
+                            .font(ZTheme.sans(10, .semibold))
+                            .foregroundStyle(ZTheme.greenDeep)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(ZTheme.greenSoft)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("暂停主动开口与心跳唤醒 2 小时；不会停掉你发起的对话。")
+                    .accessibilityLabel("暂停所有主动 2 小时")
                 }
-                .buttonStyle(.plain)
-                .help("暂停主动开口与心跳唤醒 2 小时；不会停掉你发起的对话。")
-                .accessibilityLabel("暂停所有主动 2 小时")
                 if model.isWriting {
                     Button {
                         model.stop()

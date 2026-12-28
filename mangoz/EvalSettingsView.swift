@@ -32,7 +32,7 @@ struct EvalSettingsView: View {
                 .padding(.top, 10)
             runBlock
                 .padding(.top, 8)
-            if !model.evalPolicy.isEmpty {
+            if !model.activeEvalPolicy.isEmpty {
                 redlineBanner
                     .padding(.top, 10)
             }
@@ -275,7 +275,7 @@ struct EvalSettingsView: View {
                     .foregroundStyle(ZTheme.rose)
                 Spacer(minLength: 0)
             }
-            Text(policySummary(model.evalPolicy))
+            Text(policySummary(model.activeEvalPolicy))
                 .font(ZTheme.mono(8.5))
                 .foregroundStyle(ZTheme.ink2)
                 .fixedSize(horizontal: false, vertical: true)

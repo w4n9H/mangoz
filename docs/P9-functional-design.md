@@ -290,3 +290,14 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - **文档收口**：本稿状态行与 §10 P9.6 → ✅；§12 标注 Q1–Q5 按建议值拍板并落地；`docs/P7-functional-design.md` 状态行与 §10 P7.8 行标注「并入 P9.6，随 v0.2.0 发布；§11 手测由用户实机点验」。
 - **发版**：`./scripts/gate.sh` → `GATE GREEN`（Core 1113 例通过 / 日志 1115 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）；提交为 `release: 0.2.0 版本号、CHANGELOG 与发版收口`；打 tag `v0.2.0` 并推送，触发既有 `release.yml`（复跑门禁 + 打包 + GitHub Release）。
 - 已知边界：`docs/P9-functional-design.md` §11 的 7 条手测与 `docs/P7-functional-design.md` §11 的 15 条均由用户实机点验，未在本次自动化门禁内；Release 的 CI 结果以 GitHub Actions 页面为准。
+
+### P9.3 补丁（2026-12-28，0.2.0 后）：暂停主动补「恢复主动」
+
+- **起因**：0.2.0 实机点验发现——「今天一页」点「暂停所有主动 2 小时」后，原按钮仍可点（再点只是从现在重新计时 2 小时），且没有恢复入口；误点只能等 2 小时到期，或绕去设置层「评估」页签用「恢复默认」整份清空 `eval policy`。
+- **修复（不动 schema / 事件格式 / 行为语义）**：
+  - `AppModel.resumeProactive()`：写一条 `system(eval policy)`，只把 `proactive_paused_until` 设为 `now - 1s`（到期即失效），**不清其它 policy 字段、不动红线记录**；`EvalPolicy.applying` 已有「过期即不生效」判定，无需改 Core 语义。
+  - `NarrativeLayerView.trustActions`：暂停中把按钮换成「恢复主动」（暂停按钮收起，避免重复点变成延长）；未暂停仍是「暂停所有主动 2 小时」；暂停状态文案与「不会停掉你发起的对话」不变。
+  - `AppModel.activeEvalPolicy`：把已过期的 `proactive_paused_until` 视作空；`EvalSettingsView` 横幅改用它判断与展示，恢复后不再误挂「红线降级进行中」。
+- **测试**：`RedlineGuardTests.testResumeProactivePatchKeepsOtherPolicyFields`（恢复 patch 后日上限回到 policy 的 2、静默覆盖与其它 policy 字段仍保留）。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1114 例通过 / 日志 1116 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界：恢复后 `meta.eval.policy` 里仍留着一条已过期的 `proactive_paused_until`（patch 只能覆盖不能删键；账本只增不改）；「恢复默认」仍保留为整份清空入口。

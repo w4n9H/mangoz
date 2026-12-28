@@ -2228,7 +2228,7 @@ final class AppModel: ObservableObject {
         return "所有主动已暂停 · 还剩 \(minutes) 分钟"
     }
 
-    /// 暂停所有主动开口 / 心跳唤醒 N 小时（默认 2）：写 `system(eval policy)` 局部 patch，投影读即生效；
+    /// 暂停所有主动开口 / 心跳唤醒 2 小时（默认 2）：写 `system(eval policy)` 局部 patch，投影读即生效；
     /// 不会停掉你发起的对话。
     func pauseProactive(hours: Int = 2) {
         guard let session else {
@@ -2251,6 +2251,40 @@ final class AppModel: ObservableObject {
                 self.narrativeNotice = "没停成：\(Self.shortReason(error))"
             }
         }
+    }
+
+    /// 提前恢复主动开口：只把 `proactive_paused_until` 写到现在（到期即失效），
+    /// 不清其它 policy 字段、也不动红线记录；同样不调模型。
+    func resumeProactive() {
+        guard let session else {
+            narrativeNotice = "还没准备好，稍后再试"
+            return
+        }
+        let now = clock?.now() ?? Date()
+        let patch = EvalPolicy(proactivePausedUntil: now.addingTimeInterval(-1))
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let event = try await session.writer.appendEval(
+                    key: "policy", value: patch.json, source: .user
+                )
+                try session.projector.apply(event)
+                self.narrativeNotice = nil
+                self.refreshFromProjection()
+            } catch {
+                self.narrativeNotice = "没恢复成：\(Self.shortReason(error))"
+            }
+        }
+    }
+
+    /// 评估页展示用：把已过期的暂停时间视作空，避免「恢复主动」后横幅还挂着「红线降级进行中」。
+    var activeEvalPolicy: EvalPolicy {
+        var policy = evalPolicy
+        let now = clock?.now() ?? Date()
+        if let until = policy.proactivePausedUntil, until <= now {
+            policy.proactivePausedUntil = nil
+        }
+        return policy
     }
 
     /// 今日一页「结束时间盒」：写 `system(config, key:"access")` 回普通模式。

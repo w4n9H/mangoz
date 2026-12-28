@@ -175,4 +175,20 @@ final class RedlineGuardTests: XCTestCase {
         let bad = EvalPolicy(quietStart: "25:99").applying(to: base, now: now)
         XCTAssertEqual(bad.quietStartMinute, base.quietStartMinute)
     }
+
+    /// 提前恢复主动：只把暂停时间写到现在（过期），其它 policy 字段照旧保留（「恢复默认」才会整份清空）。
+    func testResumeProactivePatchKeepsOtherPolicyFields() {
+        let base = RelationPreferences(quietStartMinute: 23 * 60 + 30, quietEndMinute: 8 * 60, proactiveDailyLimit: 3)
+        let paused = EvalPolicy(
+            proactivePausedUntil: now.addingTimeInterval(3_600), quietStart: "22:00", proactiveDailyLimit: 2
+        )
+        let resumed = paused.merged(with: EvalPolicy(proactivePausedUntil: now.addingTimeInterval(-1)))
+        XCTAssertEqual(resumed.proactivePausedUntil, now.addingTimeInterval(-1))
+        XCTAssertEqual(resumed.quietStart, "22:00")
+        XCTAssertEqual(resumed.proactiveDailyLimit, 2)
+        // 暂停解除后日上限回到 policy 的 2（不再被压成 0），静默覆盖仍生效
+        let prefs = resumed.applying(to: base, now: now)
+        XCTAssertEqual(prefs.proactiveDailyLimit, 2)
+        XCTAssertEqual(prefs.quietStartMinute, 22 * 60)
+    }
 }

@@ -2,6 +2,12 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [Unreleased]
+
+### Fixed
+
+- **「今天一页」补「恢复主动」**：暂停主动后原按钮仍可点（再点只是从现在重新计时 2 小时），且没有恢复入口，误点只能等 2 小时到期或去设置层「恢复默认」整份清空 policy。现在暂停中卡片按钮改为「恢复主动」（`AppModel.resumeProactive()`：只把 `proactive_paused_until` 写到现在，到期即失效，保留其它 policy 字段与红线记录），暂停按钮在暂停中收起；评估页横幅不再显示已过期的暂停（`AppModel.activeEvalPolicy`）。`RedlineGuardTests` 新增 1 例。
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
