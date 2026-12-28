@@ -160,10 +160,24 @@ public final class ToolExecutor: ToolRunning, Sendable {
         return plan.effect == .read && plan.gate == .auto
     }
 
-    /// 「允许完全访问」模式（`meta.access == full_access`）：跳过审批确认卡、醒来回合放开只读闸。
+    /// 「完全访问」档位（`meta.access == full_access` 且未过期）：跳过审批确认卡、醒来回合放开只读闸。
     /// 即时读投影（切换模式后无需重建执行器）。
     public func allowsFullAccess() -> Bool {
-        AccessConfig.load(projector: projector).mode == .fullAccess
+        AccessConfig.load(projector: projector, now: clock.now()).mode == .fullAccess
+    }
+
+    /// P9.2：当前是否属于「免确认卡」档位——完全访问，或时间盒（30 分钟）有效期内。
+    /// 过期的时间盒即时按普通模式算；醒来回合只读闸对这两档放开。
+    public func allowsElevatedAccess() -> Bool {
+        AccessConfig.load(projector: projector, now: clock.now()).isElevated(now: clock.now())
+    }
+
+    /// P9.2：时间盒到期回落留痕（幂等；只在 meta 仍是过期的 `time_boxed` 时写一次）。
+    private func expireTimeBoxIfNeeded() async {
+        guard AccessConfig.rawLoad(projector: projector).needsExpiryTrace(now: clock.now()) else { return }
+        _ = try? await AccessExpiry.shared.expireIfNeeded(
+            projector: projector, writer: writer, now: clock.now()
+        )
     }
 
     static func cancelledOutcome() -> ToolOutcome {
@@ -236,14 +250,15 @@ public final class ToolExecutor: ToolRunning, Sendable {
             outcome = Self.cancelledOutcome()
         } else {
             do {
-                // ⑤ 按 effect 放行：`fullAccess` 复用批准后回放路径（`approved: true` + stage 2），
-                // 跳过写 / 删 / 命令 / 后台任务 / 生图 / 连接器两段确认 / 订阅 / 成长确认的出卡分支，
+                // ⑤ 按 effect 放行：`fullAccess` / 有效期内时间盒复用批准后回放路径（`approved: true` + stage 2），
+                // 跳过写 / 删 / 命令 / 后台任务 / 生图 / 连接器写 / 订阅 / 成长确认的出卡分支，
                 // 也不查 24h 拒绝记忆；参数校验、PathGate 硬边界、冻结门、计费记录照旧。
+                // P9.2：不可逆动作在**所有档位**至少确认一次——`irreversible` 绝不自动批准（含 `work_merge` / `work_discard`）；
+                // 时间盒到期后先写回落留痕，再按普通模式（即时生效）过闸。
                 // `wake_schedule` 单独走自己的预算路径（未超限照常消费；超限时在 performWakeSchedule 内按已批准直接受理）。
-                let fullAccess = allowsFullAccess()
-                // Q4：完全访问下 `work_merge` / `work_discard` 仍出升级审批卡（合并与删除必须人工点）
-                let autoApproved = fullAccess && tool != "wake_schedule"
-                    && tool != WorkTools.mergeName && tool != WorkTools.discardName
+                await expireTimeBoxIfNeeded()
+                let elevated = allowsElevatedAccess()
+                let autoApproved = elevated && plan.effect != .irreversible && tool != "wake_schedule"
                 let performed = try await perform(
                     tool: tool, spec: spec, args: arguments, effect: plan.effect,
                     plan: plan, callID: callID, callSeq: call.seq, turn: turn, key: key,
@@ -429,7 +444,14 @@ public final class ToolExecutor: ToolRunning, Sendable {
         let resultEvent = try await writer.appendToolResult(payload, turn: turn, originSeq: callSeq)
         try projector.apply(resultEvent)
         if let approval = outcome.approval {
-            let approvalEvent = try await writer.appendApproval(approval, turn: turn)
+            // P9.2：审批卡来源标记——本回合上下文含外部不可信内容、或卡由连接器调用产生时打标记
+            // （只做提示，不自动改 effect；`ask` 问询卡不打）。
+            var marked = approval
+            if marked.tool != "ask", !marked.preview.external,
+               hasExternalContext(turn: turn, beforeSeq: callSeq, approvalTool: marked.tool) {
+                marked.preview.external = true
+            }
+            let approvalEvent = try await writer.appendApproval(marked, turn: turn)
             try projector.apply(approvalEvent)
         }
         let modelContent: String
@@ -453,6 +475,27 @@ public final class ToolExecutor: ToolRunning, Sendable {
     }
 
     // MARK: - 定 effect
+
+    /// P9.2：结果会包 `<untrusted>` 的工具（与 `record()` 的 `untrustedSource` 对应；审批卡来源提示用）。
+    static let untrustedResultTools: Set<String> = [
+        "read", "grep", "shell_run", "job", "web_search", "web_fetch", "connector_call",
+        WorkTools.diffName,
+    ]
+
+    /// P9.2：当前卡是否由外部不可信内容触发——本回合在本次调用之前已有成功的、结果会包 `<untrusted>` 的工具结果，
+    /// 或当前卡本身就是连接器调用（`connector_call`）。只做提示，不自动改 effect。
+    private func hasExternalContext(
+        turn: String?, beforeSeq callSeq: Int64, approvalTool tool: String
+    ) -> Bool {
+        if tool == "connector_call" { return true }
+        guard let turn, !turn.isEmpty else { return false }
+        guard let events = try? reader.readAll() else { return false }
+        return events.contains { event in
+            guard event.type == .toolResult, event.seq < callSeq, event.turn == turn else { return false }
+            let payload = ToolResultPayload(json: event.payload)
+            return payload.status == .ok && Self.untrustedResultTools.contains(payload.tool)
+        }
+    }
 
     private struct EffectPlan {
         let effect: Effect
@@ -688,8 +731,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
         case .failed(let status, let kind, let message):
             return ToolOutcome(status: status, errorKind: kind, message: message)
         case .pendingApproval(let preview):
-            if allowsFullAccess() {
-                // 完全访问：每日 5 次预算溢出不弹卡，按已批准路径直接受理（计入溢出）
+            if allowsElevatedAccess() {
+                // 完全访问 / 有效期内时间盒：每日 5 次预算溢出不弹卡，按已批准路径直接受理（计入溢出；预算不放开）
                 let bypass = await wakeScheduler.scheduleWake(
                     arguments: args, callID: callID, callSeq: callSeq, turn: turn,
                     approved: true, approvalID: nil, approvalSeq: nil

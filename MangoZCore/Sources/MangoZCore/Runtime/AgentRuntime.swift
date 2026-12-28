@@ -587,12 +587,12 @@ public actor AgentRuntime: WakeRunning {
                         )
                     }
                     // 醒来回合只读闸：默认只放行 read 档 + wake_schedule；
-                    // 允许完全访问模式（meta.access == full_access）下放开，写 / 外部 / 不可逆照常执行（免卡）。
+                    // 完全访问 / 时间盒有效期内（`meta.access`）放开，写 / 外部照常执行；不可逆仍需确认卡。
                     // P8.2：工作台写类（派活 / 继续 / 停止 / 合并 / 丢弃）醒来回合永不执行（完全访问也不放开，防递归派活）
                     let isWorkWrite = ToolRegistry.workToolNames.contains(call.name)
                         && !WorkTools.readOnlyNames.contains(call.name)
                     let allowed = !isWorkWrite && (
-                        tools.allowsFullAccess()
+                        tools.allowsElevatedAccess()
                             || tools.isReadOnly(tool: call.name, arguments: args)
                             || call.name == "wake_schedule"
                     )

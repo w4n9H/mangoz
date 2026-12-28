@@ -243,8 +243,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var workRecoveryCount = 0
     /// 设置层「允许锁屏运行」（`meta.power`，缺省熄屏后保持唤醒；同时控制电源断言）
     @Published private(set) var lockScreenRunMode: LockScreenRunMode = .keepAwake
-    /// M 输入条「访问模式」（`meta.access`，缺省普通模式；允许完全访问持久化免确认卡 + 醒来回合放开）
+    /// M 输入条「访问档位」（`meta.access`，缺省普通模式；时间盒 30 分钟 / 完全访问免确认卡 + 醒来回合放开）
     @Published private(set) var accessMode: AccessMode = .normal
+    /// 时间盒到期时刻（仅时间盒有效期内有值；倒计时用）
+    @Published private(set) var accessExpiresAt: Date?
     /// 订阅额度套餐（`meta.quota`，缺省 Token Plan；设置层可切 Token Plan / M Plan）
     @Published private(set) var quotaPlan: QuotaPlan = .tokenPlan
     /// 最近一次订阅额度快照（只在内存，不写账本；5 小时 / 周窗口）
@@ -1208,8 +1210,14 @@ final class AppModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 if Task.isCancelled { break }
                 guard let self else { break }
-                if self.approvals.contains(where: { $0.status == ApprovalStatus.requested.rawValue }) {
+                let hasPending = self.approvals.contains {
+                    $0.status == ApprovalStatus.requested.rawValue
+                }
+                let timeBoxActive = self.accessMode == .timeBoxed
+                if hasPending {
                     _ = try? await self.approvalCenter?.reconcileExpired()
+                }
+                if hasPending || timeBoxActive {
                     self.refreshFromProjection()
                 }
             }
@@ -1506,25 +1514,68 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// M 输入条切「访问模式」（普通 / 允许完全访问）：乐观更新 → 追加 `system(config, key:"access")` → 折库；
+    /// M 输入条切「访问档位」（普通 / 时间盒 30 分钟 / 完全访问）：乐观更新 → 追加 `system(config, key:"access")` → 折库；
     /// 持久化，后续会话沿用；失败回滚。执行器每次执行即时读 `meta.access`，无需重建。
+    /// 时间盒从此刻起算 30 分钟（重复点时间盒 = 重新计时）；切普通 = 结束时间盒。
     func setAccessMode(_ mode: AccessMode) async -> String? {
-        guard mode != accessMode else { return nil }
+        guard mode != accessMode || mode == .timeBoxed else { return nil }
         guard let session else { return "还没准备好，稍后再试" }
         let previous = accessMode
+        let previousExpires = accessExpiresAt
+        let now = clock?.now() ?? Date()
+        let config = mode == .timeBoxed ? AccessConfig.timeBox(now: now) : AccessConfig(mode: mode)
         accessMode = mode
+        accessExpiresAt = mode == .timeBoxed ? config.expiresAt : nil
         do {
             let event = try await session.writer.appendSystemConfig(
-                key: "access", value: AccessConfig(mode: mode).json
+                key: "access", value: config.json
             )
             try session.projector.apply(event)
-            accessMode = AccessConfig.load(projector: session.projector).mode
+            applyAccessState(now: now)
             return nil
         } catch {
-            if accessMode == mode { accessMode = previous }
+            if accessMode == mode {
+                accessMode = previous
+                accessExpiresAt = previousExpires
+            }
             NSLog("MangoZ save access mode failed: \(error)")
             return "没存上：\(Self.shortReason(error))"
         }
+    }
+
+    /// 读 `meta.access` 同步界面档位与时间盒到期时刻（过期的时间盒按普通模式；原始配置过期则补写一条回落留痕）。
+    private func applyAccessState(now: Date? = nil) {
+        guard let session else { return }
+        let date = now ?? clock?.now() ?? Date()
+        let config = AccessConfig.load(projector: session.projector, now: date)
+        accessMode = config.mode
+        accessExpiresAt = config.mode == .timeBoxed ? config.expiresAt : nil
+        expireTimeBoxIfNeeded()
+    }
+
+    /// 时间盒已过期但 meta 仍是 `time_boxed` → 写一次回落留痕（幂等；写成功再刷新界面）。
+    private func expireTimeBoxIfNeeded() {
+        guard let session else { return }
+        let now = clock?.now() ?? Date()
+        guard AccessConfig.rawLoad(projector: session.projector).needsExpiryTrace(now: now) else { return }
+        Task { [weak self] in
+            guard let self, let session = self.session else { return }
+            let written = (try? await AccessExpiry.shared.expireIfNeeded(
+                projector: session.projector, writer: session.writer, now: now
+            )) ?? false
+            if written {
+                await MainActor.run { self.refreshFromProjection() }
+            }
+        }
+    }
+
+    /// 时间盒剩余时长文案（「还剩 18 分钟」）；非时间盒或已到期返回 nil。
+    var accessTimeBoxRemainingText: String? {
+        guard accessMode == .timeBoxed, let expires = accessExpiresAt else { return nil }
+        let remaining = expires.timeIntervalSince(clock?.now() ?? Date())
+        guard remaining > 0 else { return nil }
+        let minutes = max(1, Int(ceil(remaining / 60)))
+        return "还剩 \(minutes) 分钟"
     }
 
     // MARK: - 订阅额度（Token Plan / M Plan，只读查询）
@@ -1780,7 +1831,7 @@ final class AppModel: ObservableObject {
         imageQuality = ImageQualityConfig.load(projector: session.projector).quality
         workspaceRoots = WorkspaceConfig.load(projector: session.projector).roots
         lockScreenRunMode = LockScreenRunConfig.load(projector: session.projector).mode
-        accessMode = AccessConfig.load(projector: session.projector).mode
+        applyAccessState()
         quotaPlan = QuotaConfig.load(projector: session.projector).plan
         selfProfile = SelfProfileConfig.load(projector: session.projector)
         wakeLoop?.applyLockScreenRunMode(lockScreenRunMode)

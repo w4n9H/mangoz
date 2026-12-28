@@ -2,12 +2,23 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// 访问模式（M 输入条底部「普通模式 / 允许完全访问」）：配置持久化 + 执行器免确认卡 + 硬边界保留 + 成长确认修订直接生效。
+/// 访问三档（M 输入条底部「普通模式 / 时间盒 30 分钟 / 完全访问」）：
+/// 配置持久化（含时间盒到期回落 + 留痕）+ 执行器免确认卡 + 不可逆恒确认 + 硬边界保留 + 审批卡来源标记。
 final class AccessModeTests: XCTestCase {
     private final class FixedClock: Clock, @unchecked Sendable {
-        let fixed: Date
-        init(_ date: Date) { fixed = date }
-        func now() -> Date { fixed }
+        private let lock = NSLock()
+        private var instant: Date
+        init(_ date: Date) { instant = date }
+        func now() -> Date {
+            lock.lock()
+            defer { lock.unlock() }
+            return instant
+        }
+        func set(_ date: Date) {
+            lock.lock()
+            instant = date
+            lock.unlock()
+        }
     }
 
     private final class SeqIDs: @unchecked Sendable {
@@ -24,6 +35,7 @@ final class AccessModeTests: XCTestCase {
     private var base: URL!
     private var home: URL!
     private var work: URL!
+    private var clock: FixedClock!
     private var writer: LedgerWriter!
     private var reader: LedgerReader!
     private var projector: Projector!
@@ -40,7 +52,7 @@ final class AccessModeTests: XCTestCase {
             at: home.appending(path: "Documents", directoryHint: .isDirectory),
             withIntermediateDirectories: true
         )
-        let clock = FixedClock(Date(timeIntervalSince1970: 1_800_000_000))
+        clock = FixedClock(Date(timeIntervalSince1970: 1_800_000_000))
         let ids = SeqIDs()
         let idGen = IDGen(turn: { ids.next("t_") }, entity: { ids.next($0) })
         let log = EventLog(directory: base.appending(path: "ledger", directoryHint: .isDirectory))
@@ -71,6 +83,13 @@ final class AccessModeTests: XCTestCase {
         try projector.apply(event)
     }
 
+    private func enableTimeBox(now: Date? = nil) async throws {
+        let event = try await writer.appendSystemConfig(
+            key: "access", value: AccessConfig.timeBox(now: now ?? clock.now()).json
+        )
+        try projector.apply(event)
+    }
+
     private func approvalEvents() throws -> [ApprovalPayload] {
         try reader.readAll()
             .filter { $0.type == .approval }
@@ -80,24 +99,47 @@ final class AccessModeTests: XCTestCase {
     // MARK: - 配置
 
     func testAccessConfigDefaultsRoundtripAndFoldsMeta() throws {
-        XCTAssertEqual(AccessMode.allCases, [.normal, .fullAccess])
+        XCTAssertEqual(AccessMode.allCases, [.normal, .timeBoxed, .fullAccess])
         XCTAssertEqual(AccessMode.normal.title, "普通模式")
+        XCTAssertEqual(AccessMode.timeBoxed.title, "时间盒")
         XCTAssertEqual(AccessMode.fullAccess.title, "完全访问")
         XCTAssertEqual(AccessMode.normal.menuTitle, "普通模式 · 动手前先问")
+        XCTAssertEqual(AccessMode.timeBoxed.menuTitle, "时间盒 30 分钟 · 暂时免确认卡")
         XCTAssertEqual(AccessMode.fullAccess.menuTitle, "完全访问 · 不弹确认卡直接做")
         XCTAssertEqual(AccessMode.normal.rawValue, "normal")
+        XCTAssertEqual(AccessMode.timeBoxed.rawValue, "time_boxed")
         XCTAssertEqual(AccessMode.fullAccess.rawValue, "full_access")
         XCTAssertTrue(AccessMode.normal.detail.contains("确认卡"))
         XCTAssertTrue(AccessMode.fullAccess.detail.contains("不再弹确认卡"))
         XCTAssertTrue(AccessMode.fullAccess.detail.contains("仍会被拒"))
+        XCTAssertTrue(AccessMode.fullAccess.detail.contains("不可逆动作仍会问一次"))
+        XCTAssertTrue(AccessMode.timeBoxed.detail.contains("30 分钟"))
+        XCTAssertTrue(AccessMode.timeBoxed.detail.contains("仍会被拒"))
         XCTAssertEqual(AccessConfig().mode, .normal, "缺省普通模式")
-        for mode in AccessMode.allCases {
+        for mode in [AccessMode.normal, .fullAccess] {
             let config = AccessConfig(mode: mode)
             XCTAssertEqual(AccessConfig(json: config.json), config)
+            // 旧值解码原样（只有 mode 一个键；时间盒以外不带 expires_at）
+            XCTAssertNil(config.json["expires_at"])
+            XCTAssertNil(config.json["expired_from"])
         }
+        let box = AccessConfig.timeBox(now: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(AccessConfig(json: box.json), box)
+        XCTAssertNotNil(box.json["expires_at"]?.stringValue)
         XCTAssertNil(AccessConfig(json: .object(["mode": .string("nope")])))
         XCTAssertNil(AccessConfig(json: .object([:])))
+        // `expires_at` 缺失或非法 → 回落普通模式
+        let missing = AccessConfig(json: .object(["mode": .string("time_boxed")]))
+        XCTAssertEqual(missing?.mode, .normal)
+        XCTAssertNil(missing?.expiresAt)
+        let badExpiry = AccessConfig(
+            json: .object(["mode": .string("time_boxed"), "expires_at": .string("not-a-date")])
+        )
+        XCTAssertEqual(badExpiry?.mode, .normal)
+        XCTAssertNil(badExpiry?.expiresAt)
         XCTAssertTrue(AccessConfig(mode: .fullAccess).canonicalText.contains("full_access"))
+        XCTAssertTrue(box.canonicalText.contains("time_boxed"))
+        XCTAssertTrue(box.canonicalText.contains("expires_at"))
 
         let cfgRoot = base.appending(path: "cfg", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: cfgRoot, withIntermediateDirectories: true)
@@ -220,7 +262,7 @@ final class AccessModeTests: XCTestCase {
         XCTAssertEqual(touch.status, .ok, touch.message ?? "")
         XCTAssertTrue(FileManager.default.fileExists(atPath: work.appending(path: "touched.txt").path))
 
-        // shell_run 不可逆：不再出卡直接执行
+        // shell_run 不可逆：P9.2 起仍至少确认一次（不再直接执行）；批准一次后执行
         try FileManager.default.createDirectory(
             at: work.appending(path: "nested", directoryHint: .isDirectory),
             withIntermediateDirectories: true
@@ -231,7 +273,22 @@ final class AccessModeTests: XCTestCase {
             arguments: .object(["command": .string("rm -rf nested")]),
             turn: "t_0001"
         )
-        XCTAssertEqual(rm.status, .ok, rm.message ?? "")
+        XCTAssertEqual(rm.status, .pendingApproval, rm.message ?? "")
+        let rmApprovalID = try XCTUnwrap(rm.approvalID)
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: work.appending(path: "nested").path),
+            "不可逆动作未确认前不执行"
+        )
+        let rmPayload = try XCTUnwrap(try approvalEvents().last)
+        XCTAssertEqual(rmPayload.tool, "shell_run")
+        XCTAssertEqual(rmPayload.preview.effect, "irreversible")
+        XCTAssertEqual(rmPayload.stage, 1)
+        let rmApproved = try await executor.executeApproved(
+            approvalID: rmApprovalID, callID: "c_shell_ir_2", tool: "shell_run",
+            arguments: .object(["command": .string("rm -rf nested")]),
+            turn: "t_0001", approvalSeq: nil
+        )
+        XCTAssertEqual(rmApproved.status, .ok, rmApproved.message ?? "")
         XCTAssertFalse(FileManager.default.fileExists(atPath: work.appending(path: "nested").path))
 
         // job（start）：不再出卡直接起任务
@@ -243,7 +300,12 @@ final class AccessModeTests: XCTestCase {
         XCTAssertEqual(job.status, .ok, job.message ?? "")
         XCTAssertNotNil(job.meta?["job_id"]?.stringValue ?? job.pointer?["job_id"]?.stringValue)
 
-        XCTAssertTrue(try approvalEvents().isEmpty, "完全访问不写任何 approval(requested)")
+        // 只有不可逆动作那一张确认卡（其余全部免卡）
+        let cards = try approvalEvents()
+        XCTAssertEqual(cards.count, 1, "完全访问只给不可逆动作出一张确认卡")
+        XCTAssertEqual(cards.first?.tool, "shell_run")
+        XCTAssertEqual(cards.first?.preview.effect, "irreversible")
+        XCTAssertTrue(cards.allSatisfy { $0.status == .requested })
     }
 
     func testFullAccessSkipsImageCardAndKeepsHardBoundaries() async throws {
@@ -368,5 +430,261 @@ final class AccessModeTests: XCTestCase {
         XCTAssertEqual(applies.count, 3)
         XCTAssertTrue(applies.allSatisfy { $0.source == .assistant }, "自动生效来源记为 assistant")
         XCTAssertEqual(Set(try projector.people().map(\.name)), ["小满"], "待确认的阿哲不生效")
+    }
+
+    // MARK: - P9.2 时间盒边界 / 到期回落
+
+    func testTimeBoxBoundaryAndEffectiveMode() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let box = AccessConfig.timeBox(now: now)
+        XCTAssertEqual(box.mode, .timeBoxed)
+        XCTAssertEqual(box.expiresAt, now.addingTimeInterval(AccessConfig.timeBoxDuration))
+        XCTAssertEqual(AccessConfig.timeBoxDuration, 1_800, "时间盒固定 30 分钟")
+        XCTAssertEqual(box.json["expires_at"]?.stringValue, Timestamp.string(from: try XCTUnwrap(box.expiresAt)))
+
+        // 提前 1 秒仍有效；正好到期 / 过期 1 秒视为普通
+        XCTAssertEqual(box.effectiveMode(now: now.addingTimeInterval(1_799)), .timeBoxed)
+        XCTAssertEqual(box.effectiveMode(now: now.addingTimeInterval(1_800)), .normal)
+        XCTAssertEqual(box.effectiveMode(now: now.addingTimeInterval(1_801)), .normal)
+        XCTAssertTrue(box.isElevated(now: now.addingTimeInterval(1_799)))
+        XCTAssertFalse(box.isElevated(now: now.addingTimeInterval(1_801)))
+        XCTAssertFalse(box.needsExpiryTrace(now: now.addingTimeInterval(1_799)))
+        XCTAssertTrue(box.needsExpiryTrace(now: now.addingTimeInterval(1_800)))
+        XCTAssertEqual(box.effectiveMode(now: now.addingTimeInterval(1_801)), .normal)
+        // 普通 / 完全访问不受时间影响
+        XCTAssertEqual(AccessConfig(mode: .normal).effectiveMode(now: now), .normal)
+        XCTAssertEqual(AccessConfig(mode: .fullAccess).effectiveMode(now: now), .fullAccess)
+        XCTAssertTrue(AccessConfig(mode: .fullAccess).isElevated(now: now))
+        XCTAssertFalse(AccessConfig(mode: .normal).needsExpiryTrace(now: now))
+
+        // 留痕配置：mode 仍是 normal，expired_from 只展示不参与判定
+        let trace = AccessConfig.expiredTrace
+        XCTAssertEqual(trace.mode, .normal)
+        XCTAssertEqual(trace.expiredFrom, "time_boxed")
+        XCTAssertEqual(AccessConfig(json: trace.json), trace)
+        XCTAssertEqual(AccessConfig.jsonRoundtrip(trace), trace.json)
+        XCTAssertFalse(trace.needsExpiryTrace(now: now))
+        XCTAssertFalse(trace.isElevated(now: now))
+    }
+
+    func testTimeBoxExpiresToNormalAndTraceWrittenOnce() async throws {
+        let now = clock.now()
+        let boxEvent = try await writer.appendSystemConfig(
+            key: "access", value: AccessConfig.timeBox(now: now).json
+        )
+        try projector.apply(boxEvent)
+        XCTAssertEqual(AccessConfig.load(projector: projector, now: now).mode, .timeBoxed)
+        XCTAssertEqual(AccessConfig.load(projector: projector, now: now).expiresAt, now.addingTimeInterval(1_800))
+        XCTAssertEqual(AccessConfig.load(projector: projector, now: now.addingTimeInterval(1_799)).mode, .timeBoxed)
+        XCTAssertEqual(AccessConfig.load(projector: projector, now: now.addingTimeInterval(1_800)).mode, .normal)
+        XCTAssertEqual(AccessConfig.rawLoad(projector: projector).mode, .timeBoxed, "读侧不写投影")
+
+        let expired = now.addingTimeInterval(1_801)
+        let firstTrace = try await AccessExpiry.shared.expireIfNeeded(
+            projector: projector, writer: writer, now: expired
+        )
+        XCTAssertTrue(firstTrace)
+        let secondTrace = try await AccessExpiry.shared.expireIfNeeded(
+            projector: projector, writer: writer, now: expired.addingTimeInterval(10)
+        )
+        XCTAssertFalse(secondTrace, "幂等：只写一次回落留痕")
+        XCTAssertEqual(
+            try projector.metaValue("access"),
+            AccessConfig.expiredTrace.canonicalText
+        )
+        let traceEvents = try reader.readAll().filter { event in
+            guard event.type == .system else { return false }
+            let payload = SystemPayload(json: event.payload)
+            return payload.op == "config" && payload.key == "access"
+                && payload.value?["expired_from"]?.stringValue == "time_boxed"
+        }
+        XCTAssertEqual(traceEvents.count, 1)
+        let value = try XCTUnwrap(SystemPayload(json: traceEvents[0].payload).value)
+        XCTAssertEqual(value["mode"]?.stringValue, "normal")
+        XCTAssertEqual(value["expired_from"]?.stringValue, "time_boxed")
+        XCTAssertEqual(AccessConfig.load(projector: projector, now: expired).mode, .normal)
+
+        // 重建一致：新投影重放同一本账，meta.access 逐字节一致
+        let rebuildRoot = base.appending(path: "rebuild", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: rebuildRoot, withIntermediateDirectories: true)
+        let rebuilt = try Projector(databaseURL: rebuildRoot.appending(path: "db.sqlite"))
+        defer { rebuilt.close() }
+        try rebuilt.apply(try reader.readAll())
+        XCTAssertEqual(try rebuilt.metaValue("access"), AccessConfig.expiredTrace.canonicalText)
+        XCTAssertEqual(AccessConfig.load(projector: rebuilt, now: expired).mode, .normal)
+    }
+
+    // MARK: - P9.2 时间盒免卡、到期即恢复出卡、不可逆恒确认
+
+    func testTimeBoxSkipsCardsUntilExpiryAndKeepsIrreversibleConfirm() async throws {
+        let now = clock.now()
+        try await enableTimeBox(now: now)
+        XCTAssertFalse(executor.allowsFullAccess())
+        XCTAssertTrue(executor.allowsElevatedAccess())
+
+        // 写 / 命令：免确认卡直接执行
+        let write = try await executor.execute(
+            callID: "c_tb_write", tool: "write",
+            arguments: .object([
+                "path": .string("../home/Documents/timebox.txt"),
+                "content": .string("时间盒写入\n"),
+            ]),
+            turn: "t_0001"
+        )
+        XCTAssertEqual(write.status, .ok, write.message ?? "")
+        XCTAssertNil(write.approvalID)
+        XCTAssertEqual(
+            try String(contentsOf: home.appending(path: "Documents/timebox.txt"), encoding: .utf8),
+            "时间盒写入\n"
+        )
+        let touch = try await executor.execute(
+            callID: "c_tb_shell", tool: "shell_run",
+            arguments: .object(["command": .string("touch timebox-touch.txt")]),
+            turn: "t_0001"
+        )
+        XCTAssertEqual(touch.status, .ok, touch.message ?? "")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: work.appending(path: "timebox-touch.txt").path))
+
+        // 不可逆：仍出一张确认卡（不自动执行）
+        try FileManager.default.createDirectory(
+            at: work.appending(path: "tb_nested", directoryHint: .isDirectory),
+            withIntermediateDirectories: true
+        )
+        let rm = try await executor.execute(
+            callID: "c_tb_rm", tool: "shell_run",
+            arguments: .object(["command": .string("rm -rf tb_nested")]),
+            turn: "t_0001"
+        )
+        XCTAssertEqual(rm.status, .pendingApproval, rm.message ?? "")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: work.appending(path: "tb_nested").path))
+        let rmCard = try XCTUnwrap(try approvalEvents().last)
+        XCTAssertEqual(rmCard.preview.effect, "irreversible")
+        XCTAssertEqual(try approvalEvents().count, 1)
+
+        // 到期（正好 30 分钟）：立即恢复普通模式出卡，并写一条回落留痕
+        clock.set(now.addingTimeInterval(1_800))
+        XCTAssertFalse(executor.allowsElevatedAccess())
+        let afterExpiry = try await executor.execute(
+            callID: "c_tb_expired", tool: "write",
+            arguments: .object([
+                "path": .string("../home/Documents/after-expiry.txt"),
+                "content": .string("nope"),
+            ]),
+            turn: "t_0002"
+        )
+        XCTAssertEqual(afterExpiry.status, .pendingApproval, afterExpiry.message ?? "")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: home.appending(path: "Documents/after-expiry.txt").path
+        ))
+        XCTAssertEqual(try approvalEvents().count, 2)
+        XCTAssertEqual(
+            try projector.metaValue("access"),
+            AccessConfig.expiredTrace.canonicalText
+        )
+        let traceCount = try reader.readAll().filter { event in
+            guard event.type == .system else { return false }
+            let payload = SystemPayload(json: event.payload)
+            return payload.op == "config" && payload.key == "access"
+                && payload.value?["expired_from"]?.stringValue == "time_boxed"
+        }.count
+        XCTAssertEqual(traceCount, 1, "到期回落只写一次留痕")
+    }
+
+    // MARK: - P9.2 三档下硬边界仍拒
+
+    func testHardBoundariesHoldInAllThreeModes() async throws {
+        try Data("secret".utf8).write(to: home.appending(path: "Documents/secret.txt"))
+        let now = clock.now()
+        let configs: [(String, JSONValue)] = [
+            ("normal", AccessConfig(mode: .normal).json),
+            ("time_boxed", AccessConfig.timeBox(now: now).json),
+            ("full_access", AccessConfig(mode: .fullAccess).json),
+        ]
+        for (label, value) in configs {
+            let event = try await writer.appendSystemConfig(key: "access", value: value)
+            try projector.apply(event)
+            let sudo = try await executor.execute(
+                callID: "c_sudo_\(label)", tool: "shell_run",
+                arguments: .object(["command": .string("sudo ls")]),
+                turn: "t_0001"
+            )
+            XCTAssertEqual(sudo.status, .denied, label)
+            XCTAssertTrue(sudo.message?.contains("提权命令一律拒绝") ?? false, label)
+
+            let library = try await executor.execute(
+                callID: "c_lib_\(label)", tool: "write",
+                arguments: .object([
+                    "path": .string("~/Library/mangoz-boundary.txt"),
+                    "content": .string("x"),
+                ]),
+                turn: "t_0001"
+            )
+            XCTAssertEqual(library.status, .denied, label)
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: home.appending(path: "Library/mangoz-boundary.txt").path
+            ), label)
+
+            let read = try await executor.execute(
+                callID: "c_read_\(label)", tool: "read",
+                arguments: .object(["path": .string("../home/Documents/secret.txt")]),
+                turn: "t_0001"
+            )
+            XCTAssertEqual(read.status, .denied, label)
+            XCTAssertTrue(read.message?.contains("不在工作区里") ?? false, label)
+        }
+        XCTAssertTrue(try approvalEvents().isEmpty, "硬边界直接拒，不出卡")
+    }
+
+    // MARK: - P9.2 审批卡来源标记
+
+    func testApprovalCardMarksExternalContext() async throws {
+        try Data("hello".utf8).write(to: work.appending(path: "note.txt"))
+        // 同回合先读文件（结果会包 <untrusted source="file">）→ 随后出的卡带来源标记
+        let read = try await executor.execute(
+            callID: "c_read", tool: "read",
+            arguments: .object(["path": .string("note.txt")]),
+            turn: "t_ext"
+        )
+        XCTAssertEqual(read.status, .ok, read.message ?? "")
+        let write = try await executor.execute(
+            callID: "c_write", tool: "write",
+            arguments: .object([
+                "path": .string("../home/Documents/marked.txt"),
+                "content": .string("x"),
+            ]),
+            turn: "t_ext"
+        )
+        XCTAssertEqual(write.status, .pendingApproval, write.message ?? "")
+        let marked = try XCTUnwrap(try approvalEvents().last)
+        XCTAssertEqual(marked.tool, "write")
+        XCTAssertTrue(marked.preview.external, "含 <untrusted> 的回合 → 卡带来源标记")
+        XCTAssertEqual(marked.preview.json["external"]?.boolValue, true)
+        XCTAssertEqual(ApprovalPreview(json: marked.preview.json), marked.preview, "标记随预览 JSON 往返")
+
+        // 纯用户指令回合（没有任何外部工具结果）→ 不带标记
+        let plain = try await executor.execute(
+            callID: "c_write_plain", tool: "write",
+            arguments: .object([
+                "path": .string("../home/Documents/plain.txt"),
+                "content": .string("y"),
+            ]),
+            turn: "t_plain"
+        )
+        XCTAssertEqual(plain.status, .pendingApproval, plain.message ?? "")
+        let plainCard = try XCTUnwrap(try approvalEvents().last)
+        XCTAssertEqual(plainCard.tool, "write")
+        XCTAssertFalse(plainCard.preview.external, "纯用户指令 → 卡不带来源标记")
+        XCTAssertNil(plainCard.preview.json["external"])
+    }
+}
+
+private extension AccessConfig {
+    /// 测试辅助：JSON 经 `canonicalText` 往返后的值（验证 canonical 编码可逆）。
+    static func jsonRoundtrip(_ config: AccessConfig) -> JSONValue {
+        guard let text = try? LedgerCodec.encodePayloadText(config.json),
+              let data = text.data(using: .utf8),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return .null }
+        return json
     }
 }

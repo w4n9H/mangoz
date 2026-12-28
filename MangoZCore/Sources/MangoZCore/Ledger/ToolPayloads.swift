@@ -150,12 +150,15 @@ public struct ApprovalPreview: Equatable, Sendable {
     public var lines: [String]
     public var effect: String
     public var note: String
+    /// P9.2：来源含外部内容标记（本回合上下文含 `<untrusted>`，或卡由连接器 / 网页内容触发）；只做提示，不改 effect
+    public var external: Bool
 
-    public init(title: String, lines: [String], effect: String, note: String) {
+    public init(title: String, lines: [String], effect: String, note: String, external: Bool = false) {
         self.title = title
         self.lines = lines
         self.effect = effect
         self.note = note
+        self.external = external
     }
 
     public init(json: JSONValue) {
@@ -163,15 +166,18 @@ public struct ApprovalPreview: Equatable, Sendable {
         lines = (json["lines"]?.arrayValue ?? []).compactMap(\.stringValue)
         effect = json.string("effect")
         note = json.string("note")
+        external = json["external"]?.boolValue ?? false
     }
 
     public var json: JSONValue {
-        .object([
+        var object: [String: JSONValue] = [
             "title": .string(title),
             "lines": .array(lines.map { .string($0) }),
             "effect": .string(effect),
             "note": .string(note),
-        ])
+        ]
+        if external { object["external"] = .bool(true) }
+        return .object(object)
     }
 }
 

@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P9（信任与可交付：先止血、补齐可见性，再谈收敛）
 
-> 状态：设计草案 v1 · 2026-12-25 · **P9.1 ✅（2026-12-28，见 §16）**；Q1–Q5 待拍板（P9.1 按 Q3 建议值执行）
+> 状态：设计草案 v1 · 2026-12-25 · **P9.1 ✅ / P9.2 ✅（2026-12-28，见 §16）**；Q1–Q5 待拍板（P9.1 / P9.2 按 Q2 / Q3 建议值执行）
 > 版本历史：
 > v1.0（2026-12-25）：产品评审后的执行路线第一段。原路线 P8–P10（信任 / 收敛 / 验证）因 **P8 编号已被「工作台」占用**（`docs/P8-functional-design.md`）而顺延为 **P9（信任与可交付）/ P10（收敛与可验证）/ P11（验证与抉择，另文）**；本文为 P9。
 > 一句话：**不加任何新能力**。先堵「承诺与实现」的裂缝（shell 只读越界、授权只有两档、审批来源不可见）、补一张「今日一页」信任面、补 CI，然后发 `0.2.0`。
@@ -86,7 +86,7 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 | 时间盒 | 写 / 外部动作免确认；**不可逆仍至少一次确认** | 30 分钟（`expires_at`） | 视同放开（仅有效期内） |
 | 完全访问 | 写 / 外部动作免确认；**不可逆仍至少一次确认**（改变现契约，拍板 Q2） | 无 | 放开 |
 
-不变式（**不随档位放开**）：`sudo` 拒绝；`PathGate` 硬边界；红线（`RedlineGuard`）；连接器逐工具 scope 与「双确认」；不可逆动作；所有预算闸（`UsageMeter` 计数 / 时间盒不绕过预算，单测守住）。
+不变式（**不随档位放开**）：`sudo` 拒绝；`PathGate` 硬边界；红线（`RedlineGuard`）；连接器逐工具 scope 与「双确认」；不可逆动作；所有预算闸（`UsageMeter` 计数 / 时间盒不绕过预算，单测守住）。这些不是防用户反悔，而是给「档位」定作用域：它只回答「要不要弹确认卡」，不回答「能碰什么 / 能花多少」——预算与边界仍按动作本身判，未来加功能也不会因为复用免卡路径顺带把它们放开。
 
 ### 5.2 存储与回落（schema 不变，Q 拍板细节）
 
@@ -162,7 +162,7 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 | 步 | 内容 | 状态 |
 |---|---|---|
 | P9.1 | shell 只读封洞（替换语法降级 / argv 直执行 / 只读 `PathGate` / 整串检查）+ 新用例 ≥ 18 | ✅ 2026-12-28（见 §16） |
-| P9.2 | 授权三档（时间盒 30 min + 到期回落留痕）+ 不可逆恒确认 + 审批卡来源标记 | ⬜ 待开工 |
+| P9.2 | 授权三档（时间盒 30 min + 到期回落留痕）+ 不可逆恒确认 + 审批卡来源标记 | ✅ 2026-12-28（见 §16） |
 | P9.3 | 「今日一页」读模型 `TrustPage` + 叙事层「今天」顶部卡片 + 三个动作 | ⬜ 待开工 |
 | P9.4 | 首启隐私与费用说明 + 外部来源可见翻译 | ⬜ 待开工 |
 | P9.5 | `.github/workflows/ci.yml`（push / PR 门禁；tag 走 release） | ⬜ 待开工 |
@@ -194,7 +194,7 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 |---|---|
 | 只读 shell 收紧后功能体感变差（glob / `~` / 管道失效） | 降级到确认卡而非死拒，卡上写清原因；保留 `grep / rg / find / git / swift` 条件放行；手测项 1 覆盖典型用法 |
 | argv 直执行与 shell 语义差异（通配、引号） | 只读路径不支持 shell 展开即明确提示；单测覆盖；不假装支持 |
-| 时间盒被当成绕过预算 / 红线 / 安全边界的新洞 | §5.1 不变式写成 `ToolExecutor` 授权矩阵单测（三档 × effect × 预算），先红后绿 |
+| 时间盒把「免确认」从一次动作放大成 30 分钟的全量写授权：可能覆盖不是本次任务的写入（后台主动 / 连接器事件 / 醒来回合），或未来改动把免卡路径复用到边界上 | 档位只放开「确认卡」，不放开预算 / 红线 / 硬边界 / 不可逆确认；§5.1 不变式写成 `ToolExecutor` 授权矩阵单测（三档 × effect × 预算）锁住，先红后绿 |
 | 不可逆恒确认惹恼完全访问老用户 | 拍板 Q2；文案写清「不可逆动作永远多问一次」；倒计时透明 |
 | 信任页变相成为第二个账本 / 内部工具外露 | 卡片只用人话四格 + 可撤动作；不出现 seq / 指标名；读模型纯函数无写路径 |
 | CI 跑太慢 / macOS runner 成本 | 仅 push main + PR；缓存 SwiftPM；不跑 live 评测、不跑 release 打包 |
@@ -226,3 +226,16 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - **测试**：`ShellClassifyTests` +7 方法（替换语法 7 命令 / 引号与转义 4 / 重定向 2 / sudo·doas 整串 5 / 参数串不可逆 5 + 2 反例 / shell 展开降级 6 / sort·uniq 输出 5）；新增 `ShellReadOnlyTests` 6 例（argv 直执行无 `.zshenv` / 无 `PATH` 注入、工作区内只读自动、管道分段、根外降级确认卡 + 卡上原因、敏感文件与符号链接硬拒不出卡、替换语法出确认卡）；`PathGateTests` +3 例（根内 / 根外 / 硬边界）。`GateTests.testShellNonZeroExitIsReportedAsError` 改用工作区内相对路径（工作区外只读现在按设计走确认卡）。
 - `./scripts/gate.sh` → `GATE GREEN`（Core 1101 例执行、0 失败、2 例既有 skip；App 构建 warnings=0）。
 - 已知边界：只读命令不再自动做 shell 展开（glob / `~` / `$VAR` / 管道中依赖展开的写法退回确认卡，卡上说明原因）；`job` 后台任务仍走 zsh（start 永远确认）；非 shell 解释器（`python -c` 等）里的隐藏破坏命令只按 `write` 确认，不升级为不可逆。
+
+### P9.2（2026-12-28）授权三档与不可逆恒确认
+
+按 §5 与 Q2 建议值落地（核心是「时间盒 30 分钟」：只回答要不要弹确认卡，不碰预算）：
+
+- **档位与存储（`AccessConfig.swift`）**：`AccessMode` 增 `.timeBoxed = "time_boxed"`；`AccessConfig` 增 `expiresAt` / `expiredFrom`；`AccessConfig.timeBox(now:)` 固定 30 分钟（`timeBoxDuration = 1_800`）；JSON：普通 / 完全访问原样 `{"mode":…}`，时间盒 `{"mode":"time_boxed","expires_at":"<ISO8601>"}`，回落留痕 `{"mode":"normal","expired_from":"time_boxed"}`（`expired_from` 只展示不参与判定）。`expires_at` 缺失 / 非法 → 回落 `.normal`；未知 `mode` 仍忽略保留旧值。判定纯函数：`isTimeBoxActive(now:)`（`now < expiresAt`）、`effectiveMode(now:)`、`isElevated(now:)`、`needsExpiryTrace(now:)`；读侧 `AccessConfig.load(projector:now:)` 对过期时间盒直接视为 `.normal`（不写投影），`rawLoad` 保留原始值供留痕判定。
+- **到期回落留痕（`AccessExpiry`，actor）**：`expireIfNeeded(projector:writer:now:)` 只在 meta 仍是过期的 `time_boxed` 时写一次 `system(config, key:"access", value: 回落配置)` 并折库，幂等；调用点：`ToolExecutor.execute` 过闸前（`expireTimeBoxIfNeeded`）、App `AppModel.applyAccessState`（刷新投影时；定时器在时间盒有效期内也每 10 s 刷新一次）。重建投影逐字节一致（留痕只是又一条 `system(config)`）。
+- **门禁（`ToolExecutor` / `ToolContract` / `AgentRuntime`）**：`allowsElevatedAccess()` = 完全访问或时间盒有效期内（`ToolRunning` 协议新增，默认退回 `allowsFullAccess()`）；`execute` 的 `autoApproved = elevated && plan.effect != .irreversible && tool != "wake_schedule"`——**不可逆动作（`shell_run` 的 `rm -rf` 等、`work_merge` / `work_discard`、连接器删除）在完全访问 / 时间盒下也不再自动批准，仍出确认卡**（连接器删除保持两段确认）；`wake_schedule` 预算溢出免卡仍只在完全访问 / 时间盒有效期内（预算计数照旧，不放开）；`sudo` / `PathGate` 硬边界 / 连接器 scope / 冻结门 / 计费记录不变。醒来回合只读闸改用 `allowsElevatedAccess()`（时间盒有效期内与完全访问放开；工作台写类仍永不放开）。
+- **审批卡来源标记（`ApprovalPreview.external`）**：预览结构增可选布尔键 `external`（缺省不写键，旧账兼容）。`ToolExecutor.record` 写 `approval(requested)` 前判定：本回合（同一 `turn`）在本次调用之前已有成功的、结果会包 `<untrusted>` 的工具结果（`read` / `grep` / `shell_run` / `job` / `web_search` / `web_fetch` / `connector_call` / `work_diff`），或当前卡就是 `connector_call` → 置 `external: true`；`ask` 问询卡不打。M 审批卡标题下显示小字「来源含外部内容（网页 / 邮件 / 连接器结果），请确认是否是你想要的」（只提示，不改 effect）。
+- **App（`AppModel` / `MView`）**：输入条模式菜单三档（`普通模式 / 时间盒 30 分钟 / 完全访问`），时间盒选中即从现在起 30 分钟（重复点重新计时）；按钮显示「时间盒 · 还剩 N 分钟」，菜单底部「结束时间盒」立刻回普通；`accessMode` / `accessExpiresAt` 随投影刷新与 10 s 定时器更新，过期后回到普通并补写留痕。
+- **测试**：`AccessModeTests` 扩至 10 例：`testAccessConfigDefaultsRoundtripAndFoldsMeta`（三档文案 / 旧值解码 / 时间盒 `expires_at` / 缺失或非法回落）、`testTimeBoxBoundaryAndEffectiveMode`（提前 1 s / 正好到期 / 过期 1 s；`needsExpiryTrace`）、`testTimeBoxExpiresToNormalAndTraceWrittenOnce`（读侧视普通 / 留痕幂等只写一次 / 新投影重放一致）、`testTimeBoxSkipsCardsUntilExpiryAndKeepsIrreversibleConfirm`（时间盒写与命令免卡、`rm -rf` 仍出卡、到期立即恢复出卡并留痕一次）、`testHardBoundariesHoldInAllThreeModes`（`sudo` / `~/Library` / 工作区外读三档均拒且不出卡）、`testApprovalCardMarksExternalContext`（同回合先 `read` 后出的写卡带 `external`、纯用户回合不带）、`testFullAccessAutoApprovesWriteEditTrashShellAndJobs`（完全访问下 `rm -rf` 改为出卡 + 批准后执行，全部动作仅 1 张不可逆卡）。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1106 例通过 / 日志 1108 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界：时间盒与完全访问共用同一个 `meta.access` 槽位（切到普通 / 完全访问即结束当前时间盒）；时间盒剩余时间以 `expires_at` 为准，App 倒计时按分钟向上取整、10 s 粒度刷新；`connector_call` 删除类在免卡档位仍走两段确认（§5.1 不变式）；本步不涉及任何预算 / 红线逻辑（预算属 P10.1，本步只保持不变式）。

@@ -53,13 +53,20 @@ struct MView: View {
         !draft.isEmpty || pendingImage != nil
     }
 
-    /// 访问模式选择（普通模式 / 完全访问）：M 输入条底部下拉，写入 `meta.access` 持久化（后续会话沿用）。
+    /// 访问档位选择（普通模式 / 时间盒 30 分钟 / 完全访问）：M 输入条底部下拉，写入 `meta.access` 持久化（后续会话沿用）。
+    /// 时间盒显示倒计时（「还剩 18 分钟」），菜单里可「结束时间盒」立刻回普通。
     private var accessModePicker: some View {
-        let full = model.accessMode == .fullAccess
+        let elevated = model.accessMode != .normal
+        let title: String = {
+            if model.accessMode == .timeBoxed, let remaining = model.accessTimeBoxRemainingText {
+                return "时间盒 · \(remaining)"
+            }
+            return model.accessMode.title
+        }()
         return HStack(spacing: 6) {
             // 圆点放在 Menu 外：Menu 的 label 会统一套菜单前景色（形状 / SF Symbol 着色都会被吞），
-            // 放在外面才能像头部「● 在的」一样按普通 / 完全访问着色。
-            PulseDot(color: full ? ZTheme.amber : ZTheme.green)
+            // 放在外面才能像头部「● 在的」一样按普通 / 时间盒 / 完全访问着色。
+            PulseDot(color: elevated ? ZTheme.amber : ZTheme.green)
                 .allowsHitTesting(false)
             Menu {
                 ForEach(AccessMode.allCases, id: \.rawValue) { mode in
@@ -73,8 +80,14 @@ struct MView: View {
                         }
                     }
                 }
+                if model.accessMode == .timeBoxed {
+                    Divider()
+                    Button("结束时间盒") {
+                        Task { await model.setAccessMode(.normal) }
+                    }
+                }
             } label: {
-                Text(model.accessMode.title)
+                Text(title)
                     .font(ZTheme.sans(10.5))
                     .foregroundStyle(ZTheme.ink)
                     .lineLimit(1)
@@ -1040,6 +1053,16 @@ struct MView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .help(preview.title)
                     .padding(.top, 6)
+                if preview.external {
+                    // P9.2：来源含外部内容提示（只提示，不改 effect / 卡上动作）
+                    Text("来源含外部内容（网页 / 邮件 / 连接器结果），请确认是否是你想要的")
+                        .font(ZTheme.sans(10))
+                        .foregroundStyle(ZTheme.amber)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                        .accessibilityLabel("来源含外部内容")
+                }
                 if collapsed {
                     HStack(spacing: 6) {
                         Text("放着没管 · 30 分钟，过了默认拒")

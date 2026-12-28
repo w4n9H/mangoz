@@ -125,11 +125,17 @@ public protocol ToolRunning: Sendable {
 
     /// 当前是否「允许完全访问」模式（`meta.access == full_access`）：醒来回合只读闸在此模式下放开。
     func allowsFullAccess() -> Bool
+
+    /// P9.2：当前是否属于「免确认卡」档位（完全访问，或时间盒 30 分钟有效期内）：醒来回合只读闸对这两档放开。
+    func allowsElevatedAccess() -> Bool
 }
 
 public extension ToolRunning {
     /// 默认：普通模式。
     func allowsFullAccess() -> Bool { false }
+
+    /// 默认：退回 `allowsFullAccess()`（测试假执行器只实现完全访问也能跑）。
+    func allowsElevatedAccess() -> Bool { allowsFullAccess() }
 
     /// 默认：不支持批准后执行（测试用的假执行器不实现也不会崩；生产实现是 `ToolExecutor`）。
     func executeApproved(

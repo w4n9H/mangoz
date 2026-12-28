@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **授权三档（P9.2）**：访问模式扩为 `普通 / 时间盒 30 分钟 / 完全访问`（`meta.access` 扩 `{"mode":"time_boxed","expires_at":…}`，旧值原样兼容）。时间盒 30 分钟有效期内写 / 外部动作免确认卡、到期自动回落普通并写一条 `{"mode":"normal","expired_from":"time_boxed"}` 留痕（幂等只写一次，读侧过期即视为普通）；**不可逆动作在所有档位至少确认一次**（完全访问 / 时间盒下删文件、`work_merge` / `work_discard`、连接器删除仍出卡）；`sudo`、`PathGate` 硬边界、连接器 scope、预算闸不随档位放开；醒来回合只读闸仅对完全访问与有效期内时间盒放开。M 输入条三档菜单 + 时间盒倒计时「还剩 N 分钟」与「结束时间盒」。审批卡新增「来源含外部内容（网页 / 邮件 / 连接器结果）」提示位（`approval.preview.external`：本回合上下文已有 `<untrusted>` 工具结果，或卡由连接器调用产生；只提示不改 effect）。测试：`AccessModeTests` 扩至 10 例（三档配置往返、时间盒边界提前 1 s / 过期 1 s、缺失或非法 `expires_at` 回落、到期留痕只写一次且投影重建一致、时间盒免卡与到期出卡、三档硬边界、审批卡来源标记）。
+
 ### Changed
 
 - **只读 shell 封洞（P9.1）**：① `read` 语义收紧为「工作区内只读」：只读命令改走固定绝对路径表 **argv 直执行**（不再 `/bin/zsh -lc`，`.zshenv` / `PATH` 注入不生效；管道逐段 `posix_spawn` 连接；缺固定路径的命令降级确认）；每个路径参数过新 `PathGate.checkReadOnly`：硬边界（敏感文件 / `~/Library` / 家目录 / 禁根 / 符号链接逃出）直接拒、不出卡，根外非硬边界降级确认卡并写明「读了工作区外的路径」。② 分类器收紧：未加引号（及双引号内生效）的 `$(` / 反引号 / `${` / `<(` / `>(` 降级 `write`（单引号 / 转义字面量不变）；shell 展开（`$` / `~` / 通配符 / `{`）不再自动；`grep / rg / find / git / swift` 整串含 `$` / 反引号不自动；`sort -o`、`uniq` 输出文件不算只读；`sudo / doas` 与不可逆模式扩到整串（包装链 / 参数串 / `sh -c` / `eval` 递归 / 替换内容）。③ 确认卡补充降级原因说明。测试：`ShellClassifyTests` +7 方法、新 `ShellReadOnlyTests` 6 例、`PathGateTests` +3 例；`GateTests` 工作区外 `ls` 用例改为工作区内相对路径。
