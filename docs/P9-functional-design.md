@@ -301,3 +301,10 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - **测试**：`RedlineGuardTests.testResumeProactivePatchKeepsOtherPolicyFields`（恢复 patch 后日上限回到 policy 的 2、静默覆盖与其它 policy 字段仍保留）。
 - `./scripts/gate.sh` → `GATE GREEN`（Core 1114 例通过 / 日志 1116 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
 - 已知边界：恢复后 `meta.eval.policy` 里仍留着一条已过期的 `proactive_paused_until`（patch 只能覆盖不能删键；账本只增不改）；「恢复默认」仍保留为整份清空入口。
+
+### P9.3 界面补丁（2026-12-28，P10.2 期间）：今日一页瘦身 + 恢复主动常驻
+
+- **起因**：P10.2 实机点验——今日一页「动了什么 · 回执」列表与尾注信息过载；且「恢复主动」按钮只在暂停态出现，未暂停时看不到入口，像是漏了。
+- **改动（只动 `NarrativeLayerView`，不改 Core 读模型 / 事件 / schema）**：
+  - 删今日一页的「动了什么 · 回执」整块（动作列表 + 「还有 N 件」提示）与尾注 `TrustPage.irreversibleNote`；剩下的信息：主动次数 / 估算花费 / 为什么 / 还能撤的 / 降级提示 / 动作行。`TrustPage.actions` 与 `TrustPage.irreversibleNote` 读模型保留（Core 测试不变）。
+  - `trustActions` 恒显示两个按钮：「暂停所有主动 2 小时」与「恢复主动」，按 `proactivePausedText` 状态互斥禁用（暂停中禁用暂停、未暂停禁用恢复）；不再互相替换。暂停状态文案与「不会停掉你发起的对话」不变。

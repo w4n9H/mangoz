@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P10（收敛与可验证：表层收敛、成本可见可设限、订阅恢复、行为评测、增量读、分发）
 
-> 状态：设计 v1.3 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」），Q4–Q6 待拍板** · P10.1 ✅（2026-12-28），P10.2 设计已定待开工，其余待开工
+> 状态：设计 v1.3 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」），Q4–Q6 待拍板** · P10.1 ✅（2026-12-28），P10.2 ✅（2026-12-28），其余待开工
 > 版本历史：
 > v1.3（2026-12-28）：Q3 拍板——设置 5 类 → 4 类（常规 / 模型与费用 / 记忆与成长 / 连接器），不设「高级」；评估页仅 DEBUG 构建可见，红线改为条件卡；模型页 6 块 → 3 块（API key / 模型与思考 / 用量与额度）；记忆页重排为「关系初始与自我设定 / 回顾与数据」、性格默认收起；连接器页删停用提示行。重写 §5.3，同步 §1 / §3 / §11 / §12 / §13 Q3 / §14 / §17。
 > v1.2（2026-12-28）：Q2 定名——程序改名「**习惯**」（页签 / 页内文案 / 画像 `## 习惯` 节 / 修订标签 / 工具说明）；记分卡「完全移除」确认为连周跑与 `scorecard` 推送一并停。
@@ -155,7 +155,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 
 - **单测**：Core 不改逻辑，只同步改名相关断言——`NarrativeLayersTests`（`ProceduresBoard` 4 个文案常量）、`NarrativeTests`（6 处 `## 程序` golden）、`ContextAssemblerTests`（2 处）、`SelfProfileTests`（2 处）、`RevisionBoardTests`（1 处标签）；`WakeSchedulerTests` 无记分卡周跑断言（已核对，删接线不需改测试）；全量回归守投影 / 账本不变。
 - **手测**（替换 §12 第 3 项，见下）：4 页签与默认落点；用户模型两段；折叠与展开；改名的文案；评估页仅 DEBUG 构建可见（普通构建无此项，红线在模型与费用底部条件卡）；设置记忆页关系开关仍在；旧 DEBUG 钩子映射。
-- **设计留痕**：本节覆盖 v1 的 §5.2 与 §13 Q2 原文（v1 文本见版本历史与 Git 记录）；落地时在本稿 §18 追加 P10.2 实现留档并同步 README 页签口径（README 现仍写「八页签」）。
+- **设计留痕**：本节覆盖 v1 的 §5.2 与 §13 Q2 原文（v1 文本见版本历史与 Git 记录）；实现留档已写入 §18「P10.2」，README 页签与设置分类口径已同步。
 
 ### 5.3 设置 4 类、块合并与评估页下线（2026-12-28 拍板，覆盖 v1 的「3 类 + 高级」）
 
@@ -173,7 +173,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 | 分类 | 块（首屏由上到下） | 备注 |
 |---|---|---|
 | **常规** | ① 运行（锁屏运行：一个下拉 + 说明，说明文案可缩为一行）② 工作区（目录列表 + 加入目录） | 内容基本不动；工作区是读 / 写安全边界，必留 |
-| **模型与费用** | ① **API key** ② **模型与思考** ③ **用量与额度**（+ 红线条件卡，仅触发时出现） | 6 块 → 3 块，见 5.3.3 |
+| **模型与费用** | ① **订阅额度** ② **API key**（MiniMax + DeepSeek 同卡直展）③ **模型与思考**（4 场景 + 生图同卡直展）④ **用量**（含每日预算）（+ 红线条件卡，仅触发时出现） | 6 块 → 3 块的设计已按手测回退为 4 块直展，见 5.3.3 注与 §18 回退补丁 |
 | **记忆与成长** | ① **关系初始与自我设定** ② **回顾与数据** | 原「回顾 / 成长」两块重排，见 5.3.4 |
 | **连接器** | 连接器（日历 / 邮件两行 + scope tag + 连接 / 断开 / 撤销写 + QQ 邮箱折叠表单） | 独立成第 4 类；只删停用提示行，见 5.3.5 |
 
@@ -189,6 +189,8 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
    - 下半 = 折叠行「订阅额度（5 小时 / 周窗口）· 剩 X% ▸」（没有 key / 未查到时一行提示）；展开才见套餐下拉、刷新、两条进度条与现说明。
    - 口径不动：示数口径不变，仍「只查余额，不写账本」。
 - 红线条件卡放本页末尾（仅 `activeEvalPolicy` 非空时，见 5.3.1）。
+
+> **手测回退（2026-12-28）**：用户反馈合并后的折叠「越改越丑、没以前好用」，本页最终**不做折叠**：恢复以前的顺序与直接展开——① 订阅额度 ② API key（MiniMax + DeepSeek 同卡直展）③ 模型与思考（4 场景 + 生图同卡直展）④ 用量（含每日预算），红线条件卡仍在页尾。落地记录见 §18「P10.2 模型页回退补丁」。
 
 #### 5.3.4 记忆与成长：重排为 2 块 + 折叠长内容
 
@@ -208,7 +210,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 #### 5.3.6 兼容、验收与变更范围
 
 - `SettingsTab` 旧 rawValue 与 `MANGOZ_SETTINGS_TAB` 兼容：`general` → 常规；`model` → 模型与费用；`narrative` → 记忆与成长；`connectors` → 连接器；`eval` → DEBUG 构建落「评估」、Release 落「常规」。原 `narrative` / `model` 等旧 rawValue 直接沿用（tab 的 rawValue 仍为 `general / model / narrative / connectors / eval`，只改 title 与可见性）。
-- 验收：设置页首屏看到 4 个分类（普通构建无「评估」）；模型与费用 3 块、记忆与成长 2 块、常规 2 块、连接器 1 块；无「高级」；性格 / DeepSeek key / 模型与思考 / 订阅额度默认收起；有红线时模型与费用页底部出现条件卡，恢复后消失。
+- 验收：设置页首屏看到 4 个分类（普通构建无「评估」）；模型与费用 4 块直接展开（订阅额度 / API key / 模型与思考 / 用量；无折叠行）、记忆与成长 2 块、常规 2 块、连接器 1 块；无「高级」；性格默认收起；有红线时模型与费用页底部出现条件卡，恢复后消失。
 - 变更范围：`SettingsLayerView`（分类标题、模型页三块合并、记忆页重排、连接器提示行、红线条件卡）、`AppModel`（`SettingsTab.activeTabs` 按 DEBUG 过滤、`settingsTab` 兜底落常规）、`EvalSettingsView` 仅 DEBUG 编译/显示、`ConnectorSettingsView` 删提示行。**不删** `DogfoodProfile` / `CapabilityProfile` / `EvalPolicy` / 红线等 Core 能力与测试。
 
 ## 6. P10.3 连接器事件订阅恢复（默认关、一键开）
@@ -271,7 +273,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 | 步 | 内容（原草案编号） | 状态 |
 |---|---|---|
 | P10.1 | 成本可见可设限：读数模型 + 设置「用量」+ 预算降级（原 P9.2） | ✅ 2026-12-28 |
-| P10.2 | 表层收敛：3 题首启 + 叙事硬性 4 页签（关系并入用户模型两段 / 程序改名「习惯」/ 删状态·记分卡·工作·情景及设置入口）+ 设置 4 类（评估页仅 DEBUG、红线条件卡、模型页 6→3 块、记忆页重排、连接器删停用提示；无「高级」）（原 P9.1） | ⬜ 待开工（设计 v1.3 已定） |
+| P10.2 | 表层收敛：3 题首启 + 叙事硬性 4 页签（关系并入用户模型两段 / 程序改名「习惯」/ 删状态·记分卡·工作·情景及设置入口）+ 设置 4 类（评估页仅 DEBUG、红线条件卡、模型页 6→3 块、记忆页重排、连接器删停用提示；无「高级」）（原 P9.1） | ✅ 2026-12-28 |
 | P10.3 | 连接器事件订阅恢复：修 4 项遗留 + 逐连接器开关 / 上限 / 静默（原 P9.3） | ⬜ 待开工 |
 | P10.4 | 契约集更名 + 4 条注入 / 越界 + 5 条 live 行为评测（原 P9.4） | ⬜ 待开工 |
 | P10.5 | Wake / Growth / Nightly 热路径增量读 + 10 万事件性能验收（原 P9.5） | ⬜ 待开工 |
@@ -281,7 +283,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 ## 12. 手测清单（P10.7 前点验）
 
 1. 首启 3 题 → 发出第一句，计时 ≤ 90 秒；「完善关系初始」能补其余 4 题；不补时上下文默认值稳定。
-2. 设置页普通构建看到 4 类：常规 / 模型与费用 / 记忆与成长 / 连接器（无「评估」、无「高级」）；`MANGOZ_SETTINGS_TAB=narrative|connectors|eval` 仍落到对应分类（Release 下 `eval` 落常规）。DEBUG 构建可见评估页（狗粮档 / 能力 / 红线）；模型与费用页 3 块且 DeepSeek key / 模型与思考 / 订阅额度默认收起；记忆与成长页 2 块且性格默认收起；连接器页无「事件订阅暂时停用」提示；有红线记录时模型与费用页底部出现条件卡，恢复默认后消失。
+2. 设置页普通构建看到 4 类：常规 / 模型与费用 / 记忆与成长 / 连接器（无「评估」、无「高级」）；`MANGOZ_SETTINGS_TAB=narrative|connectors|eval` 仍落到对应分类（Release 下 `eval` 落常规）。DEBUG 构建可见评估页（狗粮档 / 能力 / 红线）；模型与费用页 4 块直接展开（订阅额度 / API key 含 DeepSeek / 模型与思考含生图 / 用量），无折叠行；记忆与成长页 2 块且性格默认收起；连接器页无「事件订阅暂时停用」提示；有红线记录时模型与费用页底部出现条件卡，恢复默认后消失。
 3. 叙事层只剩 4 页签：今天 / 承诺 / 用户模型 / 习惯（无「更多」、无横滑溢出）；打开默认落「今天」；`MANGOZ_DOGFOOD` 低档隐藏承诺时剩 3 个且仍落「今天」。用户模型页：默认段「关于你」，首屏 = 关系初始一行（点「详情」看明细）+ 事实卡 + 两个折叠入口（她问过你的 / 修订历史）；切段「你认识的人」→ 人物列表 → 点人看详情 → 返回 → 隐藏一人后在「已隐藏」里恢复；`peopleBoard.hidden` 时显示提示与去设置。状态 / 记分卡 / 工作 / 情景在叙事层与普通构建的设置页均不可见，后台不再周跑记分卡、不再出现 `scorecard` 消息（评估页仅 DEBUG 构建可见；设置记忆页关系开关与已隐藏人列表仍在）。叙事层与上下文画像里不再出现「程序」字样（页签 / 标题 / 空态 / 页脚 / `## 习惯` 画像节 / 修订标签统一为「习惯」）。`MANGOZ_NARRATIVE_TAB=people` 落用户模型、`=scorecard|states|episodes|work` 落今天、`=procedures` 落「习惯」。
 4. 设置「用量」块：本周 token / 估算 ¥ / 构成与账本对得上；把每日预算设很小 → 后台先降到 Flash → 主动停 → 对话仍正常回复；今日一页显示「因预算降级」且只有当日一条；次日恢复。
 5. 连接器页：连接日历后不自动订阅；打开「事件提醒」出确认卡；真机新建日程 → 1 分钟内只 1 次唤醒、能引用事件、无 `sync_batch` 误报；重复 tick 不起多个回合；关掉即停。
@@ -313,7 +315,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 | 10 万事件性能用例在 CI 抖动假红 | 宽松阈值 + P50 口径 + 只记日志告警为主（验收人工跑记录） |
 | 签名迁移导致钥匙串提示 / 数据误解 | 安装说明与首启提示写清「可能重输一次 key；账本不受影响」；升级手测覆盖 |
 | Sparkle 后置的自动更新缺失 | GitHub Release 手动下载可接受（beta 阶段）；升级脚本提示新版本可用（README 链接），P11 后再评估 |
-| 收敛与现有调试钩子 / 文档口径冲突 | `SettingsTab` / `NarrativeTab` 旧值别名映射（`MANGOZ_SETTINGS_TAB=eval`、Release 落常规；`people` → `user_model`，`episodes` / `states` / `work` / `scorecard` → `today`）；README 页签与设置分类口径在 P10.2 落地时同步（现仍写八页签 / 5 类）；旧钩子手测项 2、3 |
+| 收敛与现有调试钩子 / 文档口径冲突 | `SettingsTab` / `NarrativeTab` 旧值别名映射（`MANGOZ_SETTINGS_TAB=eval`、Release 落常规；`people` → `user_model`，`episodes` / `states` / `work` / `scorecard` → `today`）；README 页签与设置分类口径已在 P10.2 落地时同步；旧钩子手测项 2、3 |
 | 删评估页 / 藏狗粮档后作者自用或红线恢复缺入口 | 评估页仅 DEBUG 构建可见（作者自用）；狗粮档默认 `.steady` 全开、`MANGOZ_DOGFOOD` 仍生效；红线条件卡只在真触发时出现在模型与费用页底部（恢复默认 + 确认框），平时不占位 |
 | 设置页合并 / 折叠后用户找不到项 | 每页首屏只留 2–3 块，折叠项都有一行摘要 + `▸` 明示可展开；手测项 2 逐项点验；affected 的 `MANGOZ_SETTINGS_TAB` 直接落对应类 |
 
@@ -354,3 +356,57 @@ P11 只做验证与抉择，判据先写死（详细另文）：找 **5–8** �
 **测试**：新增 `UsageCostTests`（空态与日 / 周窗口、三类归因与舍入、跟随当前路由、与今日一页同一套数字）与 `UsageBudgetTests`（配置往返与规范化、预算边界、对话永不拦、主动停、后台降级顺序、降级标记当日一次 / 次日可再写 / 不设限不写 / 重建一致、夜间整理超预算跳过 / 降级 / 未超走原路由）。
 
 **门禁**：`./scripts/gate.sh` → Core 单测 `1128` cases 通过（2 例既有 skip、0 失败）、App 构建 warnings=0。
+
+### P10.2（2026-12-28）：表层收敛
+
+**落地**
+- 首启 3 题：`OnboardingFlow` 增 `essentialQuestionIDs`（称呼 / 沟通风格 / 主动程度）、`essentialQuestions`、`followUpQuestions`（在忙 / 回答长度 / 存在感 / 静默）与 `followUpSkipFields`；`OnboardingView` 首启只问 3 题（进度 `n/3`，开场文案改「约 1 分钟 · 3 个小问题」），其余 4 题未填字段在完成时记入 `skipped`（默认值仍生效）；编辑态改名「完善关系初始」（`topBar` 标题 + 设置记忆页入口按钮「完善…」），排版为 3 题 + 「再补 4 题 / 可随时补，不填用默认值。」+ 4 题；叙事层关系初始摘要补「沟通」、详情列其余 4 题，并在有未填时显示「其余 4 题：可随时补，不填用默认值。」。`OnboardingAnswers` 数据模型 / 7 题定义 / 旧账兼容不变。
+- Core 改名「习惯」：`Narrative.swift` 画像节 `## 习惯`；`RevisionBoard` `procedural_learn` 标签「习惯」；`ToolRegistry` 两条工具说明；`ProceduresBoard.heading`「习惯」、`emptyNotice`「还没有提炼出习惯」、`footer` 文案。表名 / 事件 / 类型名 / 召回标签 / 种子数据不动。
+- Core 停记分卡周跑：`WakeScheduler` 删 `scorecardRunner` 字段、`attachScorecardRunner`、`reconcile` 与 `handleMorning` 两处 `runIfDue`；`ScorecardRunner` 类型、事件 / 投影 / 读模型保留，但不再被调用，`scorecard` 消息不再产生。
+- App 叙事层：`NarrativeTab` 收为 4 值（今天 / 承诺 / 用户模型 / 习惯），`visible(stage:)` 只过滤承诺，`defaultTab = .today`，`fromDebugRaw` 旧值别名（`people` → `user_model`；`episodes` / `states` / `work` / `scorecard` → `today`）。`NarrativeLayerView` 删状态 / 工作 / 情景段与 `peopleSection`；用户模型页新 `userModelSection`：页头 + 吸顶段控件（关于你 / 你认识的人；`caps.friendDrawer == false` 时只有关于你），关于你 = 关系初始一行（可展开详情 / 改… / 未填整行入口）→ 待审修订 → 事实卡与 footer → 折叠「她问过你的」（最近 5 条）→ 折叠「修订历史」（默认 3 条 + 展开全部）；你认识的人 = 人物列表 / 详情 / 事实纠正编辑（原样搬入）+ 隐藏态提示与去设置 + 折叠「已隐藏」（可恢复）；`collapseRow` 折叠入口、`UserModelSegment` 段枚举。
+- App 移除：删 `ScorecardView.swift` 与 `project.pbxproj` 引用；`AppModel` 删 `liveStatusKinds` / `episodesBoard` / `driftReport` / `scorecard` / `scorecardRunning` / `runScorecard` / `submitEvalFeedback` / `evalFeedback` / `shadowCandidates` / `ShadowCandidate` / `scorecardRunner` / `debugFakeScorecardKind` 与 DEBUG `MANGOZ_EVAL_RUN` / `MANGOZ_EVAL_FAKE`；`EvalSettingsView` 删闸门 / 跑周报 / 记分卡链接与两行能力行（「关系页签」→「你认识的人」），保留狗粮档 / 能力 / 红线横幅；`AppDelegate` 钩子解析走别名。
+- App 设置：`SettingsTab` 5 值（常规 / 模型与费用 / 记忆与成长 / 连接器 / 评估）。`activeTabs` 在 Release 过滤 `.eval`；`AppDelegate` 在 Release 下 `MANGOZ_SETTINGS_TAB=eval` 落 `.general`。`SettingsLayerView`：`.model` = `apiKeyBlock`（MiniMax 主 + DeepSeek 折叠行）+ `modelThinkingBlock`（摘要行 + 「改…」展开 4 场景 + 生图档位）+ `usageQuotaBlock`（用量块 + 订阅额度折叠）+ 页尾 `redlineConditionCard`（`!activeEvalPolicy.isEmpty` 时：最近 3 条红线 + 「恢复默认」确认）——**三处折叠与合并顺序同日手测后回退，最终形态见本节末「手测补丁」与「P10.2 模型页回退补丁」**；`.narrative` = `selfSettingBlock`（关系初始 / 性别 / 性格折叠「性格：…（N 项）」/ 冻结成长；块下待审提示）+ `reviewDataBlock`（周记 / 人际关系 / 已隐藏 / 导出包）。`ConnectorSettingsView` 删事件订阅停用提示行。
+
+**口径边界（如实标注）**
+- 首启 3 题只改展示范围与顺序；`OnboardingAnswers` 仍保存 7 题结构，未填的 4 题写入 `skipped` 并按默认值生效；旧账本 7 题与旧字段 `avoid` / `ritual` 兼容不变。
+- 状态 / 记分卡 / 工作 / 情景只删 App 层入口与视图；Core 的 `StatusPages` / `ScorecardRunner` / `Episode` 等读模型与测试保留，投影与事件不变。
+- `EvalSettingsView` 源码保留并在 DEBUG 构建可见；Release 构建下设置只有 4 类。
+
+**测试**：Core 扩 `OnboardingTests`（`testEssentialAndFollowUpQuestionsPartition`：3 + 4 题划分、`followUpSkipFields` 与默认值稳定）；同步 `NarrativeTests`（6 处 `## 习惯`）、`ContextAssemblerTests`（2）、`SelfProfileTests`（2）、`RevisionBoardTests`（1）、`NarrativeLayersTests`（3 条文案断言）；`WakeSchedulerTests` 无记分卡周跑断言无需改。
+
+**手测补丁（2026-12-28）**：今日一页删除「动了什么 · 回执」列表与不可撤尾注（`TrustPage.actions` / `irreversibleNote` 读模型保留）；动作行恒显示「暂停所有主动 2 小时」+「恢复主动」两按钮，按暂停态互斥禁用（不再互相替换）。
+
+**门禁**：`./scripts/gate.sh` → Core 单测 `1129` cases 通过（2 例既有 skip、0 失败）、App 构建 warnings=0。
+
+### P10.2 性能补丁（2026-12-28）：叙事层打开慢（2 秒 → 0.25 秒）
+
+**定位（真实账本 1664 事件、929 组事流上实测）**：打开叙事层的同步主线程刷新里，逐事件都新建 `DateFormatter` / `ISO8601DateFormatter`——`Timestamp.parse` / `Timestamp.format` 每次调用各 new 一个（主循环每事件 parse 2~3 次 + 格式化 1~2 次），`LookbackFeed.clockString`、`TrustFeed.clockLabel`、`CommitmentBoard.format` 又各自再 new；另 `CommitmentBoard.build(projector:)` 为取几十条事件把整个投影 `events` 表（1664 行全量 JSON 解码）读出来。实测：`LookbackFeed.build` 1002 ms、`TrustPage.build` 858 ms（内含 `UsageCost.report` 338 ms）、`CommitmentBoard.build` 142 ms；合计约 2.1 s（不含视图）。
+
+**修复（不改读模型语义 / 事件 / schema）**
+- `Timestamp`：`ISO8601DateFormatter`（带毫秒 / 不带毫秒）与 `DateFormatter`（按 `pattern|timeZone` 缓存）改为静态缓存 + `NSLock` 复用；新增 `Timestamp.hhmm(from:timeZone:)` 与公开 `Timestamp.format(_:pattern:timeZone:)`；`startOfDay` 也走缓存。
+- `LookbackFeed.clockString` / `TrustFeed.clockLabel` 改走 `Timestamp.hhmm`；`CommitmentBoard.format` / `PeopleBoard.format` / `NarrativeLayers.format` 改走 `Timestamp.format`。
+- `LookbackFeed.build` 单事件循环合为一次 `eventStamp` 解析取 day / date / clock（原 `dayAndDate` + `eventClock` 各 parse 一次）。
+- `Projector` 新增 `events(seqs:)`（`WHERE seq IN (…)`，仅解码所需行）；`CommitmentBoard.build(projector:)` 只按前景承诺的 `createdSeq` / `closedSeq` 取事件。
+
+**复测（同一份真实账本副本）**：`LookbackFeed.build` 1002 → 106 ms、`TrustPage.build` 858 → 134 ms（`UsageCost.report` 338 → 63 ms）、`CommitmentBoard.build` 142 → 5.5 ms、`RevisionBoard.build` 4.6 ms、其余读模型均 < 6 ms；`refreshNarrative` 合计约 2.1 s → 0.25 s，点开叙事层不再有秒级卡顿；打开后的刷新同样受益。
+
+**测试**：`SupportTests.testTimestampCachedFormattersAreConsistentAcrossZonesPatternsAndThreads`（缓存跨时区 / 模式 / 线程一致）；`CommitmentBoardTests.testProjectorEventsBySeqReturnsOnlyRequestedSeqs`（按 seq 取子集与全表一致、空集 / 缺号忽略）。
+
+**门禁**：`./scripts/gate.sh` → Core 单测 `1131` cases 通过（2 例既有 skip、0 失败）、App 构建 warnings=0。
+
+### P10.2 模型页回退补丁（2026-12-28）：去掉「模型与费用」折叠、恢复扁平直接展开
+
+**起因**：用户手测反馈设置「模型与费用」页签「越改越丑了，还没以前好用」——§5.3.3 把 6 块压成 3 块、三处内容默认收起（DeepSeek key / 模型与思考 / 订阅额度），看状态要点开、卡片套卡片，反而不如以前一眼看全。
+
+**改动（`mangoz/SettingsLayerView.swift`，只动 UI 布局与状态；读模型 / 数据 / 行为不变）**
+- 去掉三处折叠：删 `deepSeekOpen` / `routesOpen` / `quotaOpen` 三个 `@State`、`routesSummary` / `quotaSummaryText` / `quotaFoldRow` 折叠行与「改…」摘要入口。
+- 恢复以前的块顺序与直接展开：`.model` = `subscriptionBlock` · `sectionDivider` · `apiKeyBlock` · `sectionDivider` · `modelThinkingBlock` · `sectionDivider` · `usageBlock`（+ 页尾 `redlineConditionCard`）。
+- `subscriptionBlock`：恢复 `blockHeader("订阅额度", "读取 MiniMax 控制台同口径的 5 小时 / 周窗口用量；只查余额，不写账本。")` + 一张 `compactCard`（套餐下拉 + 更新时间 + 刷新 + 5 小时 / 周两条进度条 + 空态 / 错误 / 说明文案），直接展开。
+- `apiKeyBlock`：一张 `compactCard` 内 MiniMax（标注「MiniMax · 对话 / 生图 / 语音」）+ hairline + `deepSeekKeySection`（标注「DeepSeek · 联网搜索 / 读网页（可选）」）都直接展开；`focusKeyIfModel()` 仍只聚焦 MiniMax。
+- `modelThinkingBlock`：一张 `compactCard` 内 4 个场景行 + hairline + 生图档位行；`sceneRow` 去掉独立卡片描边与圆角（改卡内 hairline 分隔，`.padding(.horizontal, 9).padding(.vertical, 6)`），避免卡片套卡片；下方保留未配 key 提示 / 生图错误 / 思考强度说明。
+- `usageBlock`：标题改回「用量」，删去订阅额度折叠后为「本周用量卡 + 每日 token 预算卡」两张 `compactCard`。
+- 设置 4 类、评估页仅 DEBUG、红线条件卡、记忆与成长页、连接器页等 P10.2 其它改动**不动**。
+
+**测试**：无 Core 改动，无新增单测（纯 SwiftUI 布局）；手测项见 §12 第 2 项口径（改为：模型与费用页全部内容直接展开、无折叠行）。
+
+**门禁**：`./scripts/gate.sh` → Core 单测 `1131` cases 通过（2 例既有 skip、0 失败）、App 构建 warnings=0。

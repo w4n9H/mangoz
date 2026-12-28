@@ -8,13 +8,24 @@
 
 - **成本可见可设限（P10.1）**：设置「模型」页新增「用量」块（本周 token 入 / 出、估算 ¥ 固定标「估算 · 以账单为准」、构成条（对话 / 主动 / 夜间 / 生图 / 其它）、每日 token 预算输入（默认 100 万 / 天，留空保存 = 不设限）、降级规则说明；无数据时显示「还没有用量记录」）。新增共享读模型 `UsageCost`（`UsageBucket` / `UsageReport`；`ModelPricing` 与 `TrustUsage` 从今日一页迁入，两处共用同一份数字），预算配置 `UsageConfig`（`system(config, key:"usage")` → `meta.usage`：`daily_token_budget` / `degraded_day` / `reason`）与纯函数 `UsageBudget.action`。超预算按序降级：后台（夜间整理 / 心跳判定 / 工作台 worker）先降 Flash 档（M4 → M3.1-Flash/low，Flash 降思考档），仍超则跳过（夜间记 `nightly(failed)`、worker 记 `budget_exceeded`、心跳记 `gate.budget`）；纯主动（心跳 / 定时 / 事件 / 清晨简报 / 周记 / 工作台提醒）在门 2 停，沿用「暂停主动」同一套静默记账、次日恢复；**对话永不拦不降档**；红线 / 安全类不降级。降级当天在今日一页补一行提示，`degraded_day` 当日只写一次、次日自动失效。`UsageMeter` 增 token 计数与启动回填（只记已入账的对话 / 主动 / 夜间）；口径边界：心跳判定与工作台 worker 的 token 暂未入账，也不计入预算判定（界面已写明）。新增 `UsageCostTests` / `UsageBudgetTests` 共 14 例。
 
+### Changed
+
+- **表层收敛（P10.2）**：首启改 3 题（称呼 / 沟通风格 / 主动程度，进度 `n/3`，开场「约 1 分钟 · 3 个小问题」）；其余 4 题（在忙 / 回答长度 / 存在感 / 静默）收进「完善关系初始」（编辑态两段 + 提示「可随时补，不填用默认值」，设置「记忆与成长」与叙事层关系初始均可进），未填字段记 `skipped`、默认值生效。叙事层硬性 4 页签：今天 / 承诺 / 用户模型 / 习惯（无「更多」、默认落「今天」、低档隐藏承诺剩 3 个）；关系并入用户模型页两段「关于你 / 你认识的人」（关系初始一行默认收起 / 待审修订 / 事实卡 / 折叠「她问过你的」「修订历史」；人物列表详情 / 已隐藏恢复；`caps.friendDrawer == false` 不显示段按钮）。「程序」全链路改名「习惯」（页签 / 标题 / 空态 / 页脚 / 画像节 `## 习惯` / 修订标签 / 工具说明；表名 / 事件 / 类型名 / 召回标签 / 种子不动）。设置收为 4 类：常规 / 模型与费用 / 记忆与成长 / 连接器（无「高级」）；模型与费用 = 订阅额度 / API key（MiniMax + DeepSeek 同卡直接展开）/ 模型与思考（4 场景 + 生图同卡直接展开）/ 用量（含每日预算），三处折叠已按手测回退（见下条）+ 有红线记录时页尾条件卡（恢复默认）；记忆与成长 = 关系初始与自我设定（性格默认收起）+ 回顾与数据；连接器删事件订阅停用提示行；评估页仅 DEBUG 构建可见（Release 下 `MANGOZ_SETTINGS_TAB=eval` 落常规）。旧钩子别名：`MANGOZ_NARRATIVE_TAB=people` → 用户模型，`episodes/states/work/scorecard` → 今天。
+- **「模型与费用」页去折叠（P10.2 手测补丁）**：按手测反馈回退三处折叠（DeepSeek key / 模型与思考 / 订阅额度）与「改…」摘要入口，恢复以前的顺序与扁平直接展开：订阅额度 · API key（MiniMax 与 DeepSeek 同卡直展）· 模型与思考（4 场景 + 生图档位同卡直展，场景行去掉独立卡片描边）· 用量（本周用量 + 每日预算）；页尾红线条件卡保留。只动 UI 布局，读模型 / 数据 / 行为不变。
+
+### Removed
+
+- **叙事层 / 设置移除（P10.2）**：移除状态、记分卡（含 `ScorecardView.swift`、后台周跑与 `scorecard` 消息推送、评估页闸门 / 跑周报 / 记分卡链接与 DEBUG `MANGOZ_EVAL_RUN` / `MANGOZ_EVAL_FAKE`）、工作、情景的 App 页签 / 视图 / 读模型与设置入口（Core 事件 / 投影 / 读模型保留）；`WakeScheduler` 去掉 `scorecardRunner` 接线；评估页能力行「关系页签」→「你认识的人」。
+- **今日一页瘦身（P10.2 手测补丁）**：删除「动了什么 · 回执」动作列表与「已发出的邮件 / 已删除的内容不可撤，只留回执」尾注（`TrustPage.actions` / `irreversibleNote` 读模型保留）；动作行恒显示「暂停所有主动 2 小时」与「恢复主动」两个按钮，按暂停态互斥禁用（不再互相替换）。
+
 ### Fixed
 
+- **叙事层打开慢（性能修复）**：根因是 `Timestamp.parse` / `Timestamp.format` 每次调用都新建 `DateFormatter` / `ISO8601DateFormatter`（叙事层读模型逐事件解析 / 格式化，1664 条事件触发数千次构造），叠加 `CommitmentBoard.build(projector:)` 为取几十条事件全表读投影 `events`。修复：`Timestamp` 改共享缓存格式化器（加锁、按 `pattern|timeZone` 缓存）+ 新增 `hhmm` / `format`；`LookbackFeed` / `TrustFeed` / `CommitmentBoard` / `PeopleBoard` / `NarrativeLayers` 改走缓存；`LookbackFeed.build` 单事件只解析一次时间戳；`Projector.events(seqs:)` 只取所需事件、`CommitmentBoard` 改用它。同一账本实测：`LookbackFeed.build` 1002 → 106 ms、`TrustPage.build` 858 → 134 ms、`CommitmentBoard.build` 142 → 5.5 ms、`UsageCost.report` 338 → 63 ms，`refreshNarrative` 合计约 2.1 s → 0.25 s。新增 `SupportTests` 缓存一致性与 `CommitmentBoardTests` 按 seq 取子集 2 例。
 - **「今天一页」补「恢复主动」**：暂停主动后原按钮仍可点（再点只是从现在重新计时 2 小时），且没有恢复入口，误点只能等 2 小时到期或去设置层「恢复默认」整份清空 policy。现在暂停中卡片按钮改为「恢复主动」（`AppModel.resumeProactive()`：只把 `proactive_paused_until` 写到现在，到期即失效，保留其它 policy 字段与红线记录），暂停按钮在暂停中收起；评估页横幅不再显示已过期的暂停（`AppModel.activeEvalPolicy`）。`RedlineGuardTests` 新增 1 例。
 
 ### Verification
 
-- 门禁：`./scripts/gate.sh` → Core 单测 `1128` cases 绿（2 例既有 skip、0 失败）、App 构建 warnings=0。
+- 门禁：`./scripts/gate.sh` → Core 单测 `1131` cases 绿（2 例既有 skip、0 失败）、App 构建 warnings=0。
 
 ## [0.2.0] - 2026-12-28
 
