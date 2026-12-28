@@ -154,4 +154,48 @@ final class ShellReadOnlyTests: XCTestCase {
             "确认卡应说明替换语法：\(approval.preview.lines)"
         )
     }
+
+    // MARK: - 白名单收紧与干净环境（2026-12-28 review：H1–H3 / M1）
+
+    func testRgPreprocessorGoesThroughConfirmation() async throws {
+        // 脚本与目标文件都在工作区内：若不收紧会被判只读自动执行（实测 `rg --pre /bin/sh` 会跑脚本）
+        let marker = base.appending(path: "rg-pre-hit")
+        try Data("#!/bin/sh\ntouch '\(marker.path)'\n".utf8)
+            .write(to: work.appending(path: "step.txt"))
+        let execution = try await execute("rg --pre /bin/sh PWNED step.txt")
+        XCTAssertEqual(execution.status, .pendingApproval, execution.message ?? "")
+        XCTAssertEqual(try projector.approvals().count, 1, "应收紧为确认卡")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "未批准不能执行预处理器")
+    }
+
+    func testGitReadOnlyBypassesGoThroughConfirmation() async throws {
+        let noIndex = try await execute("git diff --no-index /etc/hosts note.txt", callID: "c_ni")
+        XCTAssertEqual(noIndex.status, .pendingApproval, noIndex.message ?? "")
+        let output = try await execute("git log --output /tmp/mangoz-review-should-not-exist -1", callID: "c_out")
+        XCTAssertEqual(output.status, .pendingApproval, output.message ?? "")
+        let branch = try await execute("git branch created-by-read", callID: "c_br")
+        XCTAssertEqual(branch.status, .pendingApproval, branch.message ?? "")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: "/tmp/mangoz-review-should-not-exist"),
+            "未批准不能写输出文件"
+        )
+        // 普通只读 git 仍自动执行：work 目录不是仓库，但也不该出卡（不追加 approval 事件）
+        let approvalEventsBefore = try reader.readAll().filter { $0.type == .approval }.count
+        let status = try await execute("git status", callID: "c_st")
+        XCTAssertNotEqual(status.status, .pendingApproval, status.message ?? "")
+        let approvalEventsAfter = try reader.readAll().filter { $0.type == .approval }.count
+        XCTAssertEqual(approvalEventsAfter, approvalEventsBefore, "普通 git status 不出卡")
+    }
+
+    func testRunArgvUsesMinimalEnvironment() throws {
+        let result = ShellRunner.runArgv([["/usr/bin/env"]], cwd: work, timeout: 5)
+        XCTAssertEqual(result.exitCode, 0, result.stderr)
+        let lines = result.stdout.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("PATH=/usr/bin:/bin:/usr/sbin:/sbin") }, result.stdout)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("HOME=") }, result.stdout)
+        XCTAssertFalse(
+            lines.contains { $0.hasPrefix("GIT_") || $0.hasPrefix("RIPGREP_") || $0.hasPrefix("DYLD_") },
+            "只读直执行不能继承 App 环境：\(result.stdout)"
+        )
+    }
 }

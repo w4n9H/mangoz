@@ -54,12 +54,15 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - **只读白名单不变**（`ls / cat / head / tail / wc / pwd / stat / file / date / which / echo / printf / sort / uniq / cut / tr / grep / rg / find / git / swift`），但：
   - `read` 仅在**无重定向**、全部段在只读白名单、且**全部路径参数通过只读 `PathGate`** 时成立；
   - `grep / rg / find / git / swift` 额外要求整串无 `$` / 反引号才允许自动（否则 `write` 确认）；
+  - **选项级约束（2026-12-28 review 补丁，见 §16）**：白名单命令里会「执行外部命令 / 写文件 / 越过仓库读路径」的选项同样不算只读（整条降级 `write`）：`rg` 的 `--pre` / `--pre-glob`（会跑 `COMMAND PATH`）；`git` 的 `diff / log / show` 禁 `--output[=]`、`--ext-diff`、`--textconv`、`--no-index`；`git branch` 只接受列分支的读标志（`-a / -r / -v / -vv / -l / --all / --remotes / --verbose / --list / --show-current / --no-color / --no-column`），位置参数（建分支）与变更 / 编辑标志一律降级；
   - 其余一律 `write`。
 
 ### 4.2 只读执行不过 shell
 
 只读命令改由固定「命令名 → 绝对路径」表（`/bin/ls`、`/bin/cat`、`/usr/bin/head`、`/usr/bin/tail`、`/usr/bin/wc`、`/bin/pwd`、`/usr/bin/stat`、`/usr/bin/file`、`/bin/date`、`/usr/bin/which`、`/bin/echo`、`/usr/bin/printf`、`/usr/bin/sort`、`/usr/bin/uniq`、`/usr/bin/cut`、`/usr/bin/tr`、`/usr/bin/grep`、`/usr/bin/find`、`/usr/bin/git`、`/usr/bin/swift` 等，按本机存在性映射）**直接 `execve` 传 argv**，不经 `/bin/zsh -lc`；管道拆段分别执行（只在各段都是白名单、且无重定向时）；`~` / 通配符 / 环境变量展开**不自动做**，遇到即降级 `write`。
 > 取舍：只读白名单里少数依赖 shell 展开的用法（glob、`~`、管道内 `grep` 组合）会退回确认卡——这是**有意的体感代价**，卡上说明原因并提供「继续执行」确认，而不是静默变笨。
+>
+> 补（2026-12-28 review）：只读直执行默认用**最小环境**（`PATH=/usr/bin:/bin:/usr/sbin:/sbin` + `HOME` / `LANG` / `TZ` / `USER` / `LOGNAME` / `TMPDIR`），不继承 App 环境里的 `GIT_*` / `RIPGREP_*` / `PAGER` / `DYLD_*` 等，避免 `RIPGREP_CONFIG_PATH`、`GIT_EXTERNAL_DIFF`、`GIT_PAGER` 把只读命令带偏；写类经批准的 `/bin/zsh -lc` 仍用完整环境。
 
 ### 4.3 只读路径过 `PathGate`
 
@@ -308,3 +311,15 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - **改动（只动 `NarrativeLayerView`，不改 Core 读模型 / 事件 / schema）**：
   - 删今日一页的「动了什么 · 回执」整块（动作列表 + 「还有 N 件」提示）与尾注 `TrustPage.irreversibleNote`；剩下的信息：主动次数 / 估算花费 / 为什么 / 还能撤的 / 降级提示 / 动作行。`TrustPage.actions` 与 `TrustPage.irreversibleNote` 读模型保留（Core 测试不变）。
   - `trustActions` 恒显示两个按钮：「暂停所有主动 2 小时」与「恢复主动」，按 `proactivePausedText` 状态互斥禁用（暂停中禁用暂停、未暂停禁用恢复）；不再互相替换。暂停状态文案与「不会停掉你发起的对话」不变。
+
+### P9.1 补丁（2026-12-28，P10.7 前 code review）：只读白名单选项收紧 + 只读直执行最小环境
+
+- **起因**：全仓 review 实测三处「判 `.read` 自动执行」的绕过：① `rg --pre /bin/sh <pattern> <文件>` 会执行工作区内脚本（`--pre` 不在路径抽取表，其值被当 pattern 吞掉，`ShellDirect` 原样把 argv 交给 `rg`）；② `git diff --no-index /etc/hosts <文件>` 把仓库外文件（含 `~/.ssh/id_rsa` 等硬边界敏感文件）读出发给模型，`git log/diff/show --output=<路径>` 无确认写文件；③ `git branch <名>` 会建分支却被判只读。另：只读直执行继承 App 全量环境，`RIPGREP_CONFIG_PATH` / `GIT_EXTERNAL_DIFF` / `GIT_PAGER` 可改变只读命令行为。
+- **修复（只改 `Tools/ShellTools.swift`，不动事件 / schema / UI）**：
+  - `isReadSegment`：新增 `rg` 分支，`--pre` / `--pre=` / `--pre-glob` / `--pre-glob=` 一律不算只读；`git` 的 `diff / log / show` 禁 `--output` / `--output=` / `--ext-diff` / `--textconv` / `--no-index`；`branch` 改为「全部参数都是列分支读标志（`-a / -r / -v / -vv / -l / --all / --remotes / --verbose / --list / --show-current / --no-color / --no-column`）」才只读，位置参数不再放行。
+  - `grepLikePaths` 的 `rg` 取值表补 `--pre` / `--pre-glob`，避免其值被误当 pattern 漏检路径。
+  - `ShellRunner.runArgv` 未显式传 `environment` 时改用 `readOnlyEnvironment()` 最小环境（固定 `PATH` + `HOME` / `LANG` / `TZ` / `USER` / `LOGNAME` / `TMPDIR`），不继承 `GIT_*` / `RIPGREP_*` / `PAGER` / `DYLD_*`；写类 `ShellRunner.run`（zsh）不变。
+  - 文档同步：§4.1 补「选项级约束」子条，§4.2 补「最小环境」说明。
+- **测试（+6 例）**：`ShellClassifyTests` 新增 `testRgPreprocessorOptionIsNotRead`、`testGitReadOnlySubcommandsAreTightened`、`testReadOnlyEnvironmentExcludesInjectedKeys`；`ShellReadOnlyTests` 新增 `testRgPreprocessorGoesThroughConfirmation`（`rg --pre` 出确认卡、未批准不落标记文件）、`testGitReadOnlyBypassesGoThroughConfirmation`（`--no-index` / `--output` / 建分支各出确认卡且不写文件；`git status` 仍自动、不追加 approval 事件）、`testRunArgvUsesMinimalEnvironment`（`/usr/bin/env` 只输出最小环境键、无 `GIT_*` / `RIPGREP_*` / `DYLD_*`）。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1153 例通过 / 日志 1155 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界：只读直执行改用最小环境后，不再看见用户自定义的 `GIT_DIR` / `GIT_CONFIG_GLOBAL` 等（属预期硬化）；`git status` / `diff` 在**仓库内**仍会读仓库自身 `.git/config`（如 `core.fsmonitor` 可配置执行命令），属「信任工作区仓库自身配置」的既有前提，本次未收紧；`rg --pre` 的阻止靠分类降级（出确认卡、批准后仍经 zsh 执行），不是删掉 rg 能力。

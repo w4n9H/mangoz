@@ -384,18 +384,32 @@ public enum ShellClassifier {
         case "uniq":
             // 第二个位置参数是输出文件，会写盘
             return simplePositionals(command: "uniq", args: args).count <= 1
+        case "rg":
+            // `--pre` / `--pre-glob` 会让 rg 执行外部命令（`COMMAND PATH`），不能自动只读（H1）
+            return !args.contains { arg in
+                arg == "--pre" || arg.hasPrefix("--pre=")
+                    || arg == "--pre-glob" || arg.hasPrefix("--pre-glob=")
+            }
         case "git":
             guard let sub = args.first else { return false }
             let rest = Array(args.dropFirst())
             switch sub {
-            case "status", "diff", "log", "show", "rev-parse":
+            case "status", "rev-parse":
                 return true
+            case "diff", "log", "show":
+                // `--output` 写文件；`--ext-diff` / `--textconv` 执行外部 diff / 过滤器；
+                // `--no-index` 越过仓库读任意路径（H2 / H3）
+                let banned: Set<String> = ["--output", "--ext-diff", "--textconv", "--no-index"]
+                return !rest.contains { arg in
+                    banned.contains(arg) || arg.hasPrefix("--output=")
+                }
             case "branch":
-                let mutating: Set<String> = [
-                    "-d", "-D", "-m", "-M", "-c", "-C", "-f",
-                    "--delete", "--move", "--copy", "--force",
+                // 只认列分支的读标志；位置参数会建分支（`git branch <名>`），变更 / 编辑标志同样不放行（H3）
+                let readOnlyFlags: Set<String> = [
+                    "-a", "-r", "-v", "-vv", "-l", "--all", "--remotes", "--verbose",
+                    "--list", "--show-current", "--no-color", "--no-column",
                 ]
-                return !rest.contains { mutating.contains($0) }
+                return rest.allSatisfy { readOnlyFlags.contains($0) }
             case "remote":
                 return rest.isEmpty || rest.allSatisfy { $0 == "-v" || $0 == "--verbose" }
             default:
@@ -427,7 +441,7 @@ public enum ShellClassifier {
                 ["-m", "-A", "-B", "-C", "-t", "-T", "-g", "-r", "--max-count",
                  "--after-context", "--before-context", "--context", "--type", "--type-not",
                  "--glob", "--replace", "--max-depth", "--maxdepth", "--threads", "-j",
-                 "-E", "--encoding"].contains(option)
+                 "-E", "--encoding", "--pre", "--pre-glob"].contains(option)
             }
         case "find":
             var paths: [String] = []
@@ -850,7 +864,22 @@ public enum ShellRunner {
         )
     }
 
+    /// 只读直执行的最小环境（M1）：不继承 App 的 `GIT_*` / `RIPGREP_*` / `PAGER` / `DYLD_*` 等，
+    /// 避免只读命令被外部环境变量带偏（`RIPGREP_CONFIG_PATH`、`GIT_EXTERNAL_DIFF`、`GIT_PAGER` 等）。
+    static func readOnlyEnvironment(
+        process: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var env: [String: String] = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        env["HOME"] = process["HOME"] ?? NSHomeDirectory()
+        env["LANG"] = process["LANG"] ?? "en_US.UTF-8"
+        for key in ["TZ", "USER", "LOGNAME", "TMPDIR"] {
+            if let value = process[key] { env[key] = value }
+        }
+        return env
+    }
+
     /// 只读直接执行：每段 `argv[0]` 必须是绝对路径，多段用管道依次连接（不经 shell）。
+    /// 未显式传 `environment` 时使用最小环境（见 `readOnlyEnvironment`），不继承 App 环境。
     public static func runArgv(
         _ segments: [[String]],
         cwd: URL,
@@ -866,8 +895,8 @@ public enum ShellRunner {
         let stages = segments.map { (executable: $0[0], argv: $0) }
         return runStages(
             stages, cwd: cwd, timeout: timeout, maxOutputBytes: maxOutputBytes,
-            environment: environment, onSpawn: onSpawn, shouldCancel: shouldCancel,
-            nullStdin: true
+            environment: environment ?? readOnlyEnvironment(),
+            onSpawn: onSpawn, shouldCancel: shouldCancel, nullStdin: true
         )
     }
 

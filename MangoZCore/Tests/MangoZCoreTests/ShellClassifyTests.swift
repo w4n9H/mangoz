@@ -128,6 +128,65 @@ final class ShellClassifyTests: XCTestCase {
         XCTAssertEqual(ShellClassifier.classify("sort -k2 -t, a.txt"), .read)
     }
 
+    // MARK: - 只读白名单收紧（2026-12-28 review：H1–H3 / M1）
+
+    func testRgPreprocessorOptionIsNotRead() {
+        let commands = [
+            "rg --pre /bin/sh foo note.txt",
+            "rg --pre=/bin/sh foo note.txt",
+            "rg --pre-glob '*.txt' foo .",
+            "rg --pre-glob=*.txt foo .",
+        ]
+        for command in commands {
+            XCTAssertEqual(ShellClassifier.classify(command), .write, "rg 预处理器不能自动执行：\(command)")
+        }
+        XCTAssertEqual(ShellClassifier.classify("rg foo note.txt"), .read, "普通 rg 仍是只读")
+        XCTAssertEqual(ShellClassifier.classify("rg --no-pre foo note.txt"), .read, "--no-pre 关闭预处理器仍只读")
+    }
+
+    func testGitReadOnlySubcommandsAreTightened() {
+        let writeCommands = [
+            "git diff --no-index /etc/hosts note.txt",
+            "git diff --output=/tmp/out.txt",
+            "git log --output /tmp/out.txt",
+            "git show --ext-diff HEAD",
+            "git show --textconv HEAD",
+            "git branch new-branch",
+            "git branch --edit-description",
+            "git branch --set-upstream-to=origin/main",
+        ]
+        for command in writeCommands {
+            XCTAssertEqual(ShellClassifier.classify(command), .write, "不能自动执行：\(command)")
+        }
+        let readCommands = [
+            "git status", "git diff --stat", "git log --oneline -5", "git show HEAD",
+            "git rev-parse HEAD", "git branch", "git branch -a", "git branch -vv",
+            "git branch --show-current", "git remote -v",
+        ]
+        for command in readCommands {
+            XCTAssertEqual(ShellClassifier.classify(command), .read, "仍应判只读：\(command)")
+        }
+    }
+
+    func testReadOnlyEnvironmentExcludesInjectedKeys() {
+        let env = ShellRunner.readOnlyEnvironment(process: [
+            "HOME": "/Users/tester", "LANG": "zh_CN.UTF-8", "TZ": "Asia/Shanghai",
+            "USER": "tester", "TMPDIR": "/tmp/",
+            "RIPGREP_CONFIG_PATH": "/tmp/rg.conf", "GIT_EXTERNAL_DIFF": "/tmp/evil",
+            "GIT_PAGER": "/tmp/pager", "PAGER": "/tmp/pager",
+            "DYLD_INSERT_LIBRARIES": "/tmp/x.dylib",
+        ])
+        XCTAssertEqual(env["PATH"], "/usr/bin:/bin:/usr/sbin:/sbin")
+        XCTAssertEqual(env["HOME"], "/Users/tester")
+        XCTAssertEqual(env["LANG"], "zh_CN.UTF-8")
+        XCTAssertEqual(env["TZ"], "Asia/Shanghai")
+        XCTAssertEqual(env["USER"], "tester")
+        XCTAssertEqual(env["TMPDIR"], "/tmp/")
+        for key in ["RIPGREP_CONFIG_PATH", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "DYLD_INSERT_LIBRARIES"] {
+            XCTAssertNil(env[key], "最小环境不能带上 \(key)")
+        }
+    }
+
     func testRunnerCapturesOutput() {
         let result = ShellRunner.run(command: "echo hello; echo err >&2", cwd: cwd, timeout: 5)
         XCTAssertFalse(result.timedOut)
