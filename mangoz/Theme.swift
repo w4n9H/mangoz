@@ -21,8 +21,8 @@ enum ZLayout {
     static let mPanelMinHeight: CGFloat = 520
     static let mPanelShadowLeft: CGFloat = 44
     static let mPanelShadowVertical: CGFloat = 14
-    /// 消息气泡最大宽 = 流内容宽（面板宽 - 左右 16）的 86%（原型 `.msg`）。
-    static let mBubbleMaxWidth: CGFloat = (mPanelWidth - 32) * 0.86
+    /// 消息气泡最大宽 = 流内容宽（面板宽 - 左右 16）的 93%（原型 `.msg` 86%；2026-12-28 按要求右侧空白减半：86% → 93%）。
+    static let mBubbleMaxWidth: CGFloat = (mPanelWidth - 32) * 0.93
 }
 
 /// 视觉 tokens **严格取原型色值** docs/raw/mangoz-ui-prototype-v0.2.html `:root`（2026-12-21 试过加暖，

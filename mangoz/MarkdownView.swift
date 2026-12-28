@@ -279,8 +279,8 @@ enum MDInline {
 
 enum MDTune {
     static let body: CGFloat = 12
-    static let lineSpacing: CGFloat = 3
-    static let blockSpacing: CGFloat = 7
+    static let lineSpacing: CGFloat = 0.5
+    static let blockSpacing: CGFloat = 5
     static let headingSizes: [CGFloat] = [14.5, 13.5, 13, 12.5, 12.3, 12]
     static let listIndent: CGFloat = 11
     static let codeLineSpacing: CGFloat = 2.5

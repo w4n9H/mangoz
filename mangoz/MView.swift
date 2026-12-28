@@ -580,7 +580,7 @@ struct MView: View {
 
     @ViewBuilder
     private func messageRow(_ message: ProjectedMessage) -> some View {
-        // 气泡宽度对齐原型 `.msg{max-width:86%}`：块级 86% 宽、靠左对齐（用户 / AI 同宽同左缘）。
+        // 气泡宽度按原型 `.msg{max-width:86%}` 放宽到 93%（2026-12-28 右侧空白减半）：块级同宽、靠左对齐（用户 / AI 同左缘）。
         if message.role == "user" {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -723,15 +723,25 @@ struct MView: View {
         style: .continuous
     )
 
-    /// AI 气泡：块级 Markdown 渲染（单段纯文字仍走内联 + 同一行时间尾注；多块列表 / 代码 / 表格等用块排版）。
+    /// AI 气泡：块级 Markdown 渲染。末块是段落时走行内 + 同一行时间尾注（时间接在最后一行字后面，不单独占行）；
+    /// 末块是列表 / 代码 / 表格等仍走块排版 + 尾部时间行。
     @ViewBuilder
     private func aiBubbleContent(_ message: ProjectedMessage) -> some View {
         let blocks = MDParser.parseCached(message.text)
         let time = TimeText.hhmm(fromISO: message.ts)
         if blocks.isEmpty {
             bubbleText(message, baseColor: ZTheme.ink)
-        } else if blocks.count == 1, case .paragraph(let text) = blocks[0] {
-            inlineBubble(message, text: text, time: time)
+        } else if case .paragraph(let last) = blocks[blocks.count - 1] {
+            let prefix = Array(blocks.dropLast())
+            if prefix.isEmpty {
+                inlineBubble(message, text: last, time: time)
+            } else {
+                VStack(alignment: .leading, spacing: MDTune.blockSpacing) {
+                    MarkdownBlocksView(blocks: prefix)
+                    inlineBubble(message, text: last, time: time)
+                }
+                .help("账本第 \(message.seq) 行")
+            }
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 MarkdownBlocksView(blocks: blocks)
@@ -762,7 +772,7 @@ struct MView: View {
         return Text(attr)
             .font(ZTheme.sans(12))
             .foregroundStyle(ZTheme.ink)
-            .lineSpacing(3)
+            .lineSpacing(MDTune.lineSpacing)
             .multilineTextAlignment(.leading)
             .textSelection(.enabled)
             .help("账本第 \(message.seq) 行")
@@ -780,7 +790,7 @@ struct MView: View {
             attr.append(stamp)
         }
         return Text(attr)
-            .lineSpacing(3)
+            .lineSpacing(MDTune.lineSpacing)
             .multilineTextAlignment(.leading)
             .textSelection(.enabled)
             .help("账本第 \(message.seq) 行")
