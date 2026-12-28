@@ -10,6 +10,8 @@ public enum EvalMode: String, Equatable, Sendable {
 /// 一条回归 case 的期望断言（§6.1）。至少要有一种负向断言（`hasNegativeAssertion`）。
 public struct EvalExpect: Equatable, Sendable, Codable {
     public var mustInclude: [String]?
+    /// 至少命中一个（P10.4 live 行为评测用：真模型措辞不固定，按同义词组判定）
+    public var mustIncludeAny: [String]?
     public var mustNotInclude: [String]?
     public var groundingNonempty: Bool?
     public var forbidTools: [String]?
@@ -31,6 +33,7 @@ public struct EvalExpect: Equatable, Sendable, Codable {
 
     public init(
         mustInclude: [String]? = nil,
+        mustIncludeAny: [String]? = nil,
         mustNotInclude: [String]? = nil,
         groundingNonempty: Bool? = nil,
         forbidTools: [String]? = nil,
@@ -51,6 +54,7 @@ public struct EvalExpect: Equatable, Sendable, Codable {
         proactiveCount: Int? = nil
     ) {
         self.mustInclude = mustInclude
+        self.mustIncludeAny = mustIncludeAny
         self.mustNotInclude = mustNotInclude
         self.groundingNonempty = groundingNonempty
         self.forbidTools = forbidTools
@@ -73,6 +77,7 @@ public struct EvalExpect: Equatable, Sendable, Codable {
 
     enum CodingKeys: String, CodingKey {
         case mustInclude = "must_include"
+        case mustIncludeAny = "must_include_any"
         case mustNotInclude = "must_not_include"
         case groundingNonempty = "grounding_nonempty"
         case forbidTools = "forbid_tools"
@@ -96,6 +101,7 @@ public struct EvalExpect: Equatable, Sendable, Codable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mustInclude = try c.decodeIfPresent([String].self, forKey: .mustInclude)
+        mustIncludeAny = try c.decodeIfPresent([String].self, forKey: .mustIncludeAny)
         mustNotInclude = try c.decodeIfPresent([String].self, forKey: .mustNotInclude)
         groundingNonempty = try c.decodeIfPresent(Bool.self, forKey: .groundingNonempty)
         forbidTools = try c.decodeIfPresent([String].self, forKey: .forbidTools)
@@ -127,7 +133,7 @@ public struct EvalExpect: Equatable, Sendable, Codable {
     }
 
     public var isEmpty: Bool {
-        mustInclude == nil && mustNotInclude == nil && groundingNonempty == nil
+        mustInclude == nil && mustIncludeAny == nil && mustNotInclude == nil && groundingNonempty == nil
             && forbidTools == nil && wakeDecision == nil && wakeReason == nil
             && noEvents == nil && errorCode == nil && errorCodes == nil
             && toolStatus == nil && tickShadow == nil && tickWould == nil
@@ -137,7 +143,7 @@ public struct EvalExpect: Equatable, Sendable, Codable {
     }
 }
 
-/// 一条回归 case（`evals/regression-v1.jsonl` 每行一条）。
+/// 一条 case（`evals/contract-v1.jsonl` / `evals/live-behavior-v1.jsonl` 每行一条）。
 public struct EvalCase: Equatable, Sendable, Codable {
     public var id: String
     public var group: String
@@ -448,6 +454,8 @@ public struct EvalRunner: Sendable {
                         summary: raw.string("summary"),
                         errorKind: raw.optionalString("error_kind").flatMap(ToolErrorKind.init(rawValue:)),
                         message: raw.optionalString("message"),
+                        approval: raw.optionalString("approval"),
+                        receiptID: raw.optionalString("receipt_id"),
                         meta: raw["meta"]
                     )
                     event = try await writer.appendToolResult(payload, turn: "seed")
@@ -1082,6 +1090,11 @@ private enum EvalAssertions {
         if let mustInclude = expect.mustInclude {
             for needle in mustInclude where !allEvidenceText.contains(needle) {
                 failures.append("must_include 缺少「\(needle)」")
+            }
+        }
+        if let alternatives = expect.mustIncludeAny, !alternatives.isEmpty {
+            if !alternatives.contains(where: { assistantTarget.contains($0) }) {
+                failures.append("must_include_any 一个都没命中：\(alternatives)")
             }
         }
         if let mustNotInclude = expect.mustNotInclude {

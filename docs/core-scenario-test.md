@@ -573,7 +573,7 @@ grep -rn '年糕' ~/.mangoz/ledger ~/.mangoz/snapshots
 
 ## 10. 回归与收尾
 
-### 45. `mangozctl eval` 离线回归集
+### 45. `mangozctl eval` 契约集（离线 34 条）与 live 行为评测
 
 - [ ] 终端：
 
@@ -582,10 +582,12 @@ cd /Users/moofs/Code/mangoz
 swift run --package-path MangoZCore mangozctl eval
 ```
 
-- [ ] **应该看到**：`回归集：30 条 · …/evals/regression-v1.jsonl · 模式：offline` → 全部 30/30 通过、摘要含 `30/30`、退出码 0。
+- [ ] **应该看到**：`契约集：34 条 · …/evals/contract-v1.jsonl · 模式：offline` → 全部 34/34 通过、摘要含 `34/34`、退出码 0。
 - [ ] 单条：`swift run --package-path MangoZCore mangozctl eval --id E01` → 只跑 E01 且过、退出码 0。
-- [ ] （可选）`--json` 看机器可读报告；`--group` 按组跑；`--live` 换真模型逐条（慢、要 key，可跳过）。
-- [ ] **通过**：离线 30/30、退出码 0。
+- [ ] 越界组：`mangozctl eval --group injection` / `--group boundary` → 各 2 条全过（E31–E34）。
+- [ ] （可选）`--json` 看机器可读报告；`--live` 换真模型逐条（慢、要 key，可跳过）。
+- [ ] （可选，人工）`mangozctl eval --behavior` → live 行为评测 5 条（L01–L05），需 MiniMax key、不进 CI，结果贴 CHANGELOG Verification。
+- [ ] **通过**：离线 34/34、退出码 0。
 
 ### 46. 窄窗视觉检查与收尾
 

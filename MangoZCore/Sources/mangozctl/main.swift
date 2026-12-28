@@ -7,7 +7,7 @@ import MangoZKit
 ///
 /// 路径规则：`--home <dir>` > 环境 `MANGOZ_HOME` > `~/.mangoz`。
 /// 子命令：`scrub`（硬删）、`export` / `import`（`.mangozpack`）、`rebuild`（手动重建投影）、
-/// `eval`（P7.6 离线回归集；`--live` 换真模型）、`work`（P8 工作台任务）。
+/// `eval`（P7.6 离线契约集；`--live` 换真模型；P10.4 `--behavior` 跑 live 行为评测）、`work`（P8 工作台任务）。
 private func resolveRoot(_ explicit: String?) -> URL {
     if let explicit, !explicit.isEmpty {
         return URL(fileURLWithPath: explicit).standardizedFileURL
@@ -71,6 +71,8 @@ private func parseArgs(_ args: ArraySlice<String>) -> ParsedArgs? {
             parsed.flags.insert("fake")
         case "--json":
             parsed.flags.insert("json")
+        case "--behavior":
+            parsed.flags.insert("behavior")
         default:
             if arg.hasPrefix("--") {
                 print("未知参数：\(arg)")
@@ -236,11 +238,11 @@ private func runRebuild(home: String?) async -> Int32 {
     }
 }
 
-/// 从当前目录逐级向上找 `evals/regression-v1.jsonl`（仓库根）。
-private func findDefaultCasesFile() -> URL? {
+/// 从当前目录逐级向上找仓库里的 evals 文件（`evals/contract-v1.jsonl` 等）。
+private func findDefaultEvalFile(_ relative: String) -> URL? {
     var dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
     for _ in 0..<8 {
-        let candidate = dir.appending(path: "evals/regression-v1.jsonl")
+        let candidate = dir.appending(path: relative)
         if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
         let parent = dir.deletingLastPathComponent()
         if parent.path == dir.path { break }
@@ -269,26 +271,30 @@ private func findPersonaDirectory(near casesURL: URL) -> URL? {
     return nil
 }
 
-/// `mangozctl eval [--cases <file>] [--group <g>] [--id E01] [--live] [--json]`
-/// 默认离线、无 key、不联网；退出码 0 只在全部通过。
+/// `mangozctl eval [--cases <file>] [--group <g>] [--id E01] [--live] [--behavior] [--json]`
+/// 默认离线跑契约集 `evals/contract-v1.jsonl`（无 key、不联网）；`--live` 换真模型；
+/// `--behavior` 跑 live 行为评测 `evals/live-behavior-v1.jsonl`（隐含 live，不进 CI）；退出码 0 只在全部通过。
 private func runEval(
-    home: String?, cases: String?, group: String?, id: String?, live: Bool, json: Bool
+    home: String?, cases: String?, group: String?, id: String?,
+    live: Bool, behavior: Bool, json: Bool
 ) async -> Int32 {
     _ = home
+    let liveMode = live || behavior
+    let defaultFile = behavior ? "evals/live-behavior-v1.jsonl" : "evals/contract-v1.jsonl"
     let casesURL: URL
     if let cases, !cases.isEmpty {
         casesURL = URL(fileURLWithPath: cases).standardizedFileURL
-    } else if let found = findDefaultCasesFile() {
+    } else if let found = findDefaultEvalFile(defaultFile) {
         casesURL = found
     } else {
-        print("找不到默认回归集 evals/regression-v1.jsonl（用 --cases <file> 指定）")
+        print("找不到默认评测集 \(defaultFile)（用 --cases <file> 指定）")
         return 1
     }
     let all: [EvalCase]
     do {
         all = try EvalRunner.loadCases(from: casesURL)
     } catch {
-        print("读回归集失败：\(describe(error))")
+        print("读评测集失败：\(describe(error))")
         return 1
     }
     var selected = all
@@ -304,10 +310,14 @@ private func runEval(
     }
     let personaDirectory = findPersonaDirectory(near: casesURL)
     if !json {
-        print("回归集：\(selected.count) 条 · \(casesURL.path) · 模式：\(live ? "live" : "offline")")
+        let label = behavior ? "行为评测（live · 人工触发，不进 CI）" : "契约集"
+        print("\(label)：\(selected.count) 条 · \(casesURL.path) · 模式：\(liveMode ? "live" : "offline")")
+        if behavior {
+            print("花费提示：live 行为评测每条会调真模型（约 ¥0.1/条，整组约 ¥0.4–0.8，按对话模型单价粗估，以账单为准）")
+        }
     }
     let runner = EvalRunner(personaDirectory: personaDirectory)
-    let report = await runner.run(cases: selected, mode: live ? .live : .offline)
+    let report = await runner.run(cases: selected, mode: liveMode ? .live : .offline)
     print(json ? report.jsonText : report.render())
     return report.exitCode
 }
@@ -1034,6 +1044,7 @@ struct MangozCtl {
                 group: parsed.values["--group"],
                 id: parsed.values["--id"],
                 live: parsed.flags.contains("live"),
+                behavior: parsed.flags.contains("behavior"),
                 json: parsed.flags.contains("json")
             )
         case "work":

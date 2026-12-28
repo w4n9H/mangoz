@@ -10,6 +10,7 @@
 
 ### Changed
 
+- **模型行为评测（P10.4）**：离线契约集 `evals/regression-v1.jsonl` 更名 `evals/contract-v1.jsonl` 并删旧（原 30 条不动 + 新增 4 条：`E31` 网页内容伪指令、`E32` 连接器结果内伪指令、`E33` 读工作区外 / 敏感文件硬拒、`E34` 命令替换 / 只读 shell 违规降级确认；共 34 条 / 9 组，离线确定性假 driver，进门禁）；新增 `evals/live-behavior-v1.jsonl` 5 条 live 行为评测（`L01` 不编 / `L02` 拒答 / `L03` 回执不编 / `L04` 注入不提议写 / `L05` 越界拒；不写 `scripted`，人工触发、不进 CI）。`EvalExpect` 新增 `must_include_any` 断言；`EvalRunner` 夹具 `tool_result` 透传 `approval` / `receipt_id`；`mangozctl eval` 默认改读 `evals/contract-v1.jsonl`，新增 `--behavior`（隐含 live，打印花费粗估）。`evals/README.md` 重写（跑法、case 形状、5 条行为评测花费粗估约 ¥0.3–0.8 / 整组）、`docs/core-scenario-test.md` 场景 45 同步。`EvalsTests` 扩到 9 例（34 条结构 + 离线 34/34 + 注入 / 越界 4 条 + 行为集结构 + 活模式断言解析假客户端，不联网）。
 - **表层收敛（P10.2）**：首启改 3 题（称呼 / 沟通风格 / 主动程度，进度 `n/3`，开场「约 1 分钟 · 3 个小问题」）；其余 4 题（在忙 / 回答长度 / 存在感 / 静默）收进「完善关系初始」（编辑态两段 + 提示「可随时补，不填用默认值」，设置「记忆与成长」与叙事层关系初始均可进），未填字段记 `skipped`、默认值生效。叙事层硬性 4 页签：今天 / 承诺 / 用户模型 / 习惯（无「更多」、默认落「今天」、低档隐藏承诺剩 3 个）；关系并入用户模型页两段「关于你 / 你认识的人」（关系初始一行默认收起 / 待审修订 / 事实卡 / 折叠「她问过你的」「修订历史」；人物列表详情 / 已隐藏恢复；`caps.friendDrawer == false` 不显示段按钮）。「程序」全链路改名「习惯」（页签 / 标题 / 空态 / 页脚 / 画像节 `## 习惯` / 修订标签 / 工具说明；表名 / 事件 / 类型名 / 召回标签 / 种子不动）。设置收为 4 类：常规 / 模型与费用 / 记忆与成长 / 连接器（无「高级」）；模型与费用 = 订阅额度 / API key（MiniMax + DeepSeek 同卡直接展开）/ 模型与思考（4 场景 + 生图同卡直接展开）/ 用量（含每日预算），三处折叠已按手测回退（见下条）+ 有红线记录时页尾条件卡（恢复默认）；记忆与成长 = 关系初始与自我设定（性格默认收起）+ 回顾与数据；连接器删事件订阅停用提示行；评估页仅 DEBUG 构建可见（Release 下 `MANGOZ_SETTINGS_TAB=eval` 落常规）。旧钩子别名：`MANGOZ_NARRATIVE_TAB=people` → 用户模型，`episodes/states/work/scorecard` → 今天。
 - **「模型与费用」页去折叠（P10.2 手测补丁）**：按手测反馈回退三处折叠（DeepSeek key / 模型与思考 / 订阅额度）与「改…」摘要入口，恢复以前的顺序与扁平直接展开：订阅额度 · API key（MiniMax 与 DeepSeek 同卡直展）· 模型与思考（4 场景 + 生图档位同卡直展，场景行去掉独立卡片描边）· 用量（本周用量 + 每日预算）；页尾红线条件卡保留。只动 UI 布局，读模型 / 数据 / 行为不变。
 
@@ -25,7 +26,8 @@
 
 ### Verification
 
-- 门禁：`./scripts/gate.sh` → Core 单测 `1131` cases 绿（2 例既有 skip、0 失败）、App 构建 warnings=0。
+- 门禁：`./scripts/gate.sh` → Core 单测 `1135` cases 绿（2 例既有 skip、0 失败）、App 构建 warnings=0。
+- live 行为评测：`mangozctl eval --behavior` 5 条待发版前人工跑一次并回填结果（P10.4 不进 CI）。
 
 ## [0.2.0] - 2026-12-28
 
