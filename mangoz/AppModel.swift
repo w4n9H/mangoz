@@ -274,6 +274,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var commitmentBoard = CommitmentBoard()
     /// 人际关系（从投影 + 配置现读）
     @Published private(set) var peopleBoard = PeopleBoard()
+    /// 情景记忆（`episodes` 表 active 行；用户模型页第三段，P10.2 补丁加回）
+    @Published private(set) var episodesBoard = EpisodesBoard()
     /// `meta.lookback` 配置（周记 / 关系页签 / 隐藏的人或宠物）
     @Published private(set) var lookbackConfig = LookbackConfig.default
     /// P5.8 用户模型（`facts(about: "self")` active 行）
@@ -2198,6 +2200,7 @@ final class AppModel: ObservableObject {
         peopleBoard = (try? PeopleBoard.build(
             projector: session.projector, config: lookbackConfig, timeZone: .current
         )) ?? PeopleBoard()
+        episodesBoard = (try? EpisodesBoard.build(projector: session.projector)) ?? EpisodesBoard()
         userModelBoard = (try? UserModelBoard.build(
             projector: session.projector, timeZone: .current
         )) ?? UserModelBoard()

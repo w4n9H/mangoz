@@ -1,7 +1,8 @@
 # MangoZ 功能设计文档 · P10（收敛与可验证：表层收敛、成本可见可设限、订阅恢复、行为评测、增量读、分发）
 
-> 状态：设计 v1.6 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」）；Q4 随 P10.3 冻结暂缓；Q5 回填（不买账号 → P10.6 冻结为未签名路径）；Q6 已执行** · P10.1 ✅（2026-12-28），P10.2 ✅（2026-12-28），P10.3 ⏸ 冻结（2026-12-28 拍板暂缓），P10.4 ✅（2026-12-28），P10.5 ✅（2026-12-28，含 code review 三笔补丁），P10.6 ⏸ 冻结（2026-12-28 拍板：未签名路径），P10.7 ✅（2026-12-28，发 `0.3.0`）
+> 状态：设计 v1.7 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」）；Q4 随 P10.3 冻结暂缓；Q5 回填（不买账号 → P10.6 冻结为未签名路径）；Q6 已执行** · P10.1 ✅（2026-12-28），P10.2 ✅（2026-12-28），P10.3 ⏸ 冻结（2026-12-28 拍板暂缓），P10.4 ✅（2026-12-28），P10.5 ✅（2026-12-28，含 code review 三笔补丁），P10.6 ⏸ 冻结（2026-12-28 拍板：未签名路径），P10.7 ✅（2026-12-28，发 `0.3.0`）；0.3.0 后补丁：用户模型页加回「情景记忆」段（v1.7）
 > 版本历史：
+> v1.7（2026-12-28，0.3.0 后）：**用户模型页加回「情景记忆」段**——`用户模型` 页签页内三段（关于你 / 你认识的人 / 情景记忆），情景行支持展开正文与 `失效` / `删除`（复用 `LookbackActions.expire/delete` 与 `EpisodesBoard`，Core 记忆链路本就没删）；§12 / §18 同步。
 > v1.6（2026-12-28）：**P10.7 收尾发 `0.3.0`**；**P10.6 冻结**（未注册 Apple Developer，不做签名 / 公证 / hardened runtime，沿用未签名 arm64 包 + `install.sh` 本地 ad-hoc 重签）；code review 修复三笔补丁留档（P9.1 补丁 H1–H3 + M1、P10.5 补丁 M2 / M3 与 M4a）；§11 / §12 / §13 Q5 / §18 同步。
 > v1.5（2026-12-28）：**P10.5 增量读账本落地**（`Timestamp.parse` 手写快路径；末卷尾读 `lastSeqFromTail` / `readVolumeTail`；投影类型 / origin / 时间窗 / 标量直查；`julianday(ts)` 派生索引；四条热路径去 `readAll()`；10 万事件夹具性能验收 tick P50 3.0 ms / refresh+revision P50 8.0 ms）；§8 补落地口径、§10 记派生索引、§11 / §12 / §18 同步。
 > v1.4（2026-12-28）：用户拍板 **P10.3 连接器事件订阅恢复暂时冻结**（尚未确定是否必须恢复该能力）；**P10.4 模型行为评测落地**（`regression-v1.jsonl` 更名 `contract-v1.jsonl` 34 条 / 9 组 + `live-behavior-v1.jsonl` 5 条 + `mangozctl eval --behavior` + `must_include_any` 断言；live 不进 CI）。§6 置冻结、§7 补落地口径、§11 / §12 / §13 / §18 同步。
@@ -506,3 +507,14 @@ P11 只做验证与抉择，判据先写死（详细另文）：找 **5–8** �
 - **文档收口**：本稿升 v1.6（状态行 P10.6 ⏸ 冻结 / P10.7 ✅，附 v1.6 版本历史）；§11 表 P10.6 / P10.7 置态；§12 第 5 条标 P10.3 冻结不适用、第 6 条 live 为人工项、第 8 条改未签名路径；§13 Q5 回填（不买账号、不签名 / 不公证、Sparkle 后置）。
 - **门禁**：`./scripts/gate.sh` → `GATE GREEN`（Core 1158 例通过 / 日志 1160 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）；构建产物 `CFBundleShortVersionString = 0.3.0`。
 - **发版**：提交 `release: 0.3.0 版本号、CHANGELOG 与发版收口`；打 tag `v0.3.0` 并推送触发 `release.yml`（未签名 arm64 `.app` + `install.sh` + `checksums.txt` + GitHub Release）。
+
+### P10.2 补丁（2026-12-28，0.3.0 后）：用户模型页加回「情景记忆」段
+
+- **起因**：P10.2 只移除了情景页签的 UI，Core 情景记忆链路（`episode` 事件 / 每晚压情景 / `episodes` 表 / 召回 / `narrative_read`）一直在跑；用户明确情景记忆是记忆系统重要组成部分不删，并要求在「用户模型」页签里、于「你认识的人」右侧加回第三段「情景记忆」，支持失效、删除等操作（不新增第 5 页签，不改 P10.2 硬性 4 页签口径）。
+- **改动（只动 App 层，Core 零改动）**：
+  - `mangoz/AppModel.swift`：恢复 `@Published private(set) var episodesBoard = EpisodesBoard()`，在 `refreshNarrative` 里随 `peopleBoard` 一并从投影重建（`EpisodesBoard.build(projector:)`；失效 / 删除写 `forget` 事件后走 `ledgerChanged` 刷新链路自动消失）。
+  - `mangoz/NarrativeLayerView.swift`：`UserModelSegment` 增 `episodes`（标题「情景记忆」，排在「你认识的人」右侧）；`segmentTabs` 在能力档隐藏关系段时保留 `[.aboutYou, .episodes]`（情景属记忆，不随 `friendDrawer` 隐藏）；页签胶囊带条数（`情景记忆 · N`）；新增 `episodesContent`（标题 + 条数、空态、`EpisodesBoard.footer`）与 `episodeCard`：`MM-dd` + 标题 + `src seq from–to`，点击展开 / 收起正文（可选中复制），行尾 `…` 菜单提供 `失效`（写 `forget(expire)`）/ `删除`（写 `forget(delete)`），均走二次确认弹层；切换段 / 切页签时收起展开态。
+  - 动作复用既有主权入口：`AppModel.expireMemory(_:)` / `deleteMemory(_:)` → `LookbackActions.expire(id:)` / `delete(id:)`（原就支持 `episode`，`Projector.memoryTargetExists` 查 facts / episodes / procedures 三表）；无新增事件类型、schema 或配置。
+- **测试（+1 例）**：`LookbackActionsTests.testExpireAndDeleteEpisodeThroughActions`（种子两条 `episode`：`expire(ep_1)` 写 `forget(expire)` 后 `EpisodesBoard` 只剩 `ep_2`；`delete(ep_2)` 写 `forget(delete)` 后看板为空且 `recall_fts` 对应行被删）。既有 `NarrativeLayersTests`（`EpisodesBoard` active / 排序 / 删过滤）回归通过。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1159 例通过 / 日志 1161 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界：段内只列 active 情景（已失效 / 已删的直接从看板消失，历史仍在账本与投影表里，无「已失效」折叠区）；未提供「纠正 / 编辑」情景（情景由夜间整理生成，要改内容仍靠失效后重跑）；`MANGOZ_SEED_NARRATIVE=1` 种的情景示例仍可用于手测；README / CHANGELOG 未动（等下次发版一起收）。

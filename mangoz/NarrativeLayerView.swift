@@ -3,16 +3,18 @@ import AppKit
 import MangoZCore
 
 /// P10.2 叙事层（M 的第二层，不新开窗）：头部「她记得的你」+ 硬性四页签
-/// （今天 / 承诺 / 用户模型 / 习惯）；关系并入用户模型页内第二段（关于你 / 你认识的人）。
+/// （今天 / 承诺 / 用户模型 / 习惯）；关系与情景记忆并入用户模型页内三段（关于你 / 你认识的人 / 情景记忆）。
 /// 只读为主：只有承诺操作 / 事实菜单 / 设置开关 / 命令行才让账本多行。
 enum UserModelSegment: String, CaseIterable, Hashable {
     case aboutYou
     case people
+    case episodes
 
     var title: String {
         switch self {
         case .aboutYou: return "关于你"
         case .people: return "你认识的人"
+        case .episodes: return "情景记忆"
         }
     }
 }
@@ -23,6 +25,8 @@ struct NarrativeLayerView: View {
     @State private var expandedGroups: Set<String> = []
     @State private var rawSeq: Int64?
     @State private var selectedPersonID: String?
+    /// 情景记忆段：当前展开正文的那条
+    @State private var expandedEpisodeID: String?
     @State private var manageMode = false
     @State private var selectedCommitments: Set<String> = []
     @State private var rescheduleID: String?
@@ -149,6 +153,7 @@ struct NarrativeLayerView: View {
     private func resetTabScopedState() {
         rawSeq = nil
         selectedPersonID = nil
+        expandedEpisodeID = nil
         manageMode = false
         selectedCommitments = []
         rescheduleID = nil
@@ -1318,10 +1323,13 @@ struct NarrativeLayerView: View {
         }
     }
 
-    // MARK: - 用户模型（她眼中的你 · 关于你 / 你认识的人 两段）
+    // MARK: - 用户模型（她眼中的你 · 关于你 / 你认识的人 / 情景记忆 三段）
 
+    /// 关系段随能力档隐藏；情景记忆属记忆，不随关系隐藏。
     private var segmentTabs: [UserModelSegment] {
-        model.evalCapabilities.friendDrawer ? UserModelSegment.allCases : [.aboutYou]
+        model.evalCapabilities.friendDrawer
+            ? UserModelSegment.allCases
+            : [.aboutYou, .episodes]
     }
 
     private var userModelSection: some View {
@@ -1334,12 +1342,17 @@ struct NarrativeLayerView: View {
                 HStack(spacing: 4) {
                     ForEach(segmentTabs, id: \.self) { seg in
                         let selected = userModelSegment == seg
-                        let label: String = seg == .people
-                            ? "\(seg.title) · \(model.peopleBoard.people.count)"
-                            : seg.title
+                        let label: String = {
+                            switch seg {
+                            case .aboutYou: return seg.title
+                            case .people: return "\(seg.title) · \(model.peopleBoard.people.count)"
+                            case .episodes: return "\(seg.title) · \(model.episodesBoard.episodes.count)"
+                            }
+                        }()
                         Button {
                             userModelSegment = seg
                             selectedPersonID = nil
+                            expandedEpisodeID = nil
                             correctFactID = nil
                         } label: {
                             Text(label)
@@ -1353,7 +1366,11 @@ struct NarrativeLayerView: View {
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(seg == .people ? "你认识的人，\(model.peopleBoard.people.count) 人" : seg.title)
+                        .accessibilityLabel(seg == .people
+                            ? "你认识的人，\(model.peopleBoard.people.count) 人"
+                            : seg == .episodes
+                                ? "情景记忆，\(model.episodesBoard.episodes.count) 条"
+                                : seg.title)
                     }
                     Spacer(minLength: 0)
                 }
@@ -1370,6 +1387,7 @@ struct NarrativeLayerView: View {
                     switch userModelSegment {
                     case .aboutYou: aboutYouContent
                     case .people: peopleContent
+                    case .episodes: episodesContent
                     }
                 }
                 .padding(.horizontal, 12)
@@ -1482,6 +1500,112 @@ struct NarrativeLayerView: View {
                 hiddenPeopleList
             }
         }
+    }
+
+    // MARK: - 情景记忆（用户模型页第三段，P10.2 补丁加回）
+
+    @ViewBuilder
+    private var episodesContent: some View {
+        sectionHeader(
+            "\(EpisodesBoard.heading) · \(model.episodesBoard.episodes.count) 条",
+            subtitle: EpisodesBoard.subtitle
+        )
+        if model.episodesBoard.isEmpty {
+            emptyState(EpisodesBoard.emptyNotice)
+        } else {
+            ForEach(model.episodesBoard.episodes, id: \.id) { row in
+                episodeCard(row)
+            }
+        }
+        sectionFooter(EpisodesBoard.footer)
+    }
+
+    private func episodeCard(_ row: EpisodeRow) -> some View {
+        let expanded = expandedEpisodeID == row.id
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top, spacing: 6) {
+                Button {
+                    expandedEpisodeID = expanded ? nil : row.id
+                } label: {
+                    HStack(alignment: .top, spacing: 7) {
+                        Text(row.dayLabel)
+                            .font(ZTheme.mono(9))
+                            .foregroundStyle(ZTheme.muted)
+                            .frame(width: 36, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title)
+                                .font(ZTheme.sans(11.5, .semibold))
+                                .foregroundStyle(ZTheme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .layoutPriority(1)
+                            Text(row.seqLabel)
+                                .font(ZTheme.mono(8.5))
+                                .foregroundStyle(ZTheme.muted)
+                        }
+                        Spacer(minLength: 0)
+                        Text(expanded ? "▾" : "▸")
+                            .font(ZTheme.mono(9))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(expanded ? "收起情景摘要" : "展开情景摘要")
+                .accessibilityLabel("\(row.dayLabel) \(row.title)，\(expanded ? "已展开" : "已收起")")
+                Menu {
+                    Button("失效") {
+                        confirmDialog = ZConfirmDialog(
+                            title: "让这条情景失效？",
+                            message: "以后不再参与回忆；原文仍在账本。",
+                            confirmTitle: "失效",
+                            action: {
+                                confirmDialog = nil
+                                expandedEpisodeID = nil
+                                model.expireMemory(row.id)
+                            }
+                        )
+                    }
+                    Button("删除") {
+                        confirmDialog = ZConfirmDialog(
+                            title: "从记忆里删除这条情景？",
+                            message: "删除只是不再记得，原文仍在账本；要抹掉原文用 mangozctl scrub。",
+                            confirmTitle: "删除",
+                            action: {
+                                confirmDialog = nil
+                                expandedEpisodeID = nil
+                                model.deleteMemory(row.id)
+                            }
+                        )
+                    }
+                } label: {
+                    Text("…")
+                        .font(ZTheme.sans(13, .semibold))
+                        .foregroundStyle(ZTheme.muted)
+                        .frame(width: 22, height: 22)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("情景记忆操作（失效 / 删除）")
+                .accessibilityLabel("情景记忆操作")
+            }
+            if expanded {
+                Text(row.body)
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
     }
 
     /// 折叠入口：单行「标题 · N ▸」，点开才列内容。

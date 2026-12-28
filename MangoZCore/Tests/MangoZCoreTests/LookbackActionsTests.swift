@@ -86,6 +86,19 @@ final class LookbackActionsTests: XCTestCase {
         )
     }
 
+    private func episode(
+        _ seq: Int64, id: String, title: String, body: String = "摘要",
+        fromSeq: Int64 = 1, toSeq: Int64 = 4
+    ) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: day(22, 0), type: .episode, source: .nightly,
+            payload: EpisodePayload(
+                id: id, day: "2026-12-21", title: title, body: body,
+                fromSeq: fromSeq, toSeq: toSeq
+            ).json
+        )
+    }
+
     private func ledgerEventCount(_ log: EventLog) throws -> Int {
         try LedgerReader(log: log).readAll().count
     }
@@ -503,6 +516,33 @@ final class LookbackActionsTests: XCTestCase {
         }
         let seqAfterFailure = await stack.writer.nextSequence
         XCTAssertEqual(seqAfterFailure, beforeSeq, "失败路径零写入")
+    }
+
+    /// P10.2 补丁：用户模型页「情景记忆」段的失效 / 删除复用主权动作（同一套 forget 事件）。
+    func testExpireAndDeleteEpisodeThroughActions() async throws {
+        let stack = try makeStack(seed: [
+            episode(2, id: "ep_1", title: "周六爬山", body: "你和阿哲去爬山"),
+            episode(3, id: "ep_2", title: "深夜长谈", body: "你和小满聊到很晚"),
+        ])
+        XCTAssertEqual(
+            try EpisodesBoard.build(projector: stack.projector).episodes.map(\.id), ["ep_2", "ep_1"],
+            "按 created_seq 降序"
+        )
+
+        let expire = try await stack.actions.expire(id: "ep_1")
+        XCTAssertEqual(expire.events.map(\.type), [.forget])
+        XCTAssertEqual(expire.events[0].source, .user)
+        XCTAssertEqual(ForgetPayload(json: expire.events[0].payload).op, "expire")
+        XCTAssertEqual(ForgetPayload(json: expire.events[0].payload).ids, ["ep_1"])
+        XCTAssertEqual(try EpisodesBoard.build(projector: stack.projector).episodes.map(\.id), ["ep_2"])
+
+        let delete = try await stack.actions.delete(id: "ep_2")
+        XCTAssertEqual(ForgetPayload(json: delete.events[0].payload).op, "delete")
+        XCTAssertTrue(try EpisodesBoard.build(projector: stack.projector).isEmpty)
+        let fts = try stack.projector.readLocked { box in
+            try box.rows("SELECT toks FROM recall_fts WHERE ref_id = ?;", [.text("ep_2")])
+        }
+        XCTAssertTrue(fts.isEmpty, "delete 删该情景的 FTS 行")
     }
 
     // MARK: - 偏好写入
