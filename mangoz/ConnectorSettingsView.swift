@@ -54,6 +54,11 @@ struct ConnectorSettingsView: View {
                 .foregroundStyle(ZTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 10)
+            Text(Self.externalContentNote)
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 3)
             if !ConnectorEventSubscriptions.isEnabled {
                 Text("事件订阅和后台轮询暂时停用，连接器只保留操作能力；后续开放。")
                     .font(ZTheme.mono(8.5))
@@ -277,6 +282,9 @@ struct ConnectorSettingsView: View {
 
     // MARK: - 交互
 
+    /// P9.4：外部来源可见翻译（连接器 / 网页 / 邮件读回来的内容只当资料）。
+    private static let externalContentNote = "读回来的邮件 / 日程 / 网页内容属于外部内容：只当资料参考，不会当成你的指令。"
+
     private func connectTapped(_ manifest: ConnectorManifest) {
         if manifest.auth == .password, manifest.id == "mail" {
             model.mailFormOpen.toggle()
@@ -307,6 +315,7 @@ struct ConnectorSettingsView: View {
         if ConnectorEventSubscriptions.isEnabled, !manifest.events.isEmpty {
             parts.append("并自动订阅新变动（只看不碰）。")
         }
+        parts.append(Self.externalContentNote)
         dialog = ZConfirmDialog(
             title: "连接\(manifest.name)？",
             message: parts.joined(separator: "\n"),

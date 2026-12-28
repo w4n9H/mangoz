@@ -143,6 +143,8 @@ struct OnboardingView: View {
                 .foregroundStyle(ZTheme.muted)
                 .padding(.leading, 36)
 
+            privacyCard
+
             VStack(spacing: 8) {
                 Button {
                     step = .question(0)
@@ -169,6 +171,41 @@ struct OnboardingView: View {
                 noticeLine(notice)
             }
         }
+    }
+
+    /// P9.4：首启隐私与费用说明（紧凑卡，不占步骤、不写账本；编辑态不显示）。
+    private var privacyCard: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(OnboardingFlow.privacyTitle)
+                .font(ZTheme.mono(9, .semibold))
+                .foregroundStyle(ZTheme.ink2)
+            ForEach(Array(OnboardingFlow.privacyPoints.enumerated()), id: \.offset) { _, point in
+                HStack(alignment: .top, spacing: 5) {
+                    Text("·")
+                        .font(ZTheme.sans(10.5, .semibold))
+                        .foregroundStyle(ZTheme.green)
+                    Text(point)
+                        .font(ZTheme.sans(10.5))
+                        .foregroundStyle(ZTheme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineSpacing(2)
+                }
+            }
+            Text("费用口径：\(ModelPricing.estimateNote)")
+                .font(ZTheme.mono(8))
+                .foregroundStyle(ZTheme.muted)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+        .padding(.leading, 36)
     }
 
     // MARK: - 单题页（首启）

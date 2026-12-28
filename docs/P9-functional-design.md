@@ -1,9 +1,9 @@
 # MangoZ 功能设计文档 · P9（信任与可交付：先止血、补齐可见性，再谈收敛）
 
-> 状态：设计草案 v1 · 2026-12-25 · **P9.1 ✅ / P9.2 ✅ / P9.3 ✅（2026-12-28，见 §16）**；Q1–Q5 待拍板（P9.1 / P9.2 / P9.3 按 Q2 / Q3 / Q4 建议值执行）
+> 状态：设计草案 v1 · 2026-12-25 · **P9.1 ✅ / P9.2 ✅ / P9.3 ✅ / P9.4 ✅（2026-12-28，见 §16）；P9.5 ⏸ 已冻结（2026-12-28，见 §16）**；Q1–Q5 待拍板（P9.1–P9.4 按 Q2 / Q3 / Q4 / Q5 建议值执行）
 > 版本历史：
 > v1.0（2026-12-25）：产品评审后的执行路线第一段。原路线 P8–P10（信任 / 收敛 / 验证）因 **P8 编号已被「工作台」占用**（`docs/P8-functional-design.md`）而顺延为 **P9（信任与可交付）/ P10（收敛与可验证）/ P11（验证与抉择，另文）**；本文为 P9。
-> 一句话：**不加任何新能力**。先堵「承诺与实现」的裂缝（shell 只读越界、授权只有两档、审批来源不可见）、补一张「今日一页」信任面、补 CI，然后发 `0.2.0`。
+> 一句话：**不加任何新能力**。先堵「承诺与实现」的裂缝（shell 只读越界、授权只有两档、审批来源不可见）、补一张「今日一页」信任面，然后发 `0.2.0`。（原「补 CI」一项已于 2026-12-28 冻结，不新增 `ci.yml`。）
 > 前置：`docs/P0-functional-design.md`（§4 路线、D5 / D9 工程纪律、提交规范）、`docs/P3-functional-design.md`（工具契约 / 四档 effect / `ShellClassifier` / `PathGate` / 审批卡 + 回执）、`docs/P4-functional-design.md`（唤醒 / 预算）、`docs/P6-functional-design.md`（成长）、`docs/P7-functional-design.md`（连接器 2.0 / `meta.access` / 评估）、`docs/P8-functional-design.md`（工作台）。
 > 设计取舍参考（不引入依赖）：产品评审结论「信任是唯一资产、一次事故归零」——**先可见地拒绝、再信任地放行**。
 
@@ -17,14 +17,14 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 2. **授权三档**：`普通 / 时间盒（30 分钟）/ 完全访问`。任何档位下**不可逆动作至少一次确认**；时间盒到期自动回落普通并留一条可查记录；醒着回合只读闸只对时间盒（有效期内）与完全访问放开。
 3. **「今日一页」信任面**：一张卡回答四个问题——今天她主动了几次、为什么、估花了多少、动了什么 / 回执在哪 / 可撤哪些——并带「暂停所有主动」「结束时间盒」「撤销待执行授权」；数据全来自账本投影，**不调模型**。
 4. **首启说清三件事**：数据会发往哪个模型服务、key 只存在本机钥匙串、账本只在本机可导出；并给出估算花费口径。
-5. **CI 补位**：push / PR 跑 Core 与 App 构建；只有 tag 才走 `release.yml` 发版。
+5. **CI 补位**：push / PR 跑 Core 与 App 构建；只有 tag 才走 `release.yml` 发版。（**2026-12-28 冻结**：免费账号 Actions 分钟数有限且 runner 常抢不到，改为继续本机 `./scripts/gate.sh` + tag 走 `release.yml`，不新增 `ci.yml`，见 §16。）
 6. **发 `0.2.0`**：`./scripts/gate.sh` → `GATE GREEN`；README / CHANGELOG / 本稿状态与 Q 回填；顺带完成 `P7.8` 遗留的文档与手测点验。
 
-**工期**：原估 8–12 人日偏乐观。按实况（shell 改造 + 新用例、三档授权 + 过期留痕、今日一页读模型 + UI、CI、收尾发版）估 **15–20 人日**；专注约 2–3 周、业余节拍 3–4 周。若时间不够，**P9.1 / P9.2 / P9.5 不可砍**，P9.4 文案与 P9.6 里的 P7.8 回填可压缩。
+**工期**：原估 8–12 人日偏乐观。按实况（shell 改造 + 新用例、三档授权 + 过期留痕、今日一页读模型 + UI、收尾发版）估 **15–20 人日**；专注约 2–3 周、业余节拍 3–4 周。若时间不够，**P9.1 / P9.2 不可砍**，P9.4 文案与 P9.6 里的 P7.8 回填可压缩；P9.5（CI）已冻结，不占工期。
 
 ## 2. 范围
 
-**做**：只读 shell 封洞 + 只读 `PathGate`；授权三档与不可逆确认；审批卡来源标记；「今日一页」信任面；首启隐私与费用说明；`ci.yml`；发版 `0.2.0`。
+**做**：只读 shell 封洞 + 只读 `PathGate`；授权三档与不可逆确认；审批卡来源标记；「今日一页」信任面；首启隐私与费用说明；发版 `0.2.0`。（原列的 `ci.yml` 已于 2026-12-28 冻结，见 §8 / §16。）
 
 **不做**：任何新连接器 / 新工具 / 新叙事页签；不动 `schema v4` / 15 类事件 / 账本格式；不做叙事层收敛与成本预算（P10）；不做连接器事件订阅恢复（P10.3）；不引入向量、同步、账号、Windows / iOS；不新增第三方依赖。
 
@@ -40,7 +40,7 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 | 审批卡 | `MangoZCore/Sources/MangoZCore/Tools/ApprovalCenter.swift` + 预览结构 / App 卡视图 | 卡加「来源含外部内容」标记位；`irreversible` 双确认不变 |
 | 信任页读模型 | 新增 `MangoZCore/Sources/MangoZCore/Lookback/TrustFeed.swift`（纯函数） | `TrustPage.build(events:approvals:usage:now:timeZone:)` |
 | App 状态 / UI | `mangoz/AppModel.swift`、`NarrativeLayerView.swift`（`todaySection` 顶部）、`SettingsLayerView.swift`（访问模式下拉）、`OnboardingView.swift`（隐私与费用页） | 信任卡；三档下拉 + 倒计时；首启说明 |
-| CI | `.github/workflows/ci.yml`（新增） | push / PR 跑门禁；tag 仍走既有 `release.yml` |
+| CI | ~~`.github/workflows/ci.yml`（新增）~~ | ⏸ 已冻结（2026-12-28）：不新增；日常门禁靠本机 `./scripts/gate.sh`，tag 仍走既有 `release.yml` |
 | 文档 | 本稿、`docs/P7-functional-design.md`（P7.8 回填）、`README.md`、`CHANGELOG.md` | 版本号 0.2.0、结论、手测 |
 
 ## 4. P9.1 只读 shell 封洞与只读 `PathGate`
@@ -144,11 +144,15 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - 费用口径同 P9.3；不在本版做预算拦截（P10.1）。
 - 审批卡 / 连接器授权处延续已有 `<untrusted>` 的可见翻译（「这段内容来自网页 / 邮件」，P9.2 卡上标记）。
 
-## 8. P9.5 CI
+## 8. P9.5 CI（⏸ 2026-12-28 冻结，不实施）
+
+原设计（保留备查，**不实施**）：
 
 - 新增 `.github/workflows/ci.yml`：`push`（main + 非 release 分支）与 `pull_request` 触发；`macos-15` runner、挑 Xcode、跑 `./scripts/gate.sh`（Core 单测 + App 构建 warnings=0），缓存 SwiftPM 依赖；总时长目标 ≤ 6 分钟。
 - `release.yml` 不变：仍只由 `v*` tag 触发（含复跑门禁 + 打包 + Release 正文）。
 - 不把 live 评测、任何联网模型调用放进 CI（P10.4 的 live 行为评测只在发版前人工跑）。
+
+**冻结原因**：GitHub 免费账号每月 Actions 分钟数有限，且 macOS runner 常出现抢不到（排队十几分钟仍 not acquired）的情况——每次 push / PR 都跑既烧分钟数又不稳定。日常门禁继续本机 `./scripts/gate.sh`（与本地同一套判定）；发版门禁继续由 `release.yml` 在 `v*` tag 上复跑。若将来账号配额或 runner 供给改善，再按上面原设计启用。
 
 ## 9. 事件 / 投影 / 兼容（schema 保持 v4）
 
@@ -164,8 +168,8 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 | P9.1 | shell 只读封洞（替换语法降级 / argv 直执行 / 只读 `PathGate` / 整串检查）+ 新用例 ≥ 18 | ✅ 2026-12-28（见 §16） |
 | P9.2 | 授权三档（时间盒 30 min + 到期回落留痕）+ 不可逆恒确认 + 审批卡来源标记 | ✅ 2026-12-28（见 §16） |
 | P9.3 | 「今日一页」读模型 `TrustPage` + 叙事层「今天」顶部卡片 + 三个动作 | ✅ 2026-12-28（见 §16） |
-| P9.4 | 首启隐私与费用说明 + 外部来源可见翻译 | ⬜ 待开工 |
-| P9.5 | `.github/workflows/ci.yml`（push / PR 门禁；tag 走 release） | ⬜ 待开工 |
+| P9.4 | 首启隐私与费用说明 + 外部来源可见翻译 | ✅ 2026-12-28（见 §16） |
+| P9.5 | `.github/workflows/ci.yml`（push / PR 门禁；tag 走 release） | ⏸ 已冻结（2026-12-28，见 §8 / §16） |
 | P9.6 | 收尾发 `0.2.0`：P7.8 手测清单点验、Q1–Q5 回填、README / CHANGELOG、tag `v0.2.0` | ⬜ 待开工 |
 
 ## 11. 手测清单（P9.6 由用户实机点验）
@@ -175,7 +179,7 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 3. 「今天 → 今日一页」：主动次数 / 原因 / 估算花费 / 动作与回执四项与账本对得上；点「暂停所有主动 2 小时」后不再主动开口；点未决审批的撤销可用；文案没有 seq / 账本术语；卡里没有假数（无数据=空态）。
 4. 从邮件 / 网页内容诱发的写操作，审批卡出现「来源含外部内容」提示；纯用户指令不出现。
 5. 首启能看到隐私与费用说明卡（数据去哪、key 在哪、账本可达、费用可查）。
-6. 新开 PR 能看到 CI 跑门禁；`v0.2.0` tag 仍触发既有 release。
+6. （P9.5 已冻结）日常每次改动后本机 `./scripts/gate.sh` → `GATE GREEN`；`v0.2.0` tag 仍触发既有 `release.yml`。
 7. 全程 `./scripts/gate.sh` → `GATE GREEN`；构建产物 `CFBundleShortVersionString = 0.2.0`。
 
 ## 12. 拍板问题（Q1–Q5，开工前定；建议值可默认采用）
@@ -197,7 +201,8 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 | 时间盒把「免确认」从一次动作放大成 30 分钟的全量写授权：可能覆盖不是本次任务的写入（后台主动 / 连接器事件 / 醒来回合），或未来改动把免卡路径复用到边界上 | 档位只放开「确认卡」，不放开预算 / 红线 / 硬边界 / 不可逆确认；§5.1 不变式写成 `ToolExecutor` 授权矩阵单测（三档 × effect × 预算）锁住，先红后绿 |
 | 不可逆恒确认惹恼完全访问老用户 | 拍板 Q2；文案写清「不可逆动作永远多问一次」；倒计时透明 |
 | 信任页变相成为第二个账本 / 内部工具外露 | 卡片只用人话四格 + 可撤动作；不出现 seq / 指标名；读模型纯函数无写路径 |
-| CI 跑太慢 / macOS runner 成本 | 仅 push main + PR；缓存 SwiftPM；不跑 live 评测、不跑 release 打包 |
+| CI 跑太慢 / macOS runner 成本 | **已冻结（2026-12-28）**：免费账号分钟数有限 + runner 常抢不到，不新增 `ci.yml`；日常本机 `gate.sh`，发版 `release.yml` 复跑门禁 |
+| 日常 push 无远端门禁兜底 | 接受（单人 / 业余节拍）：提交前本机 `./scripts/gate.sh` 为硬规矩；发版 tag 上 `release.yml` 会再跑一遍 |
 | 误伤 P7.8 手测结尾 | P9.6 把它们并入发版点验，不另起一轮 |
 
 ## 14. 明确不做
@@ -212,7 +217,7 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 
 - Core：`Tools/ShellTools.swift`、`Tools/ToolExecutor.swift`、`Runtime/AccessConfig.swift`、`Tools/ApprovalCenter.swift`（提示标记）、新增 `Lookback/TrustFeed.swift`、可能 `PathGate.swift`（只读判定入口）；测试：`ShellClassifyTests`、新 `ShellReadOnlyTests`、`AccessModeTests`、`ToolExecutor` 授权矩阵用例、新 `TrustFeedTests`。
 - App：`AppModel.swift`（三档状态 / 信任页数据）、`MView.swift`（模式下拉 + 倒计时）、`NarrativeLayerView.swift`（今日一页）、`OnboardingView.swift`（隐私说明）、审批卡视图来源小字。
-- 工程：`.github/workflows/ci.yml`、`CHANGELOG.md`、`README.md`（版本号位点与安装示例）、`docs/P7-functional-design.md`（P7.8 回填）、本稿。
+- 工程：`CHANGELOG.md`、`README.md`（版本号位点与安装示例）、`docs/P7-functional-design.md`（P7.8 回填）、本稿。（原列 `.github/workflows/ci.yml` 已冻结，不新增。）
 
 ## 16. 实现记录
 
@@ -255,3 +260,22 @@ P9 的出口是「裂缝合上、信任看得见、回归有守卫」：
 - **测试（新增 `TrustFeedTests`，6 例）**：`testProactiveCountAndReasonMapping`（5 条主动计数：brief / self_scheduled / heartbeat / connector_event / ask 来源映射，chat 与 weekly 不计、非今天不计数）、`testSpendEstimateRoundingAndMissingUsage`（M4 token 0.8064→0.81、生图 0.143→0.14、其它按次 1.0、合计 1.95；只有生图也非 nil；无 usage → nil 且空态）、`testSpendFollowsCurrentChatRoute`（切 DeepSeek-Flash 路由后估算 0.07）、`testActionsListOnlySideEffectResults`（只读 grep 不进；写 / 待批准连接器写 / 生图 / pointer pin 进；失败写不进；回执与审批 id 保留）、`testRevocableListOnlyPendingApprovalsTimeBoxAndConnectorWrites`（只列未到期未决审批，过期 / ask / 已批准不列；时间盒剩余 10 分钟；邮件写权限短句「代你发邮件」；到期与收回后为空态）、`testEmptyDataReturnsEmptyState`（空数据五项全空 + 确定性 + 脚注文案）。
 - `./scripts/gate.sh` → `GATE GREEN`（Core 1112 例通过 / 日志 1114 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
 - 已知边界：① 单价快照是估算常量（2026-12-28，USD 7.2 折算、输出按输入 4× 估），仅用于展示，实际以账单为准；P10.1 会复用同一 `ModelPricing` 扩用量读模型；② 所有 `assistant_message` 按当前 `chat` 路由单价估算（账本不记每条消息的模型 id）；③ 生图花费取账本 `meta.price_cny`，`UsageMeter` 其它按次记录经 `TrustUsage` 传入（当前为空）；④ 「暂停所有主动」只写 `proactive_paused_until`（`EvalPolicy.applying` 期间日上限 0），不清其他 policy 字段；不提供「恢复」按钮（到期自动恢复；红线降级仍在设置「评估」页签恢复）；⑤ 今日一页卡片固定在「今天」页签顶部（不随事流滚动），列表最多各显示 3 条；不影响既有事流与原始档案概览。
+
+### P9.4（2026-12-28）首启隐私与费用说明 + 外部来源可见翻译
+
+按 §7 与 Q5 落地（只写事实，不写营销；不占 onboarding 步骤、不写账本）：
+
+- **文案常量（`Growth/Onboarding.swift` 的 `OnboardingFlow`）**：新增 `privacyTitle = "数据与费用，先说清楚"` 与 `privacyPoints` 四条事实：① 数据会发往 MiniMax（以及配了 key 时可选 DeepSeek）模型服务用来生成回复；② API key 只存在本机钥匙串；③ 对话与账本只存本机 `~/.mangoz`，可随时导出带走；④ 后台主动会消耗自己的额度，费用可在「今天 → 今日一页」按估算查看。
+- **首启卡（`OnboardingView.openingContent`）**：开场气泡与按钮之间加紧凑 `privacyCard`（`surface` 底 + `line` 边框，标题 + 4 条圆点 + 脚注「费用口径：估算 · 以账单为准」，复用 `ModelPricing.estimateNote`）；只在首启开场页出现，编辑关系初始（`editing`）不显示；不改 `Step` / `OnboardingFlow.questions` / `OnboardingStore.isNeeded`，不写事件。
+- **外部来源可见翻译**：审批卡的「来源含外部内容（网页 / 邮件 / 连接器结果），请确认是否是你想要的」P9.2 已有（`MView.pendingApprovalCard`，`ApprovalPreview.external`）；本步补连接器授权处：`ConnectorSettingsView` 新增 `externalContentNote`「读回来的邮件 / 日程 / 网页内容属于外部内容：只当资料参考，不会当成你的指令。」同时放在连接确认弹窗（`connectTapped` 的 message 末尾）与页脚说明。
+- **测试**：`OnboardingTests` 新增 `testPrivacyAndCostNoticeCoversFourFacts`（标题 / 四条事实含 MiniMax+DeepSeek+生成回复、钥匙串、`~/.mangoz`+导出、额度+今日一页+估算；不含「免费」营销词）。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1113 例通过 / 日志 1115 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界：说明卡只在首启开场页（首次安装 / 账本尚无 onboarding 且无业务事件时）显示，已有老用户不重复弹；连接器授权处的翻译是静态说明（不随外部内容出现与否变化）；费用口径继续沿用 P9.3 的单价快照与估算边界（不涉及预算拦截，属 P10.1）。
+
+### P9.5（2026-12-28）CI —— ⏸ 已冻结，不实施
+
+- GitHub 免费账号每月 Actions runner 分钟数有限；且 macOS runner 经常抢不到（排队十几分钟仍 `not acquired by Runner`）。每次 push / PR 都跑 `gate.sh`（含 `xcodebuild` Debug 构建）既烧配额又不稳定，判断「不合适」，本轮冻结。
+- 落地为 0 代码改动：`.github/workflows/` 保持只有 `release.yml`（仍只在 `v*` tag + 手动 `workflow_dispatch` 触发）。日常门禁靠本机 `./scripts/gate.sh`；发版门禁由 `release.yml` 在 tag 上复跑。
+- 设计原案保留在 §8 备查；若将来配额 / runner 供给改善再启用。
+- 文档同步：§8 标注冻结与原因、§10 P9.5 改 ⏸、§11 手测项 6 改写、§13 风险表更新、§15 变更范围去掉 `ci.yml`。
+- `./scripts/gate.sh` 未重跑（本步零代码改动，仅文档）；上一次门禁结果见 P9.4（Core 1113 例通过 / 日志 1115 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。

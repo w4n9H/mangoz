@@ -337,6 +337,15 @@ public enum OnboardingFlow {
     public static let opening = "你好，我是 MangoZ。我是 AI，不是真人——我不会假装记得没记住的事。接下来我会问你几个问题，不想答就说跳过，以后都能改。"
     public static let connectorPlaceholder = "连接器（邮箱 / 日历）还没接入，先跳过；以后在设置里接"
 
+    /// P9.4：首启隐私与费用说明（紧凑卡，不占 onboarding 步骤；措辞只写事实，不写营销）。
+    public static let privacyTitle = "数据与费用，先说清楚"
+    public static let privacyPoints: [String] = [
+        "数据会发往 MiniMax（以及你配了 key 时可选 DeepSeek）模型服务，用来生成回复。",
+        "API key 只存在本机钥匙串。",
+        "对话与账本只存本机 ~/.mangoz，可随时导出带走。",
+        "后台主动会消耗你自己的额度，费用可在「今天 → 今日一页」按估算查看。",
+    ]
+
     public static let questions: [OnboardingQuestion] = [
         OnboardingQuestion(
             id: "name", title: "怎么称呼你？", hint: "叫你名字，还是随便一点",

@@ -56,6 +56,18 @@ final class OnboardingTests: XCTestCase {
         )
     }
 
+    func testPrivacyAndCostNoticeCoversFourFacts() {
+        XCTAssertEqual(OnboardingFlow.privacyTitle, "数据与费用，先说清楚")
+        let points = OnboardingFlow.privacyPoints
+        XCTAssertEqual(points.count, 4)
+        XCTAssertTrue(points[0].contains("MiniMax") && points[0].contains("DeepSeek") && points[0].contains("生成回复"))
+        XCTAssertTrue(points[1].contains("钥匙串"))
+        XCTAssertTrue(points[2].contains("~/.mangoz") && points[2].contains("导出"))
+        XCTAssertTrue(points[3].contains("额度") && points[3].contains("今日一页") && points[3].contains("估算"))
+        // 只写事实，不写营销 / 不承诺免费
+        XCTAssertFalse(points.joined().contains("免费"))
+    }
+
     func testSevenQuestionsCopyAndKinds() {
         let questions = OnboardingFlow.questions
         XCTAssertEqual(questions.count, 7)
