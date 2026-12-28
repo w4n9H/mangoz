@@ -68,11 +68,95 @@ public enum Timestamp {
     }
 
     /// 解析事件 / 过滤条件的 ISO8601 时间戳（带毫秒优先，退回不带毫秒）。
+    /// 常规固定格式走手写快路径（避免 `ISO8601DateFormatter` 每次 ~35 µs）；其余仍交系统解析兜底。
     public static func parse(_ ts: String) -> Date? {
+        var fast: Date?
+        ts.utf8.withContiguousStorageIfAvailable { buffer in
+            fast = parseFast(buffer)
+        }
+        if let fast { return fast }
         lock.lock()
         defer { lock.unlock() }
         if let date = isoFraction.date(from: ts) { return date }
         return isoPlain.date(from: ts)
+    }
+
+    /// 手写解析 `yyyy-MM-dd'T'HH:mm:ss[.SSS](Z|±HH:MM)`；格式 / 数值不合法返回 nil（交系统解析兜底）。
+    private static func parseFast(_ b: UnsafeBufferPointer<UInt8>) -> Date? {
+        func digit(_ i: Int) -> Int? {
+            guard i < b.count else { return nil }
+            let c = Int(b[i]) - 48
+            return (0...9).contains(c) ? c : nil
+        }
+        func number(_ i: Int, _ length: Int) -> Int? {
+            var value = 0
+            for offset in 0..<length {
+                guard let d = digit(i + offset) else { return nil }
+                value = value * 10 + d
+            }
+            return value
+        }
+        guard b.count >= 20, b[4] == 45, b[7] == 45, b[10] == 84, b[13] == 58, b[16] == 58 else {
+            return nil
+        }
+        guard let year = number(0, 4), let month = number(5, 2), let day = number(8, 2),
+              let hour = number(11, 2), let minute = number(14, 2), let second = number(17, 2)
+        else { return nil }
+        var index = 19
+        var fraction = 0.0
+        if b[index] == 46 {
+            index += 1
+            // 常规是 3 位毫秒；其它位数交系统解析（避免与 ISO8601DateFormatter 的舍入口径不一致）
+            guard index + 3 <= b.count,
+                  let fractionMS = number(index, 3) else { return nil }
+            index += 3
+            fraction = Double(fractionMS) / 1000.0
+        }
+        guard index < b.count else { return nil }
+        var offsetSeconds = 0
+        let suffix = b[index]
+        if suffix == 90 || suffix == 122 {
+            index += 1
+        } else if suffix == 43 || suffix == 45 {
+            guard b.count == index + 6, b[index + 3] == 58,
+                  let offsetHour = number(index + 1, 2),
+                  let offsetMinute = number(index + 4, 2),
+                  offsetHour <= 23, offsetMinute <= 59
+            else { return nil }
+            let sign = suffix == 43 ? 1 : -1
+            offsetSeconds = sign * (offsetHour * 3600 + offsetMinute * 60)
+            index += 6
+        } else {
+            return nil
+        }
+        guard index == b.count else { return nil }
+        guard month >= 1, month <= 12, day >= 1, day <= daysInMonth(year: year, month: month),
+              hour <= 23, minute <= 59, second <= 59
+        else { return nil }
+        let days = daysFromCivil(year: year, month: month, day: day)
+        let seconds = days * 86_400 + Int64(hour * 3600 + minute * 60 + second - offsetSeconds)
+        return Date(timeIntervalSince1970: Double(seconds) + fraction)
+    }
+
+    private static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        default:
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+            return leap ? 29 : 28
+        }
+    }
+
+    /// 公历日期 → 1970-01-01 起的整天数（Howard Hinnant 算法）。
+    private static func daysFromCivil(year: Int, month: Int, day: Int) -> Int64 {
+        let y = Int64(month <= 2 ? year - 1 : year)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let m = Int64(month)
+        let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + Int64(day) - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146_097 + doe - 719_468
     }
 
     /// 自定义模式格式化（走同一份缓存；读模型按 `MM-dd` 等模式显示时用）。

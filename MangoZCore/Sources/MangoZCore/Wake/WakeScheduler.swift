@@ -417,7 +417,7 @@ public actor WakeScheduler: WakeScheduling {
             let todayNight = Self.nightDate(dayOf: at, timeZone: timeZone)
             let afterNight = at >= todayNight
             let catchUpDue = afterNight || !NightlySchedule.dueDays(
-                now: at, events: (try? reader.readAll()) ?? [], timeZone: timeZone
+                now: at, projector: projector, timeZone: timeZone
             ).isEmpty
             if catchUpDue {
                 pending.append(.night(now: at))
@@ -447,11 +447,11 @@ public actor WakeScheduler: WakeScheduling {
     }
 
     private func updateReconcileSummary(now: Date) {
-        let events = (try? reader.readAll()) ?? []
-        let messages = (try? projector.messages()) ?? []
-        let stamps = messages.compactMap { Timestamp.parse($0.ts) }
-            + events.compactMap { Timestamp.parse($0.ts) }
-        guard let last = stamps.max() else {
+        let last = [
+            (try? projector.latestEventTimestamp()) ?? nil,
+            (try? projector.latestMessageTimestamp()) ?? nil,
+        ].compactMap { $0 }.max()
+        guard let last else {
             reconcileSummary = nil
             return
         }
@@ -817,12 +817,13 @@ public actor WakeScheduler: WakeScheduling {
         // 昨夜 growth 提案（昨日 23:30 之后）
         let dayStart = Self.calendar(timeZone).startOfDay(for: now)
         let nightStart = dayStart.addingTimeInterval(-1800)
-        for event in ((try? reader.readAll()) ?? []) where event.type == .growth {
-            guard GrowthPayload(json: event.payload).op == "propose",
+        for event in ((try? projector.events(from: nightStart, types: [.growth])) ?? []) {
+            let payload = GrowthPayload(json: event.payload)
+            guard payload.op == "propose",
                   let ts = Timestamp.parse(event.ts), ts >= nightStart, ts <= now
             else { continue }
             result.append(HeartbeatCandidate(
-                refSeq: event.seq, kind: "growth", summary: "昨夜提案：\(GrowthPayload(json: event.payload).tool)"
+                refSeq: event.seq, kind: "growth", summary: "昨夜提案：\(payload.tool)"
             ))
         }
         return result
@@ -1154,7 +1155,7 @@ public actor WakeScheduler: WakeScheduling {
                 refSeq: ref, summary: prefix + prospect.title, urgent: isUrgent
             ))
         }
-        for event in ((try? reader.readAll()) ?? []) where event.type == .growth {
+        for event in ((try? projector.events(from: quietStart, types: [.growth])) ?? []) {
             let payload = GrowthPayload(json: event.payload)
             guard payload.op == "propose",
                   let ts = Timestamp.parse(event.ts), ts >= quietStart, ts <= now
@@ -1361,35 +1362,26 @@ public actor WakeScheduler: WakeScheduling {
         guard cal.component(.weekday, from: now) == 2 else { return nil }
         guard capabilities.weeklyReview else { return nil }
         guard LookbackConfig.load(projector: projector).weekly else { return nil }
-        let events = (try? reader.readAll()) ?? []
         let weekStart = cal.startOfDay(for: now)
-        let alreadySent = events.contains { event in
-            guard event.type == .assistantMessage,
-                  AssistantMessagePayload(json: event.payload).kind == "weekly",
-                  let ts = Timestamp.parse(event.ts)
-            else { return false }
-            return ts >= weekStart
+        let sentThisWeek = (try? projector.events(from: weekStart, types: [.assistantMessage])) ?? []
+        let alreadySent = sentThisWeek.contains { event in
+            AssistantMessagePayload(json: event.payload).kind == "weekly"
         }
         guard !alreadySent else { return nil }
-        return WeeklyReport.compose(events: events, now: now, timeZone: timeZone)
+        guard let window = WeeklyReport.lastWeekWindow(now: now, timeZone: timeZone) else {
+            return nil
+        }
+        let weekEvents = ((try? projector.events(from: window.start, to: window.end)) ?? [])
+            .compactMap { $0.ledgerEvent() }
+        return WeeklyReport.compose(events: weekEvents, now: now, timeZone: timeZone)
     }
 
     /// 上周（本地 `[上周一 00:00, 本周一 00:00)`）账本 seq 集（门 3 允许集合）。
     private func weeklyAllowedSeqs(now: Date) -> Set<Int64> {
-        let cal = Self.calendar(timeZone)
-        let startOfToday = cal.startOfDay(for: now)
-        let weekday = cal.component(.weekday, from: now)
-        let daysSinceMonday = (weekday + 5) % 7
-        guard let thisMonday = cal.date(byAdding: .day, value: -daysSinceMonday, to: startOfToday),
-              let lastMonday = cal.date(byAdding: .day, value: -7, to: thisMonday)
-        else { return [] }
-        let events = (try? reader.readAll()) ?? []
-        var allowed = Set<Int64>()
-        for event in events {
-            guard let ts = Timestamp.parse(event.ts), ts >= lastMonday, ts < thisMonday else { continue }
-            allowed.insert(event.seq)
+        guard let window = WeeklyReport.lastWeekWindow(now: now, timeZone: timeZone) else {
+            return []
         }
-        return allowed
+        return Set((try? projector.eventSeqs(from: window.start, to: window.end)) ?? [])
     }
 
     /// 周一当天 08:00–23:00（含 23:00 格）；过点过期。
@@ -1538,13 +1530,7 @@ public actor WakeScheduler: WakeScheduling {
                 deletions = summary.deletions
             }
         }
-        let events = (try? reader.readAll()) ?? []
-        let evidenceSeq = events.last { event -> Bool in
-            guard event.type == .system else { return false }
-            let payload = SystemPayload(json: event.payload)
-            guard payload.op == "work", payload.key == "task" else { return false }
-            return payload.value?.string("task_id") == taskID
-        }?.seq ?? 0
+        let evidenceSeq = (try? projector.lastWorkTaskEventSeq(taskID: taskID)) ?? 0
 
         recentWorkerEvents[key] = now
         workerSeenKeys.insert(key)
@@ -1578,8 +1564,8 @@ public actor WakeScheduler: WakeScheduling {
         case .pass:
             break
         }
-        let events = (try? reader.readAll()) ?? []
-        let existing = Set(events.map(\.seq))
+        let pendingSeqs = pendingWorkerOrder.compactMap { pendingWorkerEvents[$0]?.evidenceSeq }
+        let existing = Set(((try? projector.events(seqs: pendingSeqs)) ?? [:]).keys)
         var deliverable: [PendingWorkerEvent] = []
         for key in pendingWorkerOrder {
             guard let item = pendingWorkerEvents[key] else { continue }
@@ -1632,7 +1618,10 @@ public actor WakeScheduler: WakeScheduling {
     private func budgetSnapshot(now: Date) async -> WakeBudgetSnapshot {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        let messages = (try? projector.messages()) ?? []
+        let dayStart = calendar.startOfDay(for: now)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
+            ?? dayStart.addingTimeInterval(86_400)
+        let messages = (try? projector.messages(from: dayStart, to: dayEnd)) ?? []
         var proactive = 0
         var brief = 0
         for message in messages where message.role == "assistant" {
@@ -1640,9 +1629,6 @@ public actor WakeScheduler: WakeScheduling {
                 || message.kind == "weekly" || message.kind == "work" else {
                 continue
             }
-            guard let ts = Timestamp.parse(message.ts),
-                  calendar.isDate(ts, inSameDayAs: now)
-            else { continue }
             proactive += 1
             if message.kind == "brief" { brief += 1 }
         }
@@ -1658,7 +1644,12 @@ public actor WakeScheduler: WakeScheduling {
     }
 
     private func lastChatAt() -> Date? {
-        let messages = (try? projector.messages()) ?? []
+        let tail = (try? projector.messagesTail(limit: 16)) ?? []
+        for message in tail.reversed()
+        where message.role == "user" || message.role == "assistant" {
+            if let ts = Timestamp.parse(message.ts) { return ts }
+        }
+        guard !tail.isEmpty, let messages = try? projector.messages() else { return nil }
         for message in messages.reversed()
         where message.role == "user" || message.role == "assistant" {
             if let ts = Timestamp.parse(message.ts) { return ts }
@@ -2639,23 +2630,21 @@ public actor WakeScheduler: WakeScheduling {
     }
 
     private func latestUserMessageSeq(turn: String?) -> Int64 {
-        let events = (try? reader.readAll()) ?? []
-        if let turn,
-           let match = events.last(where: { $0.type == .userMessage && $0.turn == turn }) {
+        if let turn, let match = try? projector.lastEvent(type: .userMessage, turn: turn) {
             return match.seq
         }
-        return events.last(where: { $0.type == .userMessage })?.seq ?? 0
+        return ((try? projector.lastEvent(type: .userMessage)) ?? nil)?.seq ?? 0
     }
 
     private func existingApprovedSchedule(
         approvalID: String?, approvalSeq: Int64?
     ) -> (wakeID: String, prospectiveID: String, dueAt: String, firesRemaining: Int, effectiveAfterSec: Int)? {
-        let events = (try? reader.readAll()) ?? []
-        for event in events.reversed() where event.type == .wake {
+        guard let approvalSeq else { return nil }
+        let events = (try? projector.events(type: .wake, originSeq: approvalSeq)) ?? []
+        for event in events.reversed() {
             let payload = WakePayload(json: event.payload)
             guard payload.op == "schedule", payload.approvedOverflow == true else { continue }
-            let matchesSequence = approvalSeq.map { event.originSeq == $0 } ?? false
-            guard matchesSequence else { continue }
+            guard event.originSeq == approvalSeq else { continue }
             let dueAt = payload.dueAt ?? ""
             let effectiveAfter = payload.baseInterval ?? Int(WakeLimits.defaultWakeInterval)
             let priorCount = ((try? projector.wakes()) ?? [])

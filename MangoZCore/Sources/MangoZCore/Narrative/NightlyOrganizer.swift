@@ -80,13 +80,7 @@ public actor NightlyOrganizer {
     /// 供 App 关屏 / 退出几天后回来一次补齐；返回逐日结果。
     public func runAllDue(now: Date? = nil) async -> [RunOutcome] {
         let instant = now ?? clock.now()
-        let events: [LedgerEvent]
-        do {
-            events = try reader.readAll()
-        } catch {
-            return []
-        }
-        let days = NightlySchedule.dueDays(now: instant, events: events, timeZone: timeZone)
+        let days = NightlySchedule.dueDays(now: instant, projector: projector, timeZone: timeZone)
         var outcomes: [RunOutcome] = []
         for day in days {
             outcomes.append(await run(day: day, force: false))
@@ -101,15 +95,13 @@ public actor NightlyOrganizer {
         defer { isRunning = false }
         activeRoute = ModelRoutes.load(projector: projector).nightly
 
-        let events: [LedgerEvent]
+        let nightlyOfDay: [ProjectedEvent]
         do {
-            events = try reader.readAll().sorted { $0.seq < $1.seq }
+            nightlyOfDay = try projector.events(type: .nightly).filter {
+                NightlyPayload(json: $0.payload).day == day
+            }
         } catch {
             return RunOutcome(day: day, status: .failed("\(error)"))
-        }
-
-        let nightlyOfDay = events.filter {
-            $0.type == .nightly && NightlyPayload(json: $0.payload).day == day
         }
         if nightlyOfDay.contains(where: { NightlyPayload(json: $0.payload).status == "ok" }) {
             return RunOutcome(day: day, status: .alreadyDone)
@@ -125,9 +117,12 @@ public actor NightlyOrganizer {
         calendar.timeZone = timeZone
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
             ?? dayStart.addingTimeInterval(86_400)
-        let dayEvents = events.filter { event in
-            guard let date = Timestamp.parse(event.ts) else { return false }
-            return date >= dayStart && date < dayEnd
+        let dayEvents: [LedgerEvent]
+        do {
+            dayEvents = try projector.events(from: dayStart, to: dayEnd)
+                .compactMap { $0.ledgerEvent() }
+        } catch {
+            return RunOutcome(day: day, status: .failed("\(error)"))
         }
         let business = dayEvents.filter { $0.type != .system && $0.type != .nightly }
 
@@ -208,10 +203,11 @@ public actor NightlyOrganizer {
             )
             if !existingProposals.isEmpty {
                 proposalsWritten = existingProposals.count
-            } else if !RevisionState.isFrozen(events: events), capabilities.nightlyProposals {
+            } else if !((try? RevisionState.isFrozen(projector: projector)) ?? false),
+                      capabilities.nightlyProposals {
                 let result = try await requestProposals(
                     business: business, episodes: episodes, daySeqSet: daySeqSet,
-                    events: events
+                    events: dayEvents
                 )
                 addUsage(result.usage, to: &usage)
                 let accepted = Array(result.proposals.prefix(Self.maxProposals))
@@ -520,13 +516,17 @@ public actor NightlyOrganizer {
 
     /// P6.4：`proposed` 且超过 7 天的提案补写 `growth(reject, reason:"expired", source:.system)`；幂等。
     private func sweepExpiredProposals(now: Date) async {
-        guard let events = try? reader.readAll(),
-              let proposals = try? projector.growthProposals() else { return }
+        guard let proposals = try? projector.growthProposals() else { return }
+        let seqs = proposals.filter { $0.status == "proposed" }.map(\.createdSeq)
         var createdEventTs: [Int64: Date] = [:]
-        for event in events where event.type == .growth {
-            let payload = GrowthPayload(json: event.payload)
-            guard payload.op == "propose", let ts = Timestamp.parse(event.ts) else { continue }
-            createdEventTs[event.seq] = ts
+        if !seqs.isEmpty, let subset = try? projector.events(seqs: seqs) {
+            for (seq, event) in subset {
+                guard event.type == EventType.growth.rawValue,
+                      GrowthPayload(json: event.payload).op == "propose",
+                      let ts = Timestamp.parse(event.ts)
+                else { continue }
+                createdEventTs[seq] = ts
+            }
         }
         let ids = RevisionSweep.expiredIDs(
             proposals: proposals, createdEventTs: createdEventTs, now: now

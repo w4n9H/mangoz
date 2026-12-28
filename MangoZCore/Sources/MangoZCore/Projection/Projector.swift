@@ -267,13 +267,34 @@ public struct ProjectedEvent: Equatable, Sendable {
     public let seq: Int64
     public let ts: String
     public let type: String
+    public let turn: String?
+    public let originSeq: Int64?
+    public let source: String?
     public let payload: JSONValue
 
-    public init(seq: Int64, ts: String, type: String, payload: JSONValue) {
+    public init(
+        seq: Int64, ts: String, type: String,
+        turn: String? = nil, originSeq: Int64? = nil, source: String? = nil,
+        payload: JSONValue
+    ) {
         self.seq = seq
         self.ts = ts
         self.type = type
+        self.turn = turn
+        self.originSeq = originSeq
+        self.source = source
         self.payload = payload
+    }
+
+    /// 转回账本事件（复用按 `[LedgerEvent]` 写的纯函数）；类型 / 来源不可识别返回 nil。
+    public func ledgerEvent() -> LedgerEvent? {
+        guard let type = EventType(rawValue: type),
+              let source = EventSource(rawValue: source ?? EventSource.system.rawValue)
+        else { return nil }
+        return LedgerEvent(
+            seq: seq, ts: ts, turn: turn, type: type, source: source,
+            originSeq: originSeq, payload: payload
+        )
     }
 }
 
@@ -302,6 +323,7 @@ public final class Projector: @unchecked Sendable {
         try Schema.migrate(box)
         lock.lock()
         defer { lock.unlock() }
+        try box.execute(Schema.jdIndexDDL)
         try box.run("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?);",
                     [.text(String(Schema.currentVersion))])
         try box.run("INSERT OR IGNORE INTO meta(key, value) VALUES('last_seq', '0');")
@@ -590,18 +612,31 @@ public final class Projector: @unchecked Sendable {
         return try box.rows("""
             SELECT id, tool, call_seq, status, preview, expires_at, requested_seq, decided_seq, receipt_id
             FROM approvals ORDER BY requested_seq ASC, id ASC;
-            """).compactMap { row in
-            guard let id = row[0].stringValue, let rawTool = row[1].stringValue,
-                  let callSeq = row[2].intValue, let status = row[3].stringValue,
-                  let previewText = row[4].stringValue, let expiresAt = row[5].stringValue,
-                  let requestedSeq = row[6].intValue else { return nil }
-            let preview = Self.decodePreview(previewText)
-            return ProjectedApproval(
-                id: id, tool: ToolNames.canonical(rawTool), callSeq: callSeq, status: status, preview: preview,
-                expiresAt: expiresAt, requestedSeq: requestedSeq,
-                decidedSeq: row[7].intValue, receiptID: row[8].stringValue
-            )
-        }
+            """).compactMap(Self.parseApprovalRow)
+    }
+
+    /// 单张审批 / 问询卡（按 id；找不到 nil）。
+    public func approval(id: String) throws -> ProjectedApproval? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let row = try box.rows("""
+            SELECT id, tool, call_seq, status, preview, expires_at, requested_seq, decided_seq, receipt_id
+            FROM approvals WHERE id = ?;
+            """, [.text(id)]).first else { return nil }
+        return Self.parseApprovalRow(row)
+    }
+
+    private static func parseApprovalRow(_ row: [SQLValue]) -> ProjectedApproval? {
+        guard let id = row[0].stringValue, let rawTool = row[1].stringValue,
+              let callSeq = row[2].intValue, let status = row[3].stringValue,
+              let previewText = row[4].stringValue, let expiresAt = row[5].stringValue,
+              let requestedSeq = row[6].intValue else { return nil }
+        let preview = Self.decodePreview(previewText)
+        return ProjectedApproval(
+            id: id, tool: ToolNames.canonical(rawTool), callSeq: callSeq, status: status, preview: preview,
+            expiresAt: expiresAt, requestedSeq: requestedSeq,
+            decidedSeq: row[7].intValue, receiptID: row[8].stringValue
+        )
     }
 
     /// 指针表（按创建顺序）。
@@ -861,21 +896,31 @@ public final class Projector: @unchecked Sendable {
         )
     }
 
+    private static let eventColumns = "seq, ts, type, turn, origin_seq, source, payload"
+
+    private static func parseEventRow(_ row: [SQLValue], decoder: JSONDecoder) -> ProjectedEvent? {
+        guard let seq = row[0].intValue, let ts = row[1].stringValue,
+              let type = row[2].stringValue
+        else { return nil }
+        let payloadText = row[6].stringValue ?? ""
+        let payload = (try? decoder.decode(JSONValue.self, from: Data(payloadText.utf8))) ?? .null
+        return ProjectedEvent(
+            seq: seq, ts: ts, type: type, turn: row[3].stringValue,
+            originSeq: row[4].intValue, source: row[5].stringValue, payload: payload
+        )
+    }
+
     /// 事件表只读行（按 seq 升序；P5 卡片拿回执时间 / 放弃备注，不重读账本）。
     public func events() throws -> [ProjectedEvent] {
         lock.lock()
         defer { lock.unlock() }
-        return try box.rows("SELECT seq, ts, type, payload FROM events ORDER BY seq ASC;").compactMap { row in
-            guard let seq = row[0].intValue, let ts = row[1].stringValue,
-                  let type = row[2].stringValue
-            else { return nil }
-            let payloadText = row[3].stringValue ?? ""
-            let payload = (try? JSONDecoder().decode(JSONValue.self, from: Data(payloadText.utf8))) ?? .null
-            return ProjectedEvent(seq: seq, ts: ts, type: type, payload: payload)
-        }
+        let decoder = JSONDecoder()
+        return try box.rows(
+            "SELECT \(Self.eventColumns) FROM events ORDER BY seq ASC;"
+        ).compactMap { Self.parseEventRow($0, decoder: decoder) }
     }
 
-    /// 按 seq 集合取投影事件（承诺墙等只读少量事件时用，避免整表 JSON 解码）。
+    /// 按 seq 集合取投影事件（只读所需行，避免整表 JSON 解码）。
     public func events(seqs: [Int64]) throws -> [Int64: ProjectedEvent] {
         let unique = Array(Set(seqs))
         guard !unique.isEmpty else { return [:] }
@@ -884,19 +929,234 @@ public final class Projector: @unchecked Sendable {
         let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
         let bindings: [SQLValue] = unique.map { .int($0) }
         var out: [Int64: ProjectedEvent] = [:]
+        let decoder = JSONDecoder()
         let rows = try box.rows(
-            "SELECT seq, ts, type, payload FROM events WHERE seq IN (\(placeholders));",
+            "SELECT \(Self.eventColumns) FROM events WHERE seq IN (\(placeholders));",
             bindings
         )
         for row in rows {
-            guard let seq = row[0].intValue, let ts = row[1].stringValue,
-                  let type = row[2].stringValue
-            else { continue }
-            let payloadText = row[3].stringValue ?? ""
-            let payload = (try? JSONDecoder().decode(JSONValue.self, from: Data(payloadText.utf8))) ?? .null
-            out[seq] = ProjectedEvent(seq: seq, ts: ts, type: type, payload: payload)
+            if let event = Self.parseEventRow(row, decoder: decoder) {
+                out[event.seq] = event
+            }
         }
         return out
+    }
+
+    // MARK: - 事件表按类型 / 时间窗查询（P10.5 增量读）
+
+    /// 按类型取事件（`seq > since`，可选 `limit`，按 seq 升序）；不扫整表解码。
+    public func events(type: EventType, since seq: Int64 = 0, limit: Int? = nil) throws -> [ProjectedEvent] {
+        try events(types: [type], since: seq, limit: limit)
+    }
+
+    /// 多类型版本（`type IN (...)`；`seq > since`，按 seq 升序）。
+    public func events(
+        types: [EventType], since seq: Int64 = 0, limit: Int? = nil
+    ) throws -> [ProjectedEvent] {
+        guard !types.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        var sql = "SELECT \(Self.eventColumns) FROM events WHERE seq > ?"
+        var binds: [SQLValue] = [.int(seq)]
+        if types.count == 1 {
+            sql += " AND type = ?"
+            binds.append(.text(types[0].rawValue))
+        } else {
+            sql += " AND type IN (\(Array(repeating: "?", count: types.count).joined(separator: ",")))"
+            binds.append(contentsOf: types.map { .text($0.rawValue) })
+        }
+        sql += " ORDER BY seq ASC"
+        if let limit {
+            sql += " LIMIT ?"
+            binds.append(.int(Int64(max(0, limit))))
+        }
+        sql += ";"
+        let decoder = JSONDecoder()
+        return try box.rows(sql, binds).compactMap { Self.parseEventRow($0, decoder: decoder) }
+    }
+
+    /// 某类型里 `origin_seq` 匹配的事件（按 seq 升序；审批回放的唤醒 schedule 等）。
+    public func events(type: EventType, originSeq: Int64) throws -> [ProjectedEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        let decoder = JSONDecoder()
+        return try box.rows(
+            "SELECT \(Self.eventColumns) FROM events WHERE type = ? AND origin_seq = ? ORDER BY seq ASC;",
+            [.text(type.rawValue), .int(originSeq)]
+        ).compactMap { Self.parseEventRow($0, decoder: decoder) }
+    }
+
+    /// 某类型最新一条（seq 倒序 LIMIT 1；可加 `turn` / `originSeq` 等值过滤）。
+    public func lastEvent(
+        type: EventType, turn: String? = nil, originSeq: Int64? = nil
+    ) throws -> ProjectedEvent? {
+        lock.lock()
+        defer { lock.unlock() }
+        var sql = "SELECT \(Self.eventColumns) FROM events WHERE type = ?"
+        var binds: [SQLValue] = [.text(type.rawValue)]
+        if let turn {
+            sql += " AND turn = ?"
+            binds.append(.text(turn))
+        }
+        if let originSeq {
+            sql += " AND origin_seq = ?"
+            binds.append(.int(originSeq))
+        }
+        sql += " ORDER BY seq DESC LIMIT 1;"
+        guard let row = try box.rows(sql, binds).first else { return nil }
+        return Self.parseEventRow(row, decoder: JSONDecoder())
+    }
+
+    /// 某类型里最新一条满足 `predicate` 的事件（按 seq 倒序分块扫，命中即停）。
+    public func lastEvent(
+        type: EventType, where predicate: (ProjectedEvent) -> Bool
+    ) throws -> ProjectedEvent? {
+        lock.lock()
+        defer { lock.unlock() }
+        let decoder = JSONDecoder()
+        var before = Int64.max
+        let chunk = 256
+        while true {
+            let rows = try box.rows(
+                "SELECT \(Self.eventColumns) FROM events WHERE type = ? AND seq < ? ORDER BY seq DESC LIMIT ?;",
+                [.text(type.rawValue), .int(before), .int(Int64(chunk))]
+            )
+            guard !rows.isEmpty else { return nil }
+            for row in rows {
+                guard let event = Self.parseEventRow(row, decoder: decoder) else { continue }
+                if predicate(event) { return event }
+            }
+            guard let lastSeq = rows.last?[0].intValue else { return nil }
+            before = lastSeq
+            if rows.count < chunk { return nil }
+        }
+    }
+
+    /// 时间窗 `[start, end)` 的 SQL 范围预筛边界（前后各放宽 1 秒，防解析舍入；精确语义仍用 `Timestamp.parse` 过滤）。
+    private func windowPrefilter(lower: Date, upper: Date?) -> (low: String, high: String?) {
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let low = Timestamp.string(from: lower.addingTimeInterval(-1), timeZone: utc)
+        let high = upper.map { Timestamp.string(from: $0.addingTimeInterval(1), timeZone: utc) }
+        return (low, high)
+    }
+
+    /// 时间窗口 `[start, end)` 内的投影事件（按 seq 升序，精确按 `Timestamp.parse` 过滤）。
+    /// SQL 走 `julianday(ts)` 表达式索引范围预筛，与 seq 顺序 / 时钟回拨无关。
+    public func events(
+        from start: Date, to end: Date? = nil,
+        types: [EventType]? = nil, excludingTypes: Set<EventType> = []
+    ) throws -> [ProjectedEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        let bounds = windowPrefilter(lower: start, upper: end)
+        var sql = "SELECT \(Self.eventColumns) FROM events WHERE julianday(ts) >= julianday(?)"
+        var binds: [SQLValue] = [.text(bounds.low)]
+        if let high = bounds.high {
+            sql += " AND julianday(ts) < julianday(?)"
+            binds.append(.text(high))
+        }
+        if let types {
+            guard !types.isEmpty else { return [] }
+            if types.count == 1 {
+                sql += " AND type = ?"
+                binds.append(.text(types[0].rawValue))
+            } else {
+                sql += " AND type IN (\(Array(repeating: "?", count: types.count).joined(separator: ",")))"
+                binds.append(contentsOf: types.map { .text($0.rawValue) })
+            }
+        }
+        if !excludingTypes.isEmpty {
+            let excluded = excludingTypes.map(\.rawValue).sorted()
+            sql += " AND type NOT IN (\(Array(repeating: "?", count: excluded.count).joined(separator: ",")))"
+            binds.append(contentsOf: excluded.map { .text($0) })
+        }
+        sql += " ORDER BY seq ASC;"
+        let rows = try box.rows(sql, binds)
+        let decoder = JSONDecoder()
+        var out: [ProjectedEvent] = []
+        for row in rows {
+            guard let ts = row[1].stringValue, let date = Timestamp.parse(ts), date >= start,
+                  end.map({ date < $0 }) ?? true
+            else { continue }
+            if let event = Self.parseEventRow(row, decoder: decoder) {
+                out.append(event)
+            }
+        }
+        return out
+    }
+
+    /// 时间窗口 `[start, end)` 内的事件 seq（只读 seq / ts / type，不解 payload）。
+    public func eventSeqs(
+        from start: Date, to end: Date? = nil, excludingTypes: Set<EventType> = []
+    ) throws -> [Int64] {
+        lock.lock()
+        defer { lock.unlock() }
+        let bounds = windowPrefilter(lower: start, upper: end)
+        var sql = "SELECT seq, ts, type FROM events WHERE julianday(ts) >= julianday(?)"
+        var binds: [SQLValue] = [.text(bounds.low)]
+        if let high = bounds.high {
+            sql += " AND julianday(ts) < julianday(?)"
+            binds.append(.text(high))
+        }
+        if !excludingTypes.isEmpty {
+            let excluded = excludingTypes.map(\.rawValue).sorted()
+            sql += " AND type NOT IN (\(Array(repeating: "?", count: excluded.count).joined(separator: ",")))"
+            binds.append(contentsOf: excluded.map { .text($0) })
+        }
+        sql += " ORDER BY seq ASC;"
+        let rows = try box.rows(sql, binds)
+        var out: [Int64] = []
+        for row in rows {
+            guard let seq = row[0].intValue, let ts = row[1].stringValue,
+                  let date = Timestamp.parse(ts), date >= start,
+                  end.map({ date < $0 }) ?? true
+            else { continue }
+            out.append(seq)
+        }
+        return out
+    }
+
+    /// 逐时间窗判断「是否存在（排除给定类型的）事件」；一次 SQL 扫描，C 层 `julianday` 按绝对时刻比较。
+    /// 先按所有窗口的并集范围走 `julianday(ts)` 索引预筛，再逐窗算存在性（与 seq 顺序 / 时钟回拨无关）。
+    public func windowsContainEvents(
+        _ windows: [DateInterval], excludingTypes: Set<EventType> = []
+    ) throws -> [Bool] {
+        guard !windows.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        let earliest = windows.map(\.start).min() ?? Date.distantPast
+        let latest = windows.map(\.end).max() ?? earliest
+        let bounds = windowPrefilter(lower: earliest, upper: latest)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        var binds: [SQLValue] = []
+        var boundColumns: [String] = []
+        for (index, window) in windows.enumerated() {
+            binds.append(.text(Timestamp.string(from: window.start, timeZone: utc)))
+            binds.append(.text(Timestamp.string(from: window.end, timeZone: utc)))
+            boundColumns.append("julianday(?) AS b\(index)")
+            boundColumns.append("julianday(?) AS e\(index)")
+        }
+        let boundsCTE = "b AS MATERIALIZED (SELECT \(boundColumns.joined(separator: ", ")))"
+        var eventsFilter = "WHERE julianday(ts) >= julianday(?) AND julianday(ts) < julianday(?)"
+        binds.append(.text(bounds.low))
+        binds.append(.text(bounds.high ?? bounds.low))
+        if !excludingTypes.isEmpty {
+            let types = excludingTypes.map(\.rawValue).sorted()
+            eventsFilter += " AND type NOT IN (\(Array(repeating: "?", count: types.count).joined(separator: ",")))"
+            binds.append(contentsOf: types.map { .text($0) })
+        }
+        let eventsCTE = "x AS MATERIALIZED (SELECT julianday(ts) AS j FROM events \(eventsFilter))"
+        let selects = windows.indices.map { index in
+            "MAX(CASE WHEN j >= b\(index) AND j < e\(index) THEN 1 ELSE 0 END)"
+        }
+        let sql = """
+            WITH \(boundsCTE), \(eventsCTE)
+            SELECT \(selects.joined(separator: ", ")) FROM x, b;
+            """
+        guard let row = try box.rows(sql, binds).first else { return Array(repeating: false, count: windows.count) }
+        return windows.indices.map { index in
+            index < row.count && (row[index].intValue ?? 0) != 0
+        }
     }
 
     /// `messages` 全量，按 seq 升序（界面 / 上下文组装只读它，不读账本原文）。
@@ -904,6 +1164,30 @@ public final class Projector: @unchecked Sendable {
         try queryMessages(
             "SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages ORDER BY seq;", []
         )
+    }
+
+    /// 时间窗口 `[start, end)` 内的消息（按 seq 升序；走 messages(julianday(ts)) 索引预筛，不扫全表）。
+    public func messages(from start: Date, to end: Date? = nil) throws -> [ProjectedMessage] {
+        lock.lock()
+        defer { lock.unlock() }
+        let bounds = windowPrefilter(lower: start, upper: end)
+        var sql = "SELECT seq, turn, role, kind, text, ts, ctx_hash, blob FROM messages WHERE julianday(ts) >= julianday(?)"
+        var binds: [SQLValue] = [.text(bounds.low)]
+        if let high = bounds.high {
+            sql += " AND julianday(ts) < julianday(?)"
+            binds.append(.text(high))
+        }
+        sql += " ORDER BY seq;"
+        let rows = try box.rows(sql, binds)
+        var out: [ProjectedMessage] = []
+        for row in rows {
+            guard let message = Self.parseMessageRow(row) else { continue }
+            guard let date = Timestamp.parse(message.ts), date >= start,
+                  end.map({ date < $0 }) ?? true
+            else { continue }
+            out.append(message)
+        }
+        return out
     }
 
     /// 增量取消息：`seq > 给定值`（按 seq 升序）。界面刷新只拉新落的消息，不重读全表。
@@ -1519,6 +1803,66 @@ public final class Projector: @unchecked Sendable {
             ctxHash.map { .text($0) } ?? .null,
             blobText,
         ])
+    }
+
+    // MARK: - 轻量标量查询（P10.5 热路径）
+
+    /// 最新一条事件的时间（取最大解析时刻；只读 ts 列，不解 payload）。
+    public func latestEventTimestamp() throws -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let ts = try box.scalar(
+            "SELECT ts FROM events WHERE julianday(ts) IS NOT NULL ORDER BY julianday(ts) DESC LIMIT 1;"
+        ).stringValue else { return nil }
+        return Timestamp.parse(ts)
+    }
+
+    /// 最新一条消息的时间（同上；只读 ts 列）。
+    public func latestMessageTimestamp() throws -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let ts = try box.scalar(
+            "SELECT ts FROM messages WHERE julianday(ts) IS NOT NULL ORDER BY julianday(ts) DESC LIMIT 1;"
+        ).stringValue else { return nil }
+        return Timestamp.parse(ts)
+    }
+
+    /// 最近一条 `growth(freeze|unfreeze)` 的 op（没有返回 nil）。
+    public func lastGrowthFreezeOp() throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.scalar("""
+            SELECT json_extract(payload, '$.op') FROM events
+            WHERE type = 'growth' AND json_extract(payload, '$.op') IN ('freeze', 'unfreeze')
+            ORDER BY seq DESC LIMIT 1;
+            """).stringValue
+    }
+
+    /// 某任务的最后一条 `system(op:"work", key:"task")` 事件 seq（找不到 nil）。
+    public func lastWorkTaskEventSeq(taskID: String) throws -> Int64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.scalar("""
+            SELECT seq FROM events
+            WHERE type = 'system'
+              AND json_extract(payload, '$.op') = 'work'
+              AND json_extract(payload, '$.key') = 'task'
+              AND json_extract(payload, '$.value.task_id') = ?
+            ORDER BY seq DESC LIMIT 1;
+            """, [.text(taskID)]).intValue
+    }
+
+    /// 某张审批卡是否已有「非 pending」的 `tool_result`（`seq > since` 之后找；有 = 已执行 / 已取消）。
+    public func hasToolResult(approvalID: String, after seq: Int64) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.scalar("""
+            SELECT 1 FROM events
+            WHERE type = 'tool_result' AND seq > ?
+              AND json_extract(payload, '$.approval') = ?
+              AND json_extract(payload, '$.status') NOT IN ('pending_approval', 'pending_answer')
+            LIMIT 1;
+            """, [.int(seq), .text(approvalID)]).intValue != nil
     }
 
     // MARK: - 锁内访问（召回读 / 写共用同一连接与锁）

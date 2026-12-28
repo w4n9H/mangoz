@@ -32,8 +32,27 @@ public struct LedgerReader: Sendable {
     }
 
     /// 追平投影用：`seq > 给定值` 的事件（按 seq 升序）。
+    /// 只从「末条合法 seq > 给定值」的首个卷开始读，早于它的卷整卷跳过（不读全本）。
     public func read(after seq: Int64) throws -> [LedgerEvent] {
-        try readAll().filter { $0.seq > seq }
+        let volumes = log.volumeIndexes()
+        guard !volumes.isEmpty else { return [] }
+        var startIndex: Int?
+        for (offset, index) in volumes.enumerated() {
+            if let tail = try lastSeqInVolume(index, tailBytes: 64 * 1024), tail > seq {
+                startIndex = offset
+                break
+            }
+        }
+        guard let startIndex else { return [] }
+        var events: [LedgerEvent] = []
+        for index in volumes[startIndex...] {
+            for line in try log.readVolume(index) {
+                if let event = try? LedgerCodec.decodeLine(line), event.seq > seq {
+                    events.append(event)
+                }
+            }
+        }
+        return events
     }
 
     /// 增量读游标（只追加账本的读进度）。
@@ -63,7 +82,27 @@ public struct LedgerReader: Sendable {
         return events
     }
 
+    /// 只读末卷尾部取最大 seq（账本只追加：末条合法行即最大 seq）。
+    /// 末卷尾窗口没有合法行时退到整卷，再退到前一卷；空账返回 nil。
+    public func lastSeqFromTail(maxBytes: Int = 256 * 1024) throws -> Int64? {
+        for index in log.volumeIndexes().reversed() {
+            if let seq = try lastSeqInVolume(index, tailBytes: maxBytes) { return seq }
+        }
+        return nil
+    }
+
+    /// 空账 / 坏尾 / 多卷边界均兼容：先读卷尾窗口，找不到合法行再读整卷。
+    private func lastSeqInVolume(_ index: Int, tailBytes: Int) throws -> Int64? {
+        for line in try log.readVolumeTail(index, maxBytes: tailBytes).reversed() {
+            if let event = try? LedgerCodec.decodeLine(line) { return event.seq }
+        }
+        for line in try log.readVolume(index).reversed() {
+            if let event = try? LedgerCodec.decodeLine(line) { return event.seq }
+        }
+        return nil
+    }
+
     public func lastSeq() throws -> Int64? {
-        try readAll().map(\.seq).max()
+        try lastSeqFromTail()
     }
 }

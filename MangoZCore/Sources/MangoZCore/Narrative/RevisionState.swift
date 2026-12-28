@@ -10,4 +10,9 @@ public enum RevisionState {
         }
         return false
     }
+
+    /// 投影直查（P10.5）：只看最后一条 `growth(freeze|unfreeze)`，不读全量事件。
+    public static func isFrozen(projector: Projector) throws -> Bool {
+        try projector.lastGrowthFreezeOp() == "freeze"
+    }
 }

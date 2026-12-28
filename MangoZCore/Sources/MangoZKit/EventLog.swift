@@ -140,27 +140,77 @@ public struct EventLog: Sendable {
         var out: [Data] = []
         for index in volumes where index >= cursor.volume {
             let url = volumeURL(index)
-            guard let data = try? Data(contentsOf: url) else { continue }
-            if index == cursor.volume, cursor.offset > Int64(data.count) {
-                // 游标比文件还大（该卷被截短 / 重建）：从该卷头重读，交给上层按 seq 去重
-                cursor.offset = 0
-            }
-            let start = index == cursor.volume ? Int(cursor.offset) : 0
-            guard start < data.count else {
-                cursor = ReadCursor(volume: index, offset: Int64(data.count))
+            guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
+            let size: Int64
+            do {
+                size = Int64(try handle.seekToEnd())
+            } catch {
+                try? handle.close()
                 continue
             }
-            guard let lastNewline = data[start...].lastIndex(of: 0x0A) else {
+            var start: Int64 = index == cursor.volume ? cursor.offset : 0
+            if index == cursor.volume, start > size {
+                // 该卷被截短 / 重建：从该卷头重读，交给上层按 seq 去重
+                start = 0
+            }
+            guard start < size else {
+                try? handle.close()
+                cursor = ReadCursor(volume: index, offset: size)
+                continue
+            }
+            do {
+                try handle.seek(toOffset: UInt64(start))
+            } catch {
+                try? handle.close()
+                continue
+            }
+            let data = (try? handle.readToEnd()) ?? Data()
+            try? handle.close()
+            guard !data.isEmpty else {
+                cursor = ReadCursor(volume: index, offset: start)
+                continue
+            }
+            guard let lastNewline = data.lastIndex(of: 0x0A) else {
                 // 只有未收尾残行：停在这里，等下次追加出 \n 再读
-                cursor = ReadCursor(volume: index, offset: Int64(start))
+                cursor = ReadCursor(volume: index, offset: start)
                 continue
             }
-            for line in data[start...lastNewline].split(separator: 0x0A, omittingEmptySubsequences: true) {
+            for line in data[...lastNewline].split(separator: 0x0A, omittingEmptySubsequences: true) {
                 out.append(Data(line))
             }
-            cursor = ReadCursor(volume: index, offset: Int64(lastNewline) + 1)
+            cursor = ReadCursor(volume: index, offset: start + Int64(lastNewline) + 1)
         }
         return out
+    }
+
+    /// 只读一卷末尾最多 `maxBytes` 字节内的行（按原顺序；文件不足窗口时为整卷）。
+    /// 窗口起点落在行中间时丢掉那半行（起点恰在行首则保留整行）；末尾未收尾的行照常返回（由上层判坏）。
+    public func readVolumeTail(_ index: Int, maxBytes: Int = 256 * 1024) throws -> [Data] {
+        let url = volumeURL(index)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let size = Int64(try handle.seekToEnd())
+        guard size > 0 else { return [] }
+        let window = Int64(max(1, maxBytes))
+        let start = size > window ? size - window : 0
+        // start > 0 时多读前一个字节，用来判断窗口起点是否正好在行首（前一字节是 \n）
+        let readStart = start > 0 ? start - 1 : 0
+        try handle.seek(toOffset: UInt64(readStart))
+        guard let raw = try handle.readToEnd(), !raw.isEmpty else { return [] }
+        var slice = raw[...]
+        if start > 0 {
+            if slice.first == 0x0A {
+                // 窗口起点就是行首：去掉多读的那个换行，保留整段
+                slice = slice.dropFirst()
+            } else {
+                // 丢掉窗口起点被截断的半行
+                guard let newline = slice.firstIndex(of: 0x0A),
+                      slice.index(after: newline) < slice.endIndex
+                else { return [] }
+                slice = slice[slice.index(after: newline)...]
+            }
+        }
+        return slice.split(separator: 0x0A, omittingEmptySubsequences: true).map { Data($0) }
     }
 
     /// 按卷序拼出全部原始行。

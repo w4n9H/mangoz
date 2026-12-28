@@ -42,12 +42,10 @@ public struct WeeklyReport: Equatable, Sendable {
         self.text = text
     }
 
-    /// 生成上周周记；空周（上周无业务事件）返回 nil。
-    public static func compose(
-        events: [LedgerEvent],
-        now: Date,
-        timeZone: TimeZone = .current
-    ) -> WeeklyReport? {
+    /// 上周窗口 `[上周一 00:00, 本周一 00:00)`（本地日历；周一为一周起点）。
+    public static func lastWeekWindow(
+        now: Date, timeZone: TimeZone = .current
+    ) -> (start: Date, end: Date)? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let startOfToday = calendar.startOfDay(for: now)
@@ -56,6 +54,18 @@ public struct WeeklyReport: Equatable, Sendable {
         guard let thisMonday = calendar.date(byAdding: .day, value: -daysSinceMonday, to: startOfToday),
               let lastMonday = calendar.date(byAdding: .day, value: -7, to: thisMonday)
         else { return nil }
+        return (lastMonday, thisMonday)
+    }
+
+    /// 生成上周周记；空周（上周无业务事件）返回 nil。
+    public static func compose(
+        events: [LedgerEvent],
+        now: Date,
+        timeZone: TimeZone = .current
+    ) -> WeeklyReport? {
+        guard let window = lastWeekWindow(now: now, timeZone: timeZone) else { return nil }
+        let lastMonday = window.start
+        let thisMonday = window.end
 
         let inWeek = events
             .filter { event in

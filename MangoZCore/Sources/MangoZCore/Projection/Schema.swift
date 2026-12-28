@@ -107,6 +107,12 @@ public enum Schema {
     CREATE INDEX idx_wakes_due ON wakes(status, due_at);
     """
 
+    /// P10.5 热路径加速索引（按 `julianday(ts)` 范围扫；派生索引，不占 schema 版本，打开时幂等补建）。
+    public static let jdIndexDDL = """
+    CREATE INDEX IF NOT EXISTS idx_events_jd ON events(julianday(ts));
+    CREATE INDEX IF NOT EXISTS idx_messages_jd ON messages(julianday(ts));
+    """
+
     /// 按 `PRAGMA user_version` 迁移；只升级不降级（库比代码新 → 报错，不猜）。
     static func migrate(_ box: SQLiteBox) throws {
         let version = Int32(try box.scalar("PRAGMA user_version;").intValue ?? 0)

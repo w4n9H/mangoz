@@ -1796,7 +1796,7 @@ final class AppModel: ObservableObject {
             revisionBoard = RevisionBoard.build(
                 proposals: (try? session.projector.growthProposals()) ?? [],
                 approvals: approvals,
-                events: feedEvents,
+                projector: session.projector,
                 now: clock?.now() ?? Date(),
                 timeZone: .current
             )
@@ -2177,7 +2177,7 @@ final class AppModel: ObservableObject {
         revisionBoard = RevisionBoard.build(
             proposals: (try? session.projector.growthProposals()) ?? [],
             approvals: (try? session.projector.approvals()) ?? [],
-            events: events,
+            projector: session.projector,
             now: now,
             timeZone: .current
         )

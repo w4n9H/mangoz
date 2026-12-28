@@ -129,8 +129,70 @@ public struct RevisionBoard: Equatable, Sendable {
         timeZone: TimeZone = .current
     ) -> RevisionBoard {
         var eventBySeq: [Int64: LedgerEvent] = [:]
+        eventBySeq.reserveCapacity(events.count)
         for event in events { eventBySeq[event.seq] = event }
+        return buildCore(
+            proposals: proposals,
+            approvals: approvals,
+            createdEvent: { eventBySeq[$0] },
+            decidedEvent: { proposal in
+                guard let decidedSeq = proposal.decidedSeq else { return nil }
+                if let match = events.first(where: {
+                    $0.seq == decidedSeq && $0.type == .growth
+                        && GrowthPayload(json: $0.payload).proposalID == proposal.id
+                }) {
+                    return match
+                }
+                return eventBySeq[decidedSeq]
+            },
+            isFrozen: RevisionState.isFrozen(events: events),
+            now: now,
+            timeZone: timeZone
+        )
+    }
 
+    /// 投影直查版（P10.5）：只按提案的 `createdSeq` / `decidedSeq` 取事件，冻结状态走投影查询，不扫全量账本。
+    public static func build(
+        proposals: [ProjectedGrowthProposal],
+        approvals: [ProjectedApproval],
+        projector: Projector,
+        now: Date,
+        timeZone: TimeZone = .current
+    ) -> RevisionBoard {
+        var seqs: [Int64] = []
+        seqs.reserveCapacity(proposals.count * 2)
+        for proposal in proposals {
+            seqs.append(proposal.createdSeq)
+            if let decidedSeq = proposal.decidedSeq { seqs.append(decidedSeq) }
+        }
+        let projected = (try? projector.events(seqs: seqs)) ?? [:]
+        var eventBySeq: [Int64: LedgerEvent] = [:]
+        for (seq, event) in projected {
+            if let ledgerEvent = event.ledgerEvent() { eventBySeq[seq] = ledgerEvent }
+        }
+        let frozen = (try? RevisionState.isFrozen(projector: projector)) ?? false
+        return buildCore(
+            proposals: proposals,
+            approvals: approvals,
+            createdEvent: { eventBySeq[$0] },
+            decidedEvent: { proposal in
+                proposal.decidedSeq.flatMap { eventBySeq[$0] }
+            },
+            isFrozen: frozen,
+            now: now,
+            timeZone: timeZone
+        )
+    }
+
+    private static func buildCore(
+        proposals: [ProjectedGrowthProposal],
+        approvals: [ProjectedApproval],
+        createdEvent: (Int64) -> LedgerEvent?,
+        decidedEvent: (ProjectedGrowthProposal) -> LedgerEvent?,
+        isFrozen: Bool,
+        now: Date,
+        timeZone: TimeZone
+    ) -> RevisionBoard {
         let openCardKeys = Set(
             approvals
                 .filter { $0.status == "requested" }
@@ -138,8 +200,8 @@ public struct RevisionBoard: Equatable, Sendable {
         )
 
         func row(for proposal: ProjectedGrowthProposal) -> RevisionProposalRow {
-            let createdEvent = eventBySeq[proposal.createdSeq]
-            let createdDate = createdEvent.flatMap { Timestamp.parse($0.ts) }
+            let created = createdEvent(proposal.createdSeq)
+            let createdDate = created.flatMap { Timestamp.parse($0.ts) }
             let ageDays: Int
             if let createdDate {
                 ageDays = max(0, Int(now.timeIntervalSince(createdDate) / 86_400))
@@ -147,13 +209,8 @@ public struct RevisionBoard: Equatable, Sendable {
                 ageDays = 0
             }
             var decidedReason: String?
-            if let decidedSeq = proposal.decidedSeq,
-               let decidedEvent = events.first(where: {
-                   $0.seq == decidedSeq && $0.type == .growth
-                       && GrowthPayload(json: $0.payload).proposalID == proposal.id
-               }) ?? eventBySeq[decidedSeq],
-               decidedEvent.type == .growth {
-                let payload = GrowthPayload(json: decidedEvent.payload)
+            if let decided = decidedEvent(proposal), decided.type == .growth {
+                let payload = GrowthPayload(json: decided.payload)
                 if payload.op == "reject" { decidedReason = payload.reason }
             }
             let hasOpenCard = proposal.status == "proposed"
@@ -167,7 +224,7 @@ public struct RevisionBoard: Equatable, Sendable {
                 evidence: proposal.evidence,
                 status: proposal.status,
                 createdSeq: proposal.createdSeq,
-                createdAt: createdEvent?.ts,
+                createdAt: created?.ts,
                 decidedSeq: proposal.decidedSeq,
                 decidedReason: decidedReason,
                 ageDays: ageDays,
@@ -196,7 +253,7 @@ public struct RevisionBoard: Equatable, Sendable {
         let accepted = decided.filter { $0.status == "accepted" }.count
         let rate = decided.isEmpty ? nil : Double(accepted) / Double(decided.count)
         return RevisionBoard(
-            isFrozen: RevisionState.isFrozen(events: events),
+            isFrozen: isFrozen,
             pending: pending,
             history: Array(history),
             acceptanceRate: rate

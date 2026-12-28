@@ -90,18 +90,13 @@ public actor GrowthActions {
         guard GrowthGate.autoRevisionToolNames.contains(tool) else {
             throw GrowthActionError.invalidProposal(.invalidArgs("不是自动修订工具：\(tool)"))
         }
-        let events = try reader.readAll()
-        if let error = GrowthGate.freezeError(events: events, tool: tool, args: args) {
+        if try RevisionState.isFrozen(projector: projector) {
+            throw mapGate(.frozen)
+        }
+        if let error = try proposalError(tool: tool, args: args, evidence: evidence) {
             throw mapGate(error)
         }
-        if let error = GrowthGate.validateProposal(
-            tool: tool, args: args, evidence: evidence, events: events
-        ) {
-            throw mapGate(error)
-        }
-        var overBudget = GrowthGate.autoRevisionOverBudget(
-            events: events, now: clock.now(), timeZone: timeZone
-        )
+        var overBudget = try autoRevisionOverBudget(now: clock.now())
         if !overBudget, let usageMeter {
             overBudget = !(await usageMeter.tryConsume(UsageMeter.autoRevisionKind))
         }
@@ -143,13 +138,10 @@ public actor GrowthActions {
         guard GrowthGate.confirmToolNames.contains(tool) else {
             throw GrowthActionError.invalidProposal(.invalidArgs("不是确认型修订工具：\(tool)"))
         }
-        let events = try reader.readAll()
-        if let error = GrowthGate.freezeError(events: events, tool: tool, args: args) {
-            throw mapGate(error)
+        if try RevisionState.isFrozen(projector: projector) {
+            throw mapGate(.frozen)
         }
-        if let error = GrowthGate.validateProposal(
-            tool: tool, args: args, evidence: evidence, events: events
-        ) {
+        if let error = try proposalError(tool: tool, args: args, evidence: evidence) {
             throw mapGate(error)
         }
         let proposalID = GrowthGate.proposalID(callSeq: callSeq)
@@ -181,16 +173,11 @@ public actor GrowthActions {
         guard proposal.status == "proposed" else {
             throw GrowthActionError.alreadyDecided(proposal.status)
         }
-        let events = try reader.readAll()
-        if let error = GrowthGate.freezeError(
-            events: events, tool: proposal.tool, args: proposal.args
-        ) {
-            throw mapGate(error)
+        if try RevisionState.isFrozen(projector: projector) {
+            throw mapGate(.frozen)
         }
         if GrowthGate.autoRevisionToolNames.contains(proposal.tool),
-           GrowthGate.autoRevisionOverBudget(
-               events: events, now: clock.now(), timeZone: timeZone
-           ) {
+           try autoRevisionOverBudget(now: clock.now()) {
             let reject = try await writer.appendGrowth(
                 op: "reject", tool: proposal.tool, proposalID: proposalID,
                 args: proposal.args, evidence: proposal.evidence,
@@ -279,16 +266,11 @@ public actor GrowthActions {
                 proposalID: proposalID, status: "rejected", applied: false, events: [reject]
             )
         }
-        let events = try reader.readAll()
-        if let error = GrowthGate.freezeError(
-            events: events, tool: proposal.tool, args: proposal.args
-        ) {
-            throw mapGate(error)
+        if try RevisionState.isFrozen(projector: projector) {
+            throw mapGate(.frozen)
         }
         if GrowthGate.autoRevisionToolNames.contains(proposal.tool),
-           GrowthGate.autoRevisionOverBudget(
-               events: events, now: clock.now(), timeZone: timeZone
-           ) {
+           try autoRevisionOverBudget(now: clock.now()) {
             let reject = try await writer.appendGrowth(
                 op: "reject", tool: proposal.tool, proposalID: proposalID,
                 args: proposal.args, evidence: proposal.evidence,
@@ -316,8 +298,7 @@ public actor GrowthActions {
         reason: String? = nil,
         source: EventSource = .user
     ) async throws -> Bool {
-        let events = try reader.readAll()
-        guard RevisionState.isFrozen(events: events) != frozen else { return false }
+        guard try RevisionState.isFrozen(projector: projector) != frozen else { return false }
         let event = try await writer.appendGrowth(
             op: frozen ? "freeze" : "unfreeze",
             tool: "growth_freeze",
@@ -336,14 +317,8 @@ public actor GrowthActions {
     @discardableResult
     public func sweepExpired(now: Date? = nil) async throws -> [LedgerEvent] {
         let instant = now ?? clock.now()
-        let events = try reader.readAll()
         let proposals = try projector.growthProposals()
-        var createdEventTs: [Int64: Date] = [:]
-        for event in events where event.type == .growth {
-            let payload = GrowthPayload(json: event.payload)
-            guard payload.op == "propose", let ts = Timestamp.parse(event.ts) else { continue }
-            createdEventTs[event.seq] = ts
-        }
+        let createdEventTs = try createdEventTimestamps(for: proposals)
         let ids = RevisionSweep.expiredIDs(
             proposals: proposals, createdEventTs: createdEventTs, now: instant
         )
@@ -363,6 +338,46 @@ public actor GrowthActions {
     }
 
     // MARK: - 内部
+
+    /// 只按 evidence seq 取事件做证据门 / 参数校验（等价于全量事件的判定）。
+    private func proposalError(
+        tool: String, args: JSONValue, evidence: [Int64]
+    ) throws -> GrowthGateError? {
+        let events: [LedgerEvent]
+        if evidence.isEmpty {
+            events = []
+        } else {
+            events = try projector.events(seqs: evidence).values.compactMap { $0.ledgerEvent() }
+        }
+        return GrowthGate.validateProposal(tool: tool, args: args, evidence: evidence, events: events)
+    }
+
+    /// 本周（ISO 周）自动修订 `growth(apply)` 是否已到上限：只取本周 growth 事件。
+    private func autoRevisionOverBudget(now: Date) throws -> Bool {
+        let window = ISOWeek.window(containing: now, timeZone: timeZone)
+        let events = try projector.events(
+            from: window.start, to: window.end, types: [.growth]
+        ).compactMap { $0.ledgerEvent() }
+        return GrowthGate.autoRevisionOverBudget(events: events, now: now, timeZone: timeZone)
+    }
+
+    /// `proposed` 提案的 `createdSeq` → 事件 ts（7 天过期扫描只读这些事件）。
+    private func createdEventTimestamps(
+        for proposals: [ProjectedGrowthProposal]
+    ) throws -> [Int64: Date] {
+        let seqs = proposals.filter { $0.status == "proposed" }.map(\.createdSeq)
+        guard !seqs.isEmpty else { return [:] }
+        let subset = try projector.events(seqs: seqs)
+        var out: [Int64: Date] = [:]
+        for (seq, event) in subset {
+            guard event.type == EventType.growth.rawValue,
+                  GrowthPayload(json: event.payload).op == "propose",
+                  let ts = Timestamp.parse(event.ts)
+            else { continue }
+            out[seq] = ts
+        }
+        return out
+    }
 
     private func mapGate(_ error: GrowthGateError) -> GrowthActionError {
         switch error {

@@ -71,12 +71,22 @@ public actor ApprovalCenter {
     // MARK: - 读
 
     public func approval(id: String) throws -> ProjectedApproval? {
-        try projector.approvals().first { $0.id == id }
+        try projector.approval(id: id)
     }
 
     /// 账本里这张卡最早一条 `approval` payload（含 `stage` / `idem`，批准回放时读）。
     public func payload(id approvalID: String) throws -> ApprovalPayload? {
-        for event in try reader.readAll() where event.type == .approval {
+        if let row = try projector.approval(id: approvalID),
+           let event = try projector.events(seqs: [row.requestedSeq])[row.requestedSeq],
+           event.type == EventType.approval.rawValue {
+            let payload = ApprovalPayload(json: event.payload)
+            if payload.id == approvalID { return payload }
+        }
+        return try firstApprovalPayload(id: approvalID)
+    }
+
+    private func firstApprovalPayload(id approvalID: String) throws -> ApprovalPayload? {
+        for event in try projector.events(type: .approval) {
             let payload = ApprovalPayload(json: event.payload)
             if payload.id == approvalID { return payload }
         }
@@ -214,16 +224,10 @@ public actor ApprovalCenter {
     ) async throws -> LedgerEvent? {
         guard GrowthGate.confirmToolNames.contains(row.tool) else { return nil }
         let proposalID = GrowthGate.proposalID(callSeq: row.callSeq)
-        let events = try reader.readAll()
-        guard let proposeEvent = events.last(where: { event in
-            guard event.type == .growth else { return false }
-            let payload = GrowthPayload(json: event.payload)
-            return payload.op == "propose" && payload.proposalID == proposalID
-        }) else { return nil }
-        let propose = GrowthPayload(json: proposeEvent.payload)
+        guard let proposal = try projector.growthProposal(id: proposalID) else { return nil }
         let rejectEvent = try await writer.appendGrowth(
             op: "reject", tool: row.tool, proposalID: proposalID,
-            args: propose.args, evidence: propose.evidence,
+            args: proposal.args, evidence: proposal.evidence,
             reason: reason, source: source
         )
         try projector.apply(rejectEvent)
@@ -252,14 +256,8 @@ public actor ApprovalCenter {
 
     /// 同一 approval 是否已有非 pending 的 `tool_result`（有 = 已执行过 / 已取消，不再做）。
     public func hasExecuted(approvalID: String) throws -> Bool {
-        for event in try reader.readAll() where event.type == .toolResult {
-            let payload = ToolResultPayload(json: event.payload)
-            guard payload.approval == approvalID else { continue }
-            if payload.status != .pendingApproval && payload.status != .pendingAnswer {
-                return true
-            }
-        }
-        return false
+        let since = try projector.approval(id: approvalID)?.requestedSeq ?? 0
+        return try projector.hasToolResult(approvalID: approvalID, after: since)
     }
 
     /// 被拒动作 24 h 记忆：同 `tool + args`（确定性 JSON sha256）在拒绝后 24 h 内再被提 → true。
@@ -269,21 +267,24 @@ public actor ApprovalCenter {
         now: Date? = nil
     ) throws -> Bool {
         let date = now ?? clock.now()
-        let events = try reader.readAll()
+        let rejectedRows = try projector.approvals().filter {
+            $0.status == ApprovalStatus.rejected.rawValue
+        }
+        guard !rejectedRows.isEmpty else { return false }
+        let toolCalls = try projector.events(seqs: rejectedRows.map(\.callSeq))
+        let decidedEvents = try projector.events(seqs: rejectedRows.compactMap(\.decidedSeq))
         var calls: [Int64: ToolCallPayload] = [:]
-        for event in events where event.type == .toolCall {
-            calls[event.seq] = ToolCallPayload(json: event.payload)
+        for (seq, event) in toolCalls where event.type == EventType.toolCall.rawValue {
+            calls[seq] = ToolCallPayload(json: event.payload)
         }
         var rejectedAt: [String: Date] = [:]
-        for event in events where event.type == .approval {
+        for event in decidedEvents.values where event.type == EventType.approval.rawValue {
             let payload = ApprovalPayload(json: event.payload)
-            guard payload.status == .rejected else { continue }
-            if let ts = Timestamp.parse(event.ts) {
-                rejectedAt[payload.id] = max(rejectedAt[payload.id] ?? .distantPast, ts)
-            }
+            guard payload.status == .rejected, let ts = Timestamp.parse(event.ts) else { continue }
+            rejectedAt[payload.id] = max(rejectedAt[payload.id] ?? .distantPast, ts)
         }
         let target = Self.signature(tool: tool, arguments: arguments)
-        for row in try projector.approvals() where row.status == ApprovalStatus.rejected.rawValue {
+        for row in rejectedRows {
             guard let call = calls[row.callSeq], call.tool == tool else { continue }
             guard Self.signature(tool: call.tool, arguments: call.args) == target else { continue }
             let decided = rejectedAt[row.id] ?? Timestamp.parse(row.expiresAt) ?? .distantPast
@@ -297,12 +298,15 @@ public actor ApprovalCenter {
 
     /// 同日同 `question` 已经问过（未决 / 已回答 / 已过期都算）→ true（不重问）。
     public func askAlreadyToday(question: String) throws -> Bool {
-        let today = Timestamp.dayString(from: clock.now())
-        for event in try reader.readAll() where event.type == .approval {
+        let now = clock.now()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let start = calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 1, to: start)
+            ?? start.addingTimeInterval(86_400)
+        for event in try projector.events(from: start, to: end, types: [.approval]) {
             let payload = ApprovalPayload(json: event.payload)
-            guard payload.tool == "ask", payload.preview.title == question else { continue }
-            guard let ts = Timestamp.parse(event.ts) else { continue }
-            if Timestamp.dayString(from: ts) == today {
+            if payload.tool == "ask", payload.preview.title == question {
                 return true
             }
         }
@@ -311,23 +315,26 @@ public actor ApprovalCenter {
 
     // MARK: - 内部
 
-    private func payload(for row: ProjectedApproval, status: ApprovalStatus) throws -> ApprovalPayload {
-        var callID = ""
-        var stage = 1
-        var idem: String?
-        for event in try reader.readAll() where event.type == .approval {
+    private func requestPayload(for row: ProjectedApproval) throws -> ApprovalPayload? {
+        if let event = try projector.events(seqs: [row.requestedSeq])[row.requestedSeq],
+           event.type == EventType.approval.rawValue {
             let payload = ApprovalPayload(json: event.payload)
-            if payload.id == row.id, !payload.callID.isEmpty {
-                callID = payload.callID
-                stage = payload.stage
-                idem = payload.idem
-                break
-            }
+            if payload.id == row.id, !payload.callID.isEmpty { return payload }
         }
+        for event in try projector.events(type: .approval) {
+            let payload = ApprovalPayload(json: event.payload)
+            if payload.id == row.id, !payload.callID.isEmpty { return payload }
+        }
+        return nil
+    }
+
+    private func payload(for row: ProjectedApproval, status: ApprovalStatus) throws -> ApprovalPayload {
+        let request = try requestPayload(for: row)
         return ApprovalPayload(
-            id: row.id, callID: callID, callSeq: row.callSeq, tool: row.tool,
+            id: row.id, callID: request?.callID ?? "", callSeq: row.callSeq, tool: row.tool,
             preview: row.preview, status: status, expiresAt: row.expiresAt,
-            decidedSeq: nil, receiptID: row.receiptID, stage: stage, idem: idem
+            decidedSeq: nil, receiptID: row.receiptID,
+            stage: request?.stage ?? 1, idem: request?.idem
         )
     }
 

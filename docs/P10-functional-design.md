@@ -1,7 +1,8 @@
 # MangoZ 功能设计文档 · P10（收敛与可验证：表层收敛、成本可见可设限、订阅恢复、行为评测、增量读、分发）
 
-> 状态：设计 v1.4 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」）；Q4 随 P10.3 冻结暂缓；Q5 / Q6 已按建议执行** · P10.1 ✅（2026-12-28），P10.2 ✅（2026-12-28），P10.3 ⏸ 冻结（2026-12-28 拍板暂缓），P10.4 ✅（2026-12-28），P10.5–P10.7 待开工
+> 状态：设计 v1.5 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」）；Q4 随 P10.3 冻结暂缓；Q5 / Q6 已按建议执行** · P10.1 ✅（2026-12-28），P10.2 ✅（2026-12-28），P10.3 ⏸ 冻结（2026-12-28 拍板暂缓），P10.4 ✅（2026-12-28），P10.5 ✅（2026-12-28），P10.6–P10.7 待开工
 > 版本历史：
+> v1.5（2026-12-28）：**P10.5 增量读账本落地**（`Timestamp.parse` 手写快路径；末卷尾读 `lastSeqFromTail` / `readVolumeTail`；投影类型 / origin / 时间窗 / 标量直查；`julianday(ts)` 派生索引；四条热路径去 `readAll()`；10 万事件夹具性能验收 tick P50 3.0 ms / refresh+revision P50 8.0 ms）；§8 补落地口径、§10 记派生索引、§11 / §12 / §18 同步。
 > v1.4（2026-12-28）：用户拍板 **P10.3 连接器事件订阅恢复暂时冻结**（尚未确定是否必须恢复该能力）；**P10.4 模型行为评测落地**（`regression-v1.jsonl` 更名 `contract-v1.jsonl` 34 条 / 9 组 + `live-behavior-v1.jsonl` 5 条 + `mangozctl eval --behavior` + `must_include_any` 断言；live 不进 CI）。§6 置冻结、§7 补落地口径、§11 / §12 / §13 / §18 同步。
 > v1.3（2026-12-28）：Q3 拍板——设置 5 类 → 4 类（常规 / 模型与费用 / 记忆与成长 / 连接器），不设「高级」；评估页仅 DEBUG 构建可见，红线改为条件卡；模型页 6 块 → 3 块（API key / 模型与思考 / 用量与额度）；记忆页重排为「关系初始与自我设定 / 回顾与数据」、性格默认收起；连接器页删停用提示行。重写 §5.3，同步 §1 / §3 / §11 / §12 / §13 Q3 / §14 / §17。
 > v1.2（2026-12-28）：Q2 定名——程序改名「**习惯**」（页签 / 页内文案 / 画像 `## 习惯` 节 / 修订标签 / 工具说明）；记分卡「完全移除」确认为连周跑与 `scorecard` 推送一并停。
@@ -249,13 +250,15 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 - 纪律：**live 不进 CI / 不发版门禁**（成本 + 抖动）；发版前人工跑一次 `mangozctl eval --behavior`，结果贴 CHANGELOG 的 `Verification`（通过条数 / 失败摘要）；每条 token / 花费粗估记在 `evals/README.md`（整组约 ¥0.3–0.8）。
 - 测试：`EvalsTests` 扩契约集 34 条结构 + 离线 34/34 全过 + 注入 / 越界 4 条独立跑；行为集 5 条结构（无 `scripted`、正负断言齐全）；活模式断言解析（`liveModelFactory` 假客户端：好回答过、坏回答红，不联网）。
 
-## 8. P10.5 增量读账本（Wake / Growth / Nightly）
+## 8. P10.5 增量读账本（Wake / Growth / Nightly）—— ✅ 2026-12-28
 
-- 现状：0.1.4（`docs/P7-functional-design.md` 性能补丁）已给**对话流**做了账本增量游标（`EventLog.ReadCursor` / `LedgerReader.readIncremental`）与投影消息分页（`Projector.messages(after:)` / `messagesTail` / `messagesBefore`）；本步补齐**后台热路径**：
-  - `LedgerReader.lastSeqFromTail()`：只读最后一卷尾部（不读全本）取最大 seq；坏尾 / 空账 / 多卷边界有测试。
-  - `Projector.events(type:since:limit:)` / `events(type:since:)`：走 `events` 表现有 `idx_events_type_ts` / `idx_events_turn` 或 seq 范围；不把全表解码成 `[ProjectedEvent]`。
-  - `WakeScheduler` 的 tick / `handleConnector` / `reconcile` 热路径：去掉 `readAll()`，改「增量读（复用同款游标）+ 投影查询」；`GrowthActions` / `NightlyOrganizer` 同样按需读最近窗口 / 投影查；`ApprovalCenter` 的 `readAll()` 换成按类型 / seq 查询。
-- 验收：构造 10 万事件账本（测试夹具 / 种子脚本，不入库），`WakeScheduler.tick` 与 `refreshFromProjection`（含 revision）**P50 < 50 ms**（连续 20 次，本机 M 系列）；不改变任何事件 / 投影语义，全量回归绿；性能用例以宽松阈值进门禁（防环境抖动导致假红）。
+- 目标：把 0.1.4 已给**对话流**做的增量读（`EventLog.ReadCursor` / `LedgerReader.readIncremental` + 投影消息分页）补齐到**后台热路径**，不再全量读 / 解码账本。
+- 落地口径（详见 §18 P10.5 留档）：
+  - 账本侧：`EventLog.readVolumeTail(_:maxBytes:)` 只读末卷尾部；`LedgerReader.lastSeqFromTail(maxBytes:)` 从末卷倒序取最大 seq（坏尾 / 未收尾 / 坏末卷回退整卷或前卷，空账 nil）；`read(after:)` 只从「末条合法 seq > 给定值」的首卷开始读；`EventLog.readLines(from:)` 改 `FileHandle` 偏移读，不再整卷进内存。
+  - 投影侧：`Projector` 新增按类型 / 多类型 / `origin_seq` / 条件 / 时间窗 / `messages(from:to:)` / `approval(id:)` / 标量查询（`latestEventTimestamp` / `latestMessageTimestamp` / `lastGrowthFreezeOp` / `lastWorkTaskEventSeq` / `hasToolResult`）；时间窗走 `julianday(ts)` 派生表达式索引 `idx_events_jd` / `idx_messages_jd`（`CREATE INDEX IF NOT EXISTS`，不改表列 / 事件类型 / `user_version` 仍 4），与 seq 顺序 / 时钟回拨无关；`ProjectedEvent.ledgerEvent()` 回环成 `LedgerEvent` 供纯函数复用。
+  - 时间解析：`Timestamp.parse` 加手写快路径（ISO8601 标准形态按字节 + 公历日算法，非法 / 非标准形态回退系统 `ISO8601DateFormatter`），避免热路径上每次解析拿锁。
+  - 热路径：`WakeScheduler`（tick / reconcile / 心跳 / 清晨 / 周记 / budget / worker 队列）、`GrowthActions`、`NightlyOrganizer`、`ApprovalCenter` 全部去掉 `readAll()`；`RevisionBoard` / `RevisionState` / `NightlySchedule` / `WeeklyReport` 增投影直查版本；App `AppModel` 两处 `RevisionBoard.build` 改传 `projector:`。
+- 验收：10 万事件夹具（测试内生成，不入库）`WakeScheduler.tick` 与 `refreshFromProjection` Core 读段（含 revision）**P50 < 50 ms**；不改变事件 / 投影语义，全量回归绿；性能用例以宽松阈值（250 ms）进门禁防环境抖动，实测值随 gate 日志打印。
 - 不做：改动账本分卷 / 压缩 / 归档；不做内存缓存跨进程。
 
 ## 9. P10.6 分发补齐
@@ -271,6 +274,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 - 不新增 EventType / 表列；新增数据只用既有 `system(config)`：`key:"usage"`（预算 / 降级标记）、`meta.connectors`（订阅开关沿用已有 `subscribe` / `seen`）、`system(eval, key:"shadow")` 沿用。
 - 旧账兼容：`OnboardingAnswers` 缺省字段走默认值；设置旧 `SettingsTab` rawValue 映射兼容；旧连接器 `subscribe` 状态机沿用既有投影。
 - 投影重建：`meta.usage` / `meta.connectors` / `meta.access` 均由既有配置与连接器事件折出，重建逐字节一致（扩 `ProjectionTests` golden）。
+- P10.5 增派生表达式索引 `idx_events_jd`（`events(julianday(ts))`）/ `idx_messages_jd`（`messages(julianday(ts))`），打开投影时幂等补建；不改表列 / 事件类型 / `PRAGMA user_version`（仍 4）/ `meta.schema_version`（仍 `4`），可随投影整库重建。
 
 ## 11. 分步与状态
 
@@ -280,7 +284,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 | P10.2 | 表层收敛：3 题首启 + 叙事硬性 4 页签（关系并入用户模型两段 / 程序改名「习惯」/ 删状态·记分卡·工作·情景及设置入口）+ 设置 4 类（评估页仅 DEBUG、红线条件卡、模型页 6→3 块、记忆页重排、连接器删停用提示；无「高级」）（原 P9.1） | ✅ 2026-12-28 |
 | P10.3 | 连接器事件订阅恢复：修 4 项遗留 + 逐连接器开关 / 上限 / 静默（原 P9.3） | ⏸ 冻结（2026-12-28 拍板暂缓；未开工，代码维持停用现状） |
 | P10.4 | 契约集更名 + 4 条注入 / 越界 + 5 条 live 行为评测（原 P9.4） | ✅ 2026-12-28 |
-| P10.5 | Wake / Growth / Nightly 热路径增量读 + 10 万事件性能验收（原 P9.5） | ⬜ 待开工 |
+| P10.5 | Wake / Growth / Nightly 热路径增量读 + 10 万事件性能验收（原 P9.5） | ✅ 2026-12-28 |
 | P10.6 | Developer ID 签名 + 公证 + 安装 / 升级路径（Sparkle 后置）（原 P9.6） | ⬜ 待开工 |
 | P10.7 | 收尾发 `0.3.0`：Q 回填、README / CHANGELOG、tag `v0.3.0` | ⬜ 待开工 |
 
@@ -292,7 +296,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 4. 设置「用量」块：本周 token / 估算 ¥ / 构成与账本对得上；把每日预算设很小 → 后台先降到 Flash → 主动停 → 对话仍正常回复；今日一页显示「因预算降级」且只有当日一条；次日恢复。
 5. 连接器页：连接日历后不自动订阅；打开「事件提醒」出确认卡；真机新建日程 → 1 分钟内只 1 次唤醒、能引用事件、无 `sync_batch` 误报；重复 tick 不起多个回合；关掉即停。
 6. `mangozctl eval` 跑契约集 34 条全过（含 `--group injection` / `--group boundary` 各 2 条）；人工跑 `mangozctl eval --behavior` 的 live 5 条并留档（结果写 CHANGELOG Verification）。
-7. 10 万事件种子账本：tick / revision < 50 ms（记录 P50 与机器型号）。
+7. 10 万事件种子账本：tick / revision < 50 ms（记录 P50 与机器型号；单测 `P10_5PerformanceTests` 已自动生成夹具并记录，见 §18 P10.5）。
 8. 干净 Mac 下载签名包双击可开；首启到第一句 ≤ 5 分钟；从 0.2.x 覆盖升级保留账本（钥匙串提示按说明处理）。
 9. `./scripts/gate.sh` → `GATE GREEN`；构建产物 `CFBundleShortVersionString = 0.3.0`。
 
@@ -438,3 +442,32 @@ P11 只做验证与抉择，判据先写死（详细另文）：找 **5–8** �
 **测试**：`EvalsTests` 由 5 例扩到 9 例——契约集 34 条 / 9 组结构 + 离线 34/34 + 注入 / 越界 4 条独立跑 + 造红 + 坏 JSONL / 空 case + 行为集 5 条结构（无 `scripted`、正负断言齐全）+ 活模式行为断言解析（`liveModelFactory` 假客户端：好回答过、坏回答红；另验 L04 走真实工具执行器无写事件 / 审批）。
 
 **门禁**：`./scripts/gate.sh` → Core 单测 `1135` cases 通过（2 例既有 skip、0 失败）、App 构建 warnings=0。（live 5 条未跑，待发版前人工执行留档。）
+
+### P10.5（2026-12-28）：后台热路径增量读 + 10 万事件性能验收
+
+**定位**：四条后台热路径（`WakeScheduler` / `GrowthActions` / `NightlyOrganizer` / `ApprovalCenter`）多处 `readAll()` 全量读账本 + 解码 + 建索引，长用后 tick / 刷新随历史线性变重；`Timestamp.parse` 热路径上每次拿锁调 `ISO8601DateFormatter`；`RevisionBoard` / `NightlySchedule` / `WeeklyReport` 也靠全量事件判断冻结 / 业务日 / 上周窗口。
+
+**落地**
+- 时间解析：`Timestamp.parse` 增手写快路径 `parseFast`（ISO8601 `yyyy-MM-dd'T'HH:mm:ss[.SSS](Z|±HH:MM)`：按字节校验 + Howard Hinnant `daysFromCivil` 公历日算法，不拿锁不建 formatter）；非法 / 非标准形态（无毫秒 / 非 3 位小数 / 非法日期 / 闰秒等）回退既有 `ISO8601DateFormatter`，解析结果与系统一致。
+- 账本尾读 / 增量读：`EventLog.readLines(from:)` 改 `FileHandle` 按游标偏移读（不再整卷进内存）；新增 `EventLog.readVolumeTail(_:maxBytes:)`（只读卷尾窗口；起点在行中间丢半行、恰在行首保留整行、末尾未收尾照常返回）；`LedgerReader.lastSeqFromTail(maxBytes:)` 从末卷倒序取最大合法 seq（坏尾 / 未收尾 / 坏末卷回退整卷或前卷 / 空账 nil）；`read(after:)` 改从「末条合法 seq > 给定值」的首个卷开始读，早于它的卷不读。
+- 投影直查：`ProjectedEvent` 扩 `turn` / `originSeq` / `source` 列 + `ledgerEvent()` 回环；`Projector` 新增 `events(type:since:limit:)` / `events(types:since:limit:)` / `events(type:originSeq:)` / `lastEvent(type:turn:originSeq:)` / `lastEvent(type:where:)`（seq 倒序 256 行分块扫）/ `events(from:to:types:excludingTypes:)` / `eventSeqs(from:to:excludingTypes:)` / `windowsContainEvents(_:excludingTypes:)`（一次 SQL，CTE + `julianday` 逐窗存在性）/ `messages(from:to:)` / `approval(id:)` / 单行审批解析抽出；轻量标量 `latestEventTimestamp` / `latestMessageTimestamp` / `lastGrowthFreezeOp` / `lastWorkTaskEventSeq(taskID:)` / `hasToolResult(approvalID:after:)`。
+- 时间窗查询：走 `julianday(ts)` 派生表达式索引 `idx_events_jd` / `idx_messages_jd`（打开投影时 `CREATE INDEX IF NOT EXISTS` 幂等补建；不改表列 / 事件类型 / `user_version` 4 / `meta.schema_version` 4）做 SQL 范围预筛（±1 s 余量）+ Swift `Timestamp.parse` 精过滤；不再依赖「ts 随 seq 单调」的 seq 下界假设（时钟回拨 / 乱序夹具也不漏）。
+- 热路径替换（四条路径 `readAll` 计数归零）：
+  - `RevisionState.isFrozen(projector:)` 看 `lastGrowthFreezeOp`；`RevisionBoard.build(proposals:approvals:projector:now:timeZone:)` 只按提案 `createdSeq` / `decidedSeq` 取事件，抽出 `buildCore` 与旧 `build(events:)` 共用；App `AppModel` 两处调用改传 `projector:`。
+  - `NightlySchedule.dueDays(now:projector:timeZone:maxDays:)`：nightly 走 `events(type: .nightly)`，业务日走 `windowsContainEvents(..., excludingTypes: [.system, .nightly])`；抽出 `candidateDays` 与旧版共用。
+  - `WeeklyReport.lastWeekWindow(now:timeZone:)`；`NightlyOrganizer` 当天事件走 `events(from:to:)`，`sweepExpiredProposals` 只读 proposed 的 `createdSeq`。
+  - `GrowthActions`：`proposalError` 只按 evidence seq 取事件、`autoRevisionOverBudget` 走 `events(from:to:types:[.growth])`、`createdEventTimestamps` 只读 proposed 的 `createdSeq`、冻结看投影。
+  - `ApprovalCenter`：`approval(id:)` 走单行查询；`payload(id:)` / `requestPayload(for:)` 走 `requestedSeq` 单事件（校验 `payload.id` / `call_id`，坏数据回退遍历 approval 类型）；`hasExecuted` 走 `hasToolResult`；`recentlyRejected` / `askAlreadyToday` 走时间窗与 seq 直查。
+  - `WakeScheduler`：tick 夜间补账走 `NightlySchedule.dueDays(now:projector:)`；心跳 / 清晨 growth、周记候选 / 窗口事件 / 允许 seq、worker 证据 seq / 已存在 seq、`existingApprovedSchedule`（按 approval seq 取前导 wake）、`budgetSnapshot`（`messages(from:to:)`）、`lastChatAt`（`messagesTail(16)` 倒序）、`updateReconcileSummary`（`latestEventTimestamp` / `latestMessageTimestamp`）全部改投影直查。
+- 测试：新增 `P10_5IncrementalReadTests` 11 例——`readVolumeTail` / `lastSeqFromTail`（空账 / 多卷 / 坏尾 / 未收尾 / 坏末卷 / 超大行回退）/ `read(after:)` 跨卷；`Timestamp.parse` 与系统 `ISO8601DateFormatter` 逐样本一致 + 跨时区同一时刻 + 多时区往返；`Projector` 类型 / 多类型 / since / limit / origin / `lastEvent` 两版（含跨 256 行分块）/ 时间窗与 `eventSeqs` / `windowsContainEvents`（边界 `[start,end)`、跨偏移、排除类型）/ `messages(from:to:)` / 标量 / 单行审批 / `ledgerEvent` 回环与兜底；`RevisionBoard.build(projector:)` 与旧 `build(events:)` 等价（冻结 / 解冻 / 孤立 seq）；`NightlySchedule.dueDays(projector:)` 与旧版等价。新增 `P10_5PerformanceTests` 1 例：测试内生成 10 万事件（分卷 + 投影折入；60 条 growth 提案 / 决议 / 审批）后连续 20 次量 `WakeScheduler.tick` 与 `refreshFromProjection` Core 读段（含 `RevisionBoard.build(projector:)` 与配置加载）。
+
+**口径边界（如实标注）**
+- 投影 schema 逻辑结构不变：仍是 12 表 + FTS5、`user_version = 4`、`meta.schema_version = "4"`、15 类事件；仅增两个派生表达式索引（可随投影重建，不迁真实账本）。
+- `refreshFromProjection` 是 App 层方法（Core 测试不可见）：性能用例量的是其 Core 读段（增量账本读游标在末尾、消息尾页 / 增量、`workState` / 路由 / 审批 / 提案、revision、配置加载），不含 SwiftUI 状态与时间流重建；旧读模型语义均已由既有单测回归覆盖。
+
+**性能实测（`P10_5PerformanceTests`，debug 测试构建，Apple M1 / macOS 14.8.1，连续 20 次，seed 不计入）**
+- `WakeScheduler.tick`：**P50 2.97 ms**（max 4.45 ms；独立首次运行 3.32 / 3.86 ms）。
+- `refreshFromProjection` Core 读段（含 revision）：**P50 8.01 ms**（max 8.48 ms；独立首次运行 8.00 / 8.98 ms）。
+- 门禁阈值放宽到 250 ms（约 5× 余量，防调试 / CI 环境抖动）；实测值随测试日志打印。
+
+**门禁**：`./scripts/gate.sh` → Core 单测 `1147` cases 通过（2 例既有 skip、0 失败）、App 构建 warnings=0。
