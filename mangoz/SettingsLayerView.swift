@@ -18,6 +18,8 @@ struct SettingsLayerView: View {
     @State private var deepSeekDraft = ""
     @State private var deepSeekError: String?
     @State private var imageError: String?
+    @State private var usageBudgetDraft = ""
+    @State private var usageError: String?
     @State private var quotaPlanError: String?
     @State private var powerError: String?
     @State private var workspaceError: String?
@@ -28,6 +30,7 @@ struct SettingsLayerView: View {
     @State private var confirmDialog: ZConfirmDialog?
     @FocusState private var fieldFocused: Bool
     @FocusState private var deepSeekFocused: Bool
+    @FocusState private var usageBudgetFocused: Bool
 
     private var trimmed: String {
         draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -65,6 +68,7 @@ struct SettingsLayerView: View {
         .onAppear {
             model.refreshKeyPresence()
             focusKeyIfModel()
+            syncUsageBudgetDraft(model.usageConfig)
             Task { await model.refreshQuotaIfStale() }
         }
         .onChange(of: model.settingsTick) { _, _ in
@@ -74,8 +78,12 @@ struct SettingsLayerView: View {
             // 只在「模型」分类聚焦 MiniMax key 输入框；其余分类不抢焦点
             if tab == .model {
                 focusKeyIfModel()
+                syncUsageBudgetDraft(model.usageConfig)
                 Task { await model.refreshQuotaIfStale() }
             }
+        }
+        .onChange(of: model.usageConfig) { _, config in
+            syncUsageBudgetDraft(config)
         }
         .onChange(of: draft) { _, _ in
             if saveError != nil { saveError = nil }
@@ -155,6 +163,8 @@ struct SettingsLayerView: View {
                         modelsBlock
                         sectionDivider
                         imageBlock
+                        sectionDivider
+                        usageBlock
                     case .narrative:
                         narrativeBlock
                         sectionDivider
@@ -864,6 +874,221 @@ struct SettingsLayerView: View {
             .padding(.top, 6)
             if let imageError {
                 errorLine(imageError)
+            }
+        }
+    }
+
+    // MARK: - 模型 · 用量与预算（P10.1）
+
+    private var usageBlock: some View {
+        let week = model.usageReport.week
+        return VStack(alignment: .leading, spacing: 0) {
+            blockHeader("用量", "本周 token 与估算花费；每日预算到了会按规则降级后台和主动，不会拦你发来的对话。")
+
+            compactCard {
+                if week.isEmpty {
+                    Text("还没有用量记录")
+                        .font(ZTheme.sans(10.5))
+                        .foregroundStyle(ZTheme.muted)
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("本周 token")
+                                .font(ZTheme.mono(8))
+                                .foregroundStyle(ZTheme.muted)
+                            Text(tokenText(week.totalTokens))
+                                .font(ZTheme.serif(15, .semibold))
+                                .foregroundStyle(ZTheme.ink)
+                            Text("入 \(tokenText(week.promptTokens)) · 出 \(tokenText(week.completionTokens))")
+                                .font(ZTheme.mono(8))
+                                .foregroundStyle(ZTheme.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("估算花费")
+                                .font(ZTheme.mono(8))
+                                .foregroundStyle(ZTheme.muted)
+                            Text(usageCNYText(week.totalCNY))
+                                .font(ZTheme.serif(15, .semibold))
+                                .foregroundStyle(ZTheme.ink)
+                            Text(ModelPricing.estimateNote)
+                                .font(ZTheme.mono(8))
+                                .foregroundStyle(ZTheme.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    usageBreakdown(week)
+                        .padding(.top, 6)
+                    Text("只算已入账的用量（对话 / 主动 / 夜间 / 生图）；心跳判定与工作台 worker 的 token 暂未入账。")
+                        .font(ZTheme.mono(8))
+                        .foregroundStyle(ZTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                }
+            }
+            .padding(.top, 6)
+
+            compactCard {
+                HStack(spacing: 6) {
+                    Text("每日 token 预算")
+                        .font(ZTheme.sans(10.5))
+                        .foregroundStyle(ZTheme.ink)
+                    Spacer(minLength: 6)
+                    TextField(
+                        "",
+                        text: $usageBudgetDraft,
+                        prompt: Text("留空 = 不设限").foregroundColor(ZTheme.placeholder)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(ZTheme.mono(10.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .focused($usageBudgetFocused)
+                    .onSubmit(saveUsageBudget)
+                    .frame(width: 104)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.paper)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                usageBudgetFocused ? ZTheme.green.opacity(0.5) : ZTheme.line,
+                                lineWidth: 1
+                            )
+                    )
+                    .accessibilityLabel("每日 token 预算")
+                    compactButton(
+                        "保存", color: ZTheme.green, filled: true,
+                        help: "保存每日 token 预算；留空保存 = 不设限"
+                    ) {
+                        saveUsageBudget()
+                    }
+                }
+                HStack(spacing: 4) {
+                    if let budget = model.usageConfig.effectiveBudget {
+                        let used = model.usageReport.today.totalTokens
+                        Text("今天已用 \(tokenText(used)) / \(tokenText(budget))")
+                            .font(ZTheme.mono(8.5, .medium))
+                            .foregroundStyle(used >= budget ? ZTheme.amber : ZTheme.muted)
+                        if model.usageDegradedToday {
+                            Text("· 已按预算降级")
+                                .font(ZTheme.mono(8.5, .medium))
+                                .foregroundStyle(ZTheme.amber)
+                        }
+                    } else {
+                        Text("不设限：只用不拦")
+                            .font(ZTheme.mono(8.5, .medium))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 5)
+                Text("默认 100 万 token / 天。降到预算后：后台（夜间整理 / 心跳判定 / 工作台 worker）先降 Flash 档，仍超就今天跳过；主动（心跳 / 定时 / 事件 / 清晨简报 / 周记）全停；你发来的对话照常回、不拦不降档；安全与红线类不降级。次日零点自动恢复。")
+                    .font(ZTheme.mono(8))
+                    .foregroundStyle(ZTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 5)
+                    .help("预算只按今天已入账的 token（对话 / 主动 / 夜间）判定；心跳判定与工作台 worker 的 token 暂未入账。")
+            }
+            .padding(.top, 6)
+            if let usageError {
+                errorLine(usageError)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func usageBreakdown(_ bucket: UsageBucket) -> some View {
+        let conversation = max(0, bucket.conversationTokens)
+        let proactive = max(0, bucket.proactiveTokens)
+        let nightly = max(0, bucket.nightlyTokens)
+        let total = conversation + proactive + nightly
+        if total > 0 {
+            VStack(alignment: .leading, spacing: 3) {
+                GeometryReader { geo in
+                    HStack(spacing: 0) {
+                        if conversation > 0 {
+                            Rectangle().fill(ZTheme.green)
+                                .frame(width: geo.size.width * CGFloat(conversation) / CGFloat(total))
+                        }
+                        if proactive > 0 {
+                            Rectangle().fill(ZTheme.amber)
+                                .frame(width: geo.size.width * CGFloat(proactive) / CGFloat(total))
+                        }
+                        if nightly > 0 {
+                            Rectangle().fill(ZTheme.ink2.opacity(0.45))
+                                .frame(width: geo.size.width * CGFloat(nightly) / CGFloat(total))
+                        }
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 5)
+                Text(usageBreakdownText(bucket))
+                    .font(ZTheme.mono(8))
+                    .foregroundStyle(ZTheme.muted)
+            }
+        }
+    }
+
+    private func usageBreakdownText(_ bucket: UsageBucket) -> String {
+        var parts: [String] = []
+        let total = bucket.conversationTokens + bucket.proactiveTokens + bucket.nightlyTokens
+        if total > 0 {
+            let conv = Int((Double(bucket.conversationTokens) / Double(total) * 100).rounded())
+            let pro = Int((Double(bucket.proactiveTokens) / Double(total) * 100).rounded())
+            let night = max(0, 100 - conv - pro)
+            parts.append("对话 \(conv)%")
+            if bucket.proactiveTokens > 0 { parts.append("主动 \(pro)%") }
+            if bucket.nightlyTokens > 0 { parts.append("夜间 \(night)%") }
+        }
+        if bucket.imageCount > 0 {
+            parts.append("生图 \(bucket.imageCount) 张 ¥\(String(format: "%.2f", bucket.imageCNY))")
+        }
+        if bucket.otherCNY > 0 {
+            parts.append("其它 ¥\(String(format: "%.2f", bucket.otherCNY))")
+        }
+        return parts.isEmpty ? "暂无构成" : parts.joined(separator: " · ")
+    }
+
+    private func tokenText(_ count: Int) -> String {
+        guard count > 0 else { return "0" }
+        if count >= 10_000 {
+            let wan = Double(count) / 10_000
+            return wan >= 100 ? String(format: "%.0f 万", wan) : String(format: "%.1f 万", wan)
+        }
+        return "\(count)"
+    }
+
+    private func usageCNYText(_ value: Double) -> String {
+        if value <= 0 { return "¥0.00" }
+        if value < 0.01 { return "不到 ¥0.01" }
+        return String(format: "¥%.2f", value)
+    }
+
+    private func syncUsageBudgetDraft(_ config: UsageConfig) {
+        guard !usageBudgetFocused else { return }
+        let text = config.dailyTokenBudget.map(String.init) ?? ""
+        if usageBudgetDraft != text { usageBudgetDraft = text }
+    }
+
+    private func saveUsageBudget() {
+        let raw = usageBudgetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokens: Int?
+        if raw.isEmpty {
+            tokens = nil
+        } else if let value = Int(raw), value > 0 {
+            tokens = value
+        } else {
+            usageError = "填正整数（token / 天），或留空 = 不设限"
+            return
+        }
+        usageError = nil
+        Task { @MainActor in
+            if let error = await model.setUsageBudget(tokens) {
+                usageError = error
+            } else {
+                usageBudgetDraft = model.usageConfig.dailyTokenBudget.map(String.init) ?? ""
             }
         }
     }

@@ -196,41 +196,18 @@ public struct TrustPage: Equatable, Sendable {
             )
         }
 
-        // —— 3：估算花了多少
-        let pricing = ModelPricing.snapshot(for: chatModel(events: sorted))
-        var promptTokens = 0
-        var completionTokens = 0
-        for event in todayEvents where event.type == .assistantMessage {
-            guard let tokens = AssistantMessagePayload(json: event.payload).usage else { continue }
-            promptTokens += max(0, tokens.prompt)
-            completionTokens += max(0, tokens.completion)
-        }
-        var imageCNY = 0.0
-        var imageCount = 0
-        for event in todayEvents where event.type == .toolResult {
-            let payload = ToolResultPayload(json: event.payload)
-            guard payload.tool == "generate_image", payload.status == .ok,
-                  let price = number(payload.meta?["price_cny"]) else { continue }
-            imageCNY += price
-            imageCount += 1
-        }
-        let tokenCNY = round2(pricing.estimate(prompt: promptTokens, completion: completionTokens))
-        let roundedImageCNY = round2(imageCNY)
-        let otherCNY = round2(
-            usage.spendCNY.reduce(0.0) { sum, item in
-                item.key == "generate_image" ? sum : sum + max(0, item.value)
-            }
-        )
-        let hasTokenUsage = promptTokens > 0 || completionTokens > 0
-        let spend: Spend? = (hasTokenUsage || imageCount > 0 || otherCNY > 0)
+        // —— 3：估算花了多少（P10.1 起与设置「用量」共用 `UsageCost` 读模型，不各算一套）
+        let bucket = UsageCost.report(events: sorted, now: now, timeZone: timeZone, usage: usage).today
+        let hasTokenUsage = bucket.promptTokens > 0 || bucket.completionTokens > 0
+        let spend: Spend? = (hasTokenUsage || bucket.imageCount > 0 || bucket.otherCNY > 0)
             ? Spend(
-                promptTokens: promptTokens,
-                completionTokens: completionTokens,
-                tokenCNY: tokenCNY,
-                imageCount: imageCount,
-                imageCNY: roundedImageCNY,
-                otherCNY: otherCNY,
-                totalCNY: round2(tokenCNY + roundedImageCNY + otherCNY)
+                promptTokens: bucket.promptTokens,
+                completionTokens: bucket.completionTokens,
+                tokenCNY: bucket.tokenCNY,
+                imageCount: bucket.imageCount,
+                imageCNY: bucket.imageCNY,
+                otherCNY: bucket.otherCNY,
+                totalCNY: bucket.totalCNY
             )
             : nil
 
@@ -372,18 +349,6 @@ public struct TrustPage: Equatable, Sendable {
         }
     }
 
-    /// 当前对话模型（`models` 配置事件最后一条的 `chat` 路由；缺 / 坏回落默认）。
-    private static func chatModel(events: [LedgerEvent]) -> String {
-        var model = ModelRoutes.defaults.chat.model
-        for event in events where event.type == .system {
-            let payload = SystemPayload(json: event.payload)
-            guard payload.op == "config", payload.key == "models", let value = payload.value,
-                  let routes = ModelRoutes(json: value), routes.isValid else { continue }
-            model = routes.chat.model
-        }
-        return model
-    }
-
     private static func activeTimeBox(
         events: [LedgerEvent], now: Date, timeZone: TimeZone
     ) -> TimeBox? {
@@ -433,18 +398,6 @@ public struct TrustPage: Equatable, Sendable {
         case "work_message": return "给工作留言"
         default: return "做了件事"
         }
-    }
-
-    private static func number(_ value: JSONValue?) -> Double? {
-        switch value {
-        case .double(let d): return d
-        case .int(let i): return Double(i)
-        default: return nil
-        }
-    }
-
-    private static func round2(_ value: Double) -> Double {
-        (value * 100).rounded() / 100
     }
 
     private static func summarized(_ text: String, limit: Int) -> String {

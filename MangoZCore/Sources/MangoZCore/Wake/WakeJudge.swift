@@ -78,6 +78,19 @@ public struct HeartbeatVerdict: Equatable, Sendable {
 public protocol WakeJudging: Sendable {
     func judgeConnector(_ event: ConnectorEvent) async -> ConnectorVerdict?
     func judgeHeartbeat(_ candidates: [HeartbeatCandidate]) async -> HeartbeatVerdict?
+    /// P10.1 预算降级：按指定路由判（`UsageBudget` 给出便宜 Flash 档）；旧实现走默认实现忽略路由。
+    func judgeConnector(_ event: ConnectorEvent, route: ModelRoute) async -> ConnectorVerdict?
+    func judgeHeartbeat(_ candidates: [HeartbeatCandidate], route: ModelRoute) async -> HeartbeatVerdict?
+}
+
+public extension WakeJudging {
+    func judgeConnector(_ event: ConnectorEvent, route: ModelRoute) async -> ConnectorVerdict? {
+        await judgeConnector(event)
+    }
+
+    func judgeHeartbeat(_ candidates: [HeartbeatCandidate], route: ModelRoute) async -> HeartbeatVerdict? {
+        await judgeHeartbeat(candidates)
+    }
 }
 
 /// 夜间整理窄口（`NightlyOrganizer` 实现；调度器 `.dayRhythmNight` 调用）。
@@ -105,6 +118,10 @@ public struct ModelWakeJudge: WakeJudging {
     }
 
     public func judgeConnector(_ event: ConnectorEvent) async -> ConnectorVerdict? {
+        await judgeConnector(event, route: ModelRoutes.load(projector: projector).heartbeat)
+    }
+
+    public func judgeConnector(_ event: ConnectorEvent, route: ModelRoute) async -> ConnectorVerdict? {
         let pronoun = SelfProfileConfig.load(projector: projector).pronoun
         let system = """
         你是\(pronoun)的心跳预筛。判断这条连接器事件是否「出现了\(pronoun)不知道、\(pronoun)会关心的新东西」。
@@ -117,12 +134,16 @@ public struct ModelWakeJudge: WakeJudging {
             "summary": .string(event.summary),
         ])
         let user = "事件：" + (Self.encodeText(eventJSON) ?? "{}")
-        guard let json = await call(system: system, user: user) else { return nil }
+        guard let json = await call(route: route, system: system, user: user) else { return nil }
         guard let relevant = json["relevant"]?.boolValue else { return nil }
         return ConnectorVerdict(relevant: relevant, why: json["why"]?.stringValue ?? "")
     }
 
     public func judgeHeartbeat(_ candidates: [HeartbeatCandidate]) async -> HeartbeatVerdict? {
+        await judgeHeartbeat(candidates, route: ModelRoutes.load(projector: projector).heartbeat)
+    }
+
+    public func judgeHeartbeat(_ candidates: [HeartbeatCandidate], route: ModelRoute) async -> HeartbeatVerdict? {
         let pronoun = SelfProfileConfig.load(projector: projector).pronoun
         let system = """
         你是\(pronoun)的心跳预筛。看这些候选：到期/逾期前瞻、挂着的卡、待办。
@@ -138,7 +159,7 @@ public struct ModelWakeJudge: WakeJudging {
             ])
         })
         let user = "候选：" + (Self.encodeText(list) ?? "[]")
-        guard let json = await call(system: system, user: user) else { return nil }
+        guard let json = await call(route: route, system: system, user: user) else { return nil }
         guard let matter = json["matter"]?.boolValue else { return nil }
         let items = (json["items"]?.arrayValue ?? []).compactMap { item -> HeartbeatItem? in
             guard let seq = item["ref_seq"]?.intValue else { return nil }
@@ -147,8 +168,7 @@ public struct ModelWakeJudge: WakeJudging {
         return HeartbeatVerdict(matter: matter, items: items)
     }
 
-    private func call(system: String, user: String) async -> JSONValue? {
-        let route = ModelRoutes.load(projector: projector).heartbeat
+    private func call(route: ModelRoute, system: String, user: String) async -> JSONValue? {
         let request = ModelRequest(
             model: route.model,
             messages: [

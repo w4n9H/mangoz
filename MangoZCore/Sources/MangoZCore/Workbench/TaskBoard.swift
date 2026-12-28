@@ -74,6 +74,7 @@ public actor TaskBoard {
     private let probe: @Sendable () -> SandboxStatus
     private let allowNoSandbox: Bool
     private let onChange: (@Sendable () -> Void)?
+    private let usageMeter: UsageMeter
 
     private var tasks: [String: WorkTask] = [:]
     /// 等待起 worker 的任务（FIFO）：新 `queued` 与并发满时排队的 `continue`。
@@ -104,7 +105,8 @@ public actor TaskBoard {
         home: URL = URL(fileURLWithPath: NSHomeDirectory()),
         probe: @escaping @Sendable () -> SandboxStatus = { SandboxProbe.check() },
         allowNoSandbox: Bool = ProcessInfo.processInfo.environment["MANGOZ_WORK_NO_SANDBOX"] == "1",
-        onChange: (@Sendable () -> Void)? = nil
+        onChange: (@Sendable () -> Void)? = nil,
+        usageMeter: UsageMeter? = nil
     ) {
         self.root = root
         self.home = home
@@ -117,6 +119,7 @@ public actor TaskBoard {
         self.probe = probe
         self.allowNoSandbox = allowNoSandbox
         self.onChange = onChange
+        self.usageMeter = usageMeter ?? UsageMeter(clock: clock)
         self.tasks = (try? projector.workState().tasks) ?? [:]
     }
 
@@ -626,13 +629,46 @@ public actor TaskBoard {
             workbenchTmpRoot: AppPaths.workbenchTmpDirectory(root: root), taskID: taskID
         )
         let profileURL = AppPaths.workbenchSandboxDirectory(root: root).appending(path: "\(taskID).sb")
-        let thinking = pendingThinking.removeValue(forKey: taskID) ?? resolvedThinking(modelID: task.model)
+        var runModel = task.model
+        var thinking = pendingThinking.removeValue(forKey: taskID) ?? resolvedThinking(modelID: task.model)
+        // P10.1 预算闸（后台 / 非常驻）：超限先降便宜 Flash 档；已是 Flash 低档则本次跳过（任务记失败，明天可续）
+        let usageConfig = UsageConfig.load(projector: projector)
+        let currentRoute = WorkerModelCatalog.option(forID: runModel).map {
+            ModelRoute(model: $0.requestID, thinking: thinking)
+        }
+        let budgetAction = UsageBudget.action(
+            scene: .background,
+            todayTokens: await usageMeter.todayTokens(),
+            budget: usageConfig.effectiveBudget,
+            current: currentRoute
+        )
+        switch budgetAction {
+        case .allow:
+            break
+        case .degrade(let cheaper):
+            if let cheaperID = WorkerModelCatalog.id(forRequestID: cheaper.model) {
+                runModel = cheaperID
+                thinking = cheaper.thinking
+                try? await UsageDegradeMarker.markIfNeeded(
+                    writer: writer, projector: projector, now: clock.now()
+                )
+            }
+        case .skip:
+            try? await UsageDegradeMarker.markIfNeeded(
+                writer: writer, projector: projector, now: clock.now()
+            )
+            await failBeforeStart(
+                taskID: taskID, code: "budget_exceeded",
+                reason: "今天用量已到预算，工作台后台任务先暂停（明天再试）"
+            )
+            return
+        }
         let spec = WorkerRunSpec(
             taskID: taskID,
             worktree: worktree,
             taskTmp: taskTmp,
             prompt: prompt,
-            model: task.model,
+            model: runModel,
             thinking: thinking,
             maxSteps: config.maxSteps,
             timeout: config.timeoutSeconds,

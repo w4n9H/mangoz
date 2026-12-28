@@ -4,9 +4,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- **成本可见可设限（P10.1）**：设置「模型」页新增「用量」块（本周 token 入 / 出、估算 ¥ 固定标「估算 · 以账单为准」、构成条（对话 / 主动 / 夜间 / 生图 / 其它）、每日 token 预算输入（默认 100 万 / 天，留空保存 = 不设限）、降级规则说明；无数据时显示「还没有用量记录」）。新增共享读模型 `UsageCost`（`UsageBucket` / `UsageReport`；`ModelPricing` 与 `TrustUsage` 从今日一页迁入，两处共用同一份数字），预算配置 `UsageConfig`（`system(config, key:"usage")` → `meta.usage`：`daily_token_budget` / `degraded_day` / `reason`）与纯函数 `UsageBudget.action`。超预算按序降级：后台（夜间整理 / 心跳判定 / 工作台 worker）先降 Flash 档（M4 → M3.1-Flash/low，Flash 降思考档），仍超则跳过（夜间记 `nightly(failed)`、worker 记 `budget_exceeded`、心跳记 `gate.budget`）；纯主动（心跳 / 定时 / 事件 / 清晨简报 / 周记 / 工作台提醒）在门 2 停，沿用「暂停主动」同一套静默记账、次日恢复；**对话永不拦不降档**；红线 / 安全类不降级。降级当天在今日一页补一行提示，`degraded_day` 当日只写一次、次日自动失效。`UsageMeter` 增 token 计数与启动回填（只记已入账的对话 / 主动 / 夜间）；口径边界：心跳判定与工作台 worker 的 token 暂未入账，也不计入预算判定（界面已写明）。新增 `UsageCostTests` / `UsageBudgetTests` 共 14 例。
+
 ### Fixed
 
 - **「今天一页」补「恢复主动」**：暂停主动后原按钮仍可点（再点只是从现在重新计时 2 小时），且没有恢复入口，误点只能等 2 小时到期或去设置层「恢复默认」整份清空 policy。现在暂停中卡片按钮改为「恢复主动」（`AppModel.resumeProactive()`：只把 `proactive_paused_until` 写到现在，到期即失效，保留其它 policy 字段与红线记录），暂停按钮在暂停中收起；评估页横幅不再显示已过期的暂停（`AppModel.activeEvalPolicy`）。`RedlineGuardTests` 新增 1 例。
+
+### Verification
+
+- 门禁：`./scripts/gate.sh` → Core 单测 `1128` cases 绿（2 例既有 skip、0 失败）、App 构建 warnings=0。
 
 ## [0.2.0] - 2026-12-28
 

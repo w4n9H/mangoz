@@ -962,6 +962,8 @@ public actor AgentRuntime: WakeRunning {
             latencyMs: firstTokenMs
         )
         try projector.apply(assistantEvent)
+        // P10.1：入账的 token 记进共享用量计（预算判定与账本读模型同口径）
+        await usageMeter.recordTokens(usage)
         _ = try? snapshots.prune(now: clock.now())
         return TurnResult(
             turn: turn,
@@ -1088,6 +1090,7 @@ public actor AgentRuntime: WakeRunning {
                 originSeq: request.wakeSeq, kind: request.kind, grounding: grounding
             )
             try projector.apply(event)
+            await usageMeter.recordTokens(usage)
             assistantSeq = event.seq
         }
         _ = try? snapshots.prune(now: clock.now())

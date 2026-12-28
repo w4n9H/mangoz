@@ -298,6 +298,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var archiveOverview = ArchiveOverview()
     /// P9.3 今日一页（信任面读模型；纯函数从账本 + 投影算，不调模型）
     @Published private(set) var trustPage = TrustPage.empty
+    /// P10.1：用量读模型（本周 / 今日 token 与估算 ¥）与预算配置（`meta.usage`）
+    @Published private(set) var usageReport: UsageReport = .empty
+    @Published private(set) var usageConfig: UsageConfig = .defaultConfig
     /// 合盖补账摘要（内存，来自 `WakeScheduler.reconcileSummary`）
     @Published private(set) var reconcileSummary: ReconcileSummary?
     /// 主权动作 / 配置保存失败原因（叙事层顶部短提示）
@@ -571,7 +574,8 @@ final class AppModel: ObservableObject {
                     Task { @MainActor [weak self] in
                         self?.refreshWorkTasks()
                     }
-                }
+                },
+                usageMeter: meter
             )
             workbench = board
             workRecoveryCount = await board.recoverOnStartup()
@@ -649,7 +653,8 @@ final class AppModel: ObservableObject {
                 reader: session.reader,
                 projector: session.projector,
                 model: client,
-                clock: clock
+                clock: clock,
+                usageMeter: meter
             )
             self.nightly = nightly
             let judge = ModelWakeJudge(model: client, projector: session.projector, timeZone: .current)
@@ -1130,6 +1135,8 @@ final class AppModel: ObservableObject {
         var brief = 0
         var ask = 0
         var autoRevision = 0
+        var todayPrompt = 0
+        var todayCompletion = 0
         let week = ISOWeek.window(containing: now, timeZone: .current)
         for event in events {
             guard let ts = Timestamp.parse(event.ts) else { continue }
@@ -1137,7 +1144,12 @@ final class AppModel: ObservableObject {
                 if event.type == .wake {
                     if WakePayload(json: event.payload).op == "schedule" { selfWake += 1 }
                 } else if event.type == .assistantMessage {
-                    let kind = AssistantMessagePayload(json: event.payload).kind
+                    let payload = AssistantMessagePayload(json: event.payload)
+                    if let tokens = payload.usage {
+                        todayPrompt += max(0, tokens.prompt)
+                        todayCompletion += max(0, tokens.completion)
+                    }
+                    let kind = payload.kind
                     if kind == "proactive" {
                         proactive += 1
                     } else if kind == "brief" {
@@ -1146,6 +1158,10 @@ final class AppModel: ObservableObject {
                     } else if kind == "weekly" || kind == "work" {
                         proactive += 1
                     }
+                } else if event.type == .nightly {
+                    let usage = NightlyPayload(json: event.payload).usage
+                    todayPrompt += max(0, usage.prompt)
+                    todayCompletion += max(0, usage.completion)
                 } else if event.type == .approval {
                     let payload = ApprovalPayload(json: event.payload)
                     if payload.tool == QuestionLedger.askTool, payload.status == .requested {
@@ -1166,6 +1182,10 @@ final class AppModel: ObservableObject {
         if ask > 0 { await meter.hydrate(kind: "ask", used: ask) }
         if autoRevision > 0 {
             await meter.hydrate(kind: UsageMeter.autoRevisionKind, used: autoRevision)
+        }
+        // P10.1：今日已入账 token（对话 / 主动 / 夜间）回填给预算判定
+        if todayPrompt > 0 || todayCompletion > 0 {
+            await meter.hydrateTokens(prompt: todayPrompt, completion: todayCompletion)
         }
     }
 
@@ -1864,11 +1884,53 @@ final class AppModel: ObservableObject {
         lookbackConfig = LookbackConfig.load(projector: session.projector)
         if ledgerChanged || secondLayer != nil {
             refreshEval(events: feedEvents)
+            refreshUsage(events: feedEvents)
         }
         if narrativeOpen {
             refreshNarrative(events: feedEvents)
         }
         refreshReconcileSummary()
+    }
+
+    // MARK: - 用量与预算（P10.1）
+
+    /// 重算用量读模型 + 读 `meta.usage`（与「今日一页」共用 `UsageCost`，数字只有一套）。
+    private func refreshUsage(events: [LedgerEvent]) {
+        guard let session else { return }
+        let now = clock?.now() ?? Date()
+        let config = UsageConfig.load(projector: session.projector)
+        if usageConfig != config { usageConfig = config }
+        let report = UsageCost.report(
+            events: events, now: now, timeZone: .current, usage: .empty
+        )
+        if usageReport != report { usageReport = report }
+    }
+
+    /// 今天是否已因预算降级（读 `meta.usage.degraded_day`，次日自动失效）。
+    var usageDegradedToday: Bool {
+        let day = Timestamp.dayString(from: clock?.now() ?? Date(), timeZone: .current)
+        return usageConfig.isDegraded(on: day)
+    }
+
+    /// 设置层保存每日 token 预算（空 = 不设限）：写 `system(config, key:"usage")` → 折库；
+    /// 保留当日降级标记等其它字段；失败回滚。
+    func setUsageBudget(_ tokens: Int?) async -> String? {
+        guard let session else { return "还没准备好，稍后再试" }
+        let previous = usageConfig
+        let next = previous.withBudget(tokens)
+        guard next != previous else { return nil }
+        usageConfig = next
+        do {
+            let event = try await session.writer.appendSystemConfig(key: "usage", value: next.json)
+            try session.projector.apply(event)
+            usageConfig = UsageConfig.load(projector: session.projector)
+            refreshUsage(events: feedEvents)
+            return nil
+        } catch {
+            usageConfig = previous
+            NSLog("MangoZ save usage budget failed: \(error)")
+            return "没存上：\(Self.shortReason(error))"
+        }
     }
 
     /// 按保留窗口重建时间流（只折窗口内那段事件，成本不随历史线性增长）。

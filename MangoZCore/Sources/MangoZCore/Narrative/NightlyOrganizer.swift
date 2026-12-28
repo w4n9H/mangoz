@@ -38,6 +38,7 @@ public actor NightlyOrganizer {
     private let idGen: IDGen
     private let snapshots: SnapshotStore
     private let cacheDirectory: URL
+    private let usageMeter: UsageMeter
     private var isRunning = false
     /// P2b：一次夜间运行开始时从投影读定的 nightly 路由，三次调用共用
     private var activeRoute: ModelRoute = ModelRoutes.defaults.nightly
@@ -51,7 +52,8 @@ public actor NightlyOrganizer {
         clock: Clock = SystemClock(),
         timeZone: TimeZone = .current,
         idGen: IDGen = IDGen(),
-        snapshotStore: SnapshotStore? = nil
+        snapshotStore: SnapshotStore? = nil,
+        usageMeter: UsageMeter? = nil
     ) {
         self.writer = writer
         self.reader = reader
@@ -62,6 +64,7 @@ public actor NightlyOrganizer {
         self.idGen = idGen
         self.snapshots = snapshotStore ?? SnapshotStore(directory: AppPaths.snapshotsDirectory(root: root))
         self.cacheDirectory = AppPaths.cacheDirectory(root: root)
+        self.usageMeter = usageMeter ?? UsageMeter(clock: clock, timeZone: timeZone)
     }
 
     // MARK: - 入口
@@ -131,6 +134,33 @@ public actor NightlyOrganizer {
         // 1. 取数：空日直接 ok（不调模型）
         if business.isEmpty {
             return await finish(NightlyPayload(day: day, status: "ok"))
+        }
+
+        // P10.1 预算闸（后台 / 非常驻）：超限先降便宜 Flash 档；已是 Flash 低档则今夜跳过，
+        // 写一条 nightly(failed) 说明（force 可手动重跑），并记当日降级标记。
+        let instant = clock.now()
+        let usageConfig = UsageConfig.load(projector: projector)
+        let budgetAction = UsageBudget.action(
+            scene: .background,
+            todayTokens: await usageMeter.todayTokens(),
+            budget: usageConfig.effectiveBudget,
+            current: activeRoute
+        )
+        switch budgetAction {
+        case .allow:
+            break
+        case .degrade(let cheaper):
+            activeRoute = cheaper
+            try? await UsageDegradeMarker.markIfNeeded(
+                writer: writer, projector: projector, now: instant, timeZone: timeZone
+            )
+        case .skip:
+            try? await UsageDegradeMarker.markIfNeeded(
+                writer: writer, projector: projector, now: instant, timeZone: timeZone
+            )
+            return await finish(NightlyPayload(
+                day: day, status: "failed", error: "今天用量已到预算，夜间整理跳过"
+            ))
         }
 
         let daySeqSet = Set(dayEvents.map(\.seq))
@@ -466,6 +496,12 @@ public actor NightlyOrganizer {
     // MARK: - 收尾 / 工具
 
     private func finish(_ payload: NightlyPayload) async -> RunOutcome {
+        // P10.1：把本次入账的 token 记进共享用量计（与落账 `nightly.usage` 同口径）
+        if payload.usage.prompt > 0 || payload.usage.completion > 0 {
+            await usageMeter.recordTokens(TokenUsage(
+                prompt: payload.usage.prompt, completion: payload.usage.completion
+            ))
+        }
         do {
             // P6.4：每天夜间顺带扫一次 7 天过期提案（冻结时也扫，过期与冻结无关）
             if payload.status == "ok" {

@@ -128,6 +128,33 @@ public actor UsageMeter {
         spendCNY[kind]?[bucketKey(period: .day, at: clock.now())] ?? 0
     }
 
+    // MARK: - P10.1 token 用量（按自然日累计；预算判定 / 增量计数用）
+
+    private var promptTokensByDay: [String: Int] = [:]
+    private var completionTokensByDay: [String: Int] = [:]
+
+    /// 记一次模型调用的 token 用量（只记已落账的：对话 / 主动的 `assistant_message`、夜间的 `nightly`）。
+    public func recordTokens(_ usage: TokenUsage) {
+        guard usage.prompt > 0 || usage.completion > 0 else { return }
+        let key = bucketKey(period: .day, at: clock.now())
+        promptTokensByDay[key, default: 0] += max(0, usage.prompt)
+        completionTokensByDay[key, default: 0] += max(0, usage.completion)
+    }
+
+    /// 启动回填：把今天的 token 计数抬到 `prompt` / `completion`（只增不减）。
+    public func hydrateTokens(prompt: Int, completion: Int) {
+        guard prompt > 0 || completion > 0 else { return }
+        let key = bucketKey(period: .day, at: clock.now())
+        promptTokensByDay[key] = max(promptTokensByDay[key] ?? 0, max(0, prompt))
+        completionTokensByDay[key] = max(completionTokensByDay[key] ?? 0, max(0, completion))
+    }
+
+    /// 今天已入账的 token 合计（prompt + completion）。
+    public func todayTokens() -> Int {
+        let key = bucketKey(period: .day, at: clock.now())
+        return (promptTokensByDay[key] ?? 0) + (completionTokensByDay[key] ?? 0)
+    }
+
     private func bucketKey(period: UsagePeriod, at date: Date) -> String {
         switch period {
         case .day:

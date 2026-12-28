@@ -1062,6 +1062,11 @@ public final class Projector: @unchecked Sendable {
                     if let config = LookbackConfig(json: value) {
                         try setMetaLocked("lookback", config.canonicalText)
                     }
+                case "usage":
+                    // P10.1：每日 token 预算 / 当日降级标记（非法值忽略、保留旧 meta）
+                    if let config = UsageConfig(json: value) {
+                        try setMetaLocked("usage", config.canonicalText)
+                    }
                 default:
                     break
                 }

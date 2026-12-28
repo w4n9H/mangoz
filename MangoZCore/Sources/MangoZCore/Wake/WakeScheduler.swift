@@ -168,6 +168,41 @@ public actor WakeScheduler: WakeScheduling {
         RelationPreferences.current(projector: projector, now: clock.now())
     }
 
+    // MARK: - P10.1 用量预算闸
+
+    /// 门 2 用偏好：今日 token 已到预算 → 把主动上限压到 0（与「暂停所有主动」同一套门 2 语义：
+    /// 主动 / 简报 / 周记 / 连接器 / 工作台提醒全停，静默记账，到次日自动恢复；用户对话不过门 2 不受影响）。
+    private func gatedPreferences(now: Date) async -> RelationPreferences {
+        var prefs = relationPreferences()
+        guard UsageBudget.isOver(
+            todayTokens: await usageMeter.todayTokens(),
+            budget: UsageConfig.load(projector: projector).effectiveBudget
+        ) else { return prefs }
+        prefs.proactiveDailyLimit = 0
+        try? await UsageDegradeMarker.markIfNeeded(
+            writer: writer, projector: projector, now: now, timeZone: timeZone
+        )
+        return prefs
+    }
+
+    /// 后台 / 非常驻调用的预算判定（心跳判定 / 连接器判定）：超限先降 Flash 档，已是 Flash 低档则跳过；
+    /// 首次触发时写当日降级标记。
+    private func backgroundBudgetAction(
+        route: ModelRoute, now: Date
+    ) async -> UsageBudgetAction {
+        let action = UsageBudget.action(
+            scene: .background,
+            todayTokens: await usageMeter.todayTokens(),
+            budget: UsageConfig.load(projector: projector).effectiveBudget,
+            current: route
+        )
+        if case .allow = action { return action }
+        try? await UsageDegradeMarker.markIfNeeded(
+            writer: writer, projector: projector, now: now, timeZone: timeZone
+        )
+        return action
+    }
+
     /// 连接器事件注入入口（P7 真适配器调用）：同 id 二次忽略；返回是否入队。
     @discardableResult
     public func enqueueConnectorEvent(_ event: ConnectorEvent) -> Bool {
@@ -555,7 +590,28 @@ public actor WakeScheduler: WakeScheduling {
         let shadow = capabilities.heartbeatShadow
 
         // 先判相关度（heartbeat 路由）；解析失败 / 不相关 → 静默并移出队列
-        guard let verdict = await judge?.judgeConnector(event) else {
+        // P10.1 预算：判定是后台调用 → 超限先降 Flash 档，已是 Flash 低档则本次跳过（队列留到明早再判）
+        let connectorJudgeRoute = ModelRoutes.load(projector: projector).heartbeat
+        let connectorBudget = await backgroundBudgetAction(route: connectorJudgeRoute, now: now)
+        if case .skip = connectorBudget {
+            var updated = entry
+            updated.nextAttemptAt = WakeSchedule.nextMorning(
+                after: now, timeZone: timeZone, preferences: relationPreferences()
+            )
+            pendingConnectors[id] = updated
+            ticks.append(
+                kind: .connectorEvent, slot: "-", decision: .deferred,
+                why: "gate.budget", ms: elapsedMS(since: started)
+            )
+            return
+        }
+        let verdict: ConnectorVerdict?
+        if case .degrade(let degradedRoute) = connectorBudget {
+            verdict = await judge?.judgeConnector(event, route: degradedRoute)
+        } else {
+            verdict = await judge?.judgeConnector(event)
+        }
+        guard let verdict else {
             deliveredConnectorIDs.insert(id)
             pendingConnectors.removeValue(forKey: id)
             ticks.append(
@@ -581,7 +637,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences()
+            preferences: await gatedPreferences(now: now)
         )
         switch gate2 {
         case .pass:
@@ -831,7 +887,25 @@ public actor WakeScheduler: WakeScheduling {
             )
             return
         }
-        guard let verdict = await judge?.judgeHeartbeat(candidates) else {
+        // P10.1 预算：心跳判定是后台调用 → 超限先降 Flash 档，已是 Flash 低档则跳过（静默记账）
+        let heartbeatJudgeRoute = ModelRoutes.load(projector: projector).heartbeat
+        let heartbeatBudget = await backgroundBudgetAction(route: heartbeatJudgeRoute, now: now)
+        if case .skip = heartbeatBudget {
+            consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
+            ticks.append(
+                kind: .heartbeat, slot: slotText, decision: .silent,
+                why: "gate.budget", ms: elapsedMS(since: started),
+                shadow: shadow ? true : nil, would: shadow ? "silent" : nil
+            )
+            return
+        }
+        let verdict: HeartbeatVerdict?
+        if case .degrade(let degradedRoute) = heartbeatBudget {
+            verdict = await judge?.judgeHeartbeat(candidates, route: degradedRoute)
+        } else {
+            verdict = await judge?.judgeHeartbeat(candidates)
+        }
+        guard let verdict else {
             consecutiveSilentHeartbeats = min(consecutiveSilentHeartbeats + 1, 8)
             ticks.append(
                 kind: .heartbeat, slot: slotText, decision: .silent,
@@ -857,7 +931,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences()
+            preferences: await gatedPreferences(now: now)
         )
         switch gate2 {
         case .pass:
@@ -1181,7 +1255,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: true,
-            preferences: relationPreferences()
+            preferences: await gatedPreferences(now: now)
         )
         switch gate2 {
         case .pass:
@@ -1353,7 +1427,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt,
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences()
+            preferences: await gatedPreferences(now: now)
         )
         switch gate2 {
         case .pass:
@@ -1508,7 +1582,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences(), recentChatExempt: true
+            preferences: await gatedPreferences(now: now), recentChatExempt: true
         )
         switch gate2 {
         case .deferred, .silent:
@@ -1698,7 +1772,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences(), recentChatExempt: true
+            preferences: await gatedPreferences(now: now), recentChatExempt: true
         )
         var gateQuiet = false
         switch gate2 {
@@ -1822,7 +1896,7 @@ public actor WakeScheduler: WakeScheduling {
             let gate2 = WakeGate.canSpeak(
                 now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
                 budget: budget, userBusy: userBusy, isMorningBrief: false,
-                preferences: relationPreferences(), recentChatExempt: true
+                preferences: await gatedPreferences(now: now), recentChatExempt: true
             )
             if gate2.passed {
                 let evidence = [wake.createdSeq]
@@ -2032,7 +2106,7 @@ public actor WakeScheduler: WakeScheduling {
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: relationPreferences(), recentChatExempt: true
+            preferences: await gatedPreferences(now: now), recentChatExempt: true
         )
         var gateQuiet = false
         switch gate2 {

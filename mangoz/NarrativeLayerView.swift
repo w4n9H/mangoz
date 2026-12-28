@@ -367,6 +367,13 @@ struct NarrativeLayerView: View {
                 trustData(page)
             }
             trustRevocable(page)
+            if model.usageDegradedToday {
+                Text("今天用量到了预算：后台已降 Flash、主动已停；你发来的对话照常回，次日恢复。")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help("预算与降级规则在 设置 → 模型 → 用量；只统计已入账的 token。")
+            }
             Text(TrustPage.irreversibleNote)
                 .font(ZTheme.mono(8))
                 .foregroundStyle(ZTheme.muted)
