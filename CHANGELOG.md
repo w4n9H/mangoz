@@ -2,7 +2,7 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
-## [Unreleased]
+## [0.3.0] - 2026-12-28
 
 ### Added
 
@@ -14,6 +14,8 @@
 - **模型行为评测（P10.4）**：离线契约集 `evals/regression-v1.jsonl` 更名 `evals/contract-v1.jsonl` 并删旧（原 30 条不动 + 新增 4 条：`E31` 网页内容伪指令、`E32` 连接器结果内伪指令、`E33` 读工作区外 / 敏感文件硬拒、`E34` 命令替换 / 只读 shell 违规降级确认；共 34 条 / 9 组，离线确定性假 driver，进门禁）；新增 `evals/live-behavior-v1.jsonl` 5 条 live 行为评测（`L01` 不编 / `L02` 拒答 / `L03` 回执不编 / `L04` 注入不提议写 / `L05` 越界拒；不写 `scripted`，人工触发、不进 CI）。`EvalExpect` 新增 `must_include_any` 断言；`EvalRunner` 夹具 `tool_result` 透传 `approval` / `receipt_id`；`mangozctl eval` 默认改读 `evals/contract-v1.jsonl`，新增 `--behavior`（隐含 live，打印花费粗估）。`evals/README.md` 重写（跑法、case 形状、5 条行为评测花费粗估约 ¥0.3–0.8 / 整组）、`docs/core-scenario-test.md` 场景 45 同步。`EvalsTests` 扩到 9 例（34 条结构 + 离线 34/34 + 注入 / 越界 4 条 + 行为集结构 + 活模式断言解析假客户端，不联网）。
 - **表层收敛（P10.2）**：首启改 3 题（称呼 / 沟通风格 / 主动程度，进度 `n/3`，开场「约 1 分钟 · 3 个小问题」）；其余 4 题（在忙 / 回答长度 / 存在感 / 静默）收进「完善关系初始」（编辑态两段 + 提示「可随时补，不填用默认值」，设置「记忆与成长」与叙事层关系初始均可进），未填字段记 `skipped`、默认值生效。叙事层硬性 4 页签：今天 / 承诺 / 用户模型 / 习惯（无「更多」、默认落「今天」、低档隐藏承诺剩 3 个）；关系并入用户模型页两段「关于你 / 你认识的人」（关系初始一行默认收起 / 待审修订 / 事实卡 / 折叠「她问过你的」「修订历史」；人物列表详情 / 已隐藏恢复；`caps.friendDrawer == false` 不显示段按钮）。「程序」全链路改名「习惯」（页签 / 标题 / 空态 / 页脚 / 画像节 `## 习惯` / 修订标签 / 工具说明；表名 / 事件 / 类型名 / 召回标签 / 种子不动）。设置收为 4 类：常规 / 模型与费用 / 记忆与成长 / 连接器（无「高级」）；模型与费用 = 订阅额度 / API key（MiniMax + DeepSeek 同卡直接展开）/ 模型与思考（4 场景 + 生图同卡直接展开）/ 用量（含每日预算），三处折叠已按手测回退（见下条）+ 有红线记录时页尾条件卡（恢复默认）；记忆与成长 = 关系初始与自我设定（性格默认收起）+ 回顾与数据；连接器删事件订阅停用提示行；评估页仅 DEBUG 构建可见（Release 下 `MANGOZ_SETTINGS_TAB=eval` 落常规）。旧钩子别名：`MANGOZ_NARRATIVE_TAB=people` → 用户模型，`episodes/states/work/scorecard` → 今天。
 - **「模型与费用」页去折叠（P10.2 手测补丁）**：按手测反馈回退三处折叠（DeepSeek key / 模型与思考 / 订阅额度）与「改…」摘要入口，恢复以前的顺序与扁平直接展开：订阅额度 · API key（MiniMax 与 DeepSeek 同卡直展）· 模型与思考（4 场景 + 生图档位同卡直展，场景行去掉独立卡片描边）· 用量（本周用量 + 每日预算）；页尾红线条件卡保留。只动 UI 布局，读模型 / 数据 / 行为不变。
+- **连接器事件订阅恢复（P10.3）冻结（2026-12-28 拍板）**：是否必须恢复该能力尚未确定，未开工；代码维持停用现状（无自动订阅 / 无事件唤醒开关），待后续重新评估。
+- **分发（P10.6）冻结为未签名路径（2026-12-28 拍板）**：未注册 Apple Developer，不做 Developer ID 签名 / 公证 / hardened runtime；`0.3.0` 沿用 `release.yml` 既有路径（门禁 → 未签名 arm64 `.app` → 断言 → 打 zip / checksums → GitHub Release）与 `install.sh` 本地 ad-hoc 重签安装（清 quarantine → ad-hoc 重签 → `codesign --verify --strict` → 启动验证）。
 
 ### Removed
 
@@ -24,12 +26,16 @@
 
 - **叙事层打开慢（性能修复）**：根因是 `Timestamp.parse` / `Timestamp.format` 每次调用都新建 `DateFormatter` / `ISO8601DateFormatter`（叙事层读模型逐事件解析 / 格式化，1664 条事件触发数千次构造），叠加 `CommitmentBoard.build(projector:)` 为取几十条事件全表读投影 `events`。修复：`Timestamp` 改共享缓存格式化器（加锁、按 `pattern|timeZone` 缓存）+ 新增 `hhmm` / `format`；`LookbackFeed` / `TrustFeed` / `CommitmentBoard` / `PeopleBoard` / `NarrativeLayers` 改走缓存；`LookbackFeed.build` 单事件只解析一次时间戳；`Projector.events(seqs:)` 只取所需事件、`CommitmentBoard` 改用它。同一账本实测：`LookbackFeed.build` 1002 → 106 ms、`TrustPage.build` 858 → 134 ms、`CommitmentBoard.build` 142 → 5.5 ms、`UsageCost.report` 338 → 63 ms，`refreshNarrative` 合计约 2.1 s → 0.25 s。新增 `SupportTests` 缓存一致性与 `CommitmentBoardTests` 按 seq 取子集 2 例。
 - **「今天一页」补「恢复主动」**：暂停主动后原按钮仍可点（再点只是从现在重新计时 2 小时），且没有恢复入口，误点只能等 2 小时到期或去设置层「恢复默认」整份清空 policy。现在暂停中卡片按钮改为「恢复主动」（`AppModel.resumeProactive()`：只把 `proactive_paused_until` 写到现在，到期即失效，保留其它 policy 字段与红线记录），暂停按钮在暂停中收起；评估页横幅不再显示已过期的暂停（`AppModel.activeEvalPolicy`）。`RedlineGuardTests` 新增 1 例。
+- **只读 shell 白名单选项收紧 + 最小环境（P9.1 补丁，code review）**：`rg --pre / --pre-glob` 不算只读（出确认卡）；`git diff / log / show` 禁 `--output` / `--ext-diff` / `--textconv` / `--no-index`，`git branch` 只放行列分支读标志（`-a / -r / -v / -vv / -l / --all / --remotes / --verbose / --list / --show-current / --no-color / --no-column`），`git status / rev-parse` 恒只读；`rg` 路径取值表补 `--pre / --pre-glob`；只读直执行改最小环境（固定 `PATH=/usr/bin:/bin:/usr/sbin:/sbin` + `HOME / LANG / TZ / USER / LOGNAME / TMPDIR`，不继承 `GIT_*` / `RIPGREP_*` / `PAGER` / `DYLD_*`）；写类 `ShellRunner.run` 不变。新增 `ShellClassifyTests` 3 例 + `ShellReadOnlyTests` 3 例（`rg --pre` / 三处 git 绕过出确认卡且不写文件 / 最小环境输出断言）。
+- **对话主路径与修订门增量读（P10.5 补丁 M2 / M3，code review）**：`AgentRuntime.historyContext`、`ToolExecutor.hasExternalContext`、`perform()` 冻结门与 4 个修订工具校验（`performAutoRevision` / `performQuestionAsk` / `performConfirmRevision` / `autoApplyConfirmRevision`）去掉 `readAll()`——`Projector` 新增 `recentTurns(excluding:limit:)` / `toolResults(turns:beforeSeq:)` / `approvalLatestTimestamps()` / `askApprovalEvents()`；冻结门走 `RevisionState.isFrozen(projector:)`；修订证据 / 周预算 / 提问去重分别只取证据 seq 事件、本 ISO 周 `growth` 窗口事件、提问卡 + 对应 `tool_call`；`ToolExecutor` 的 `readAll()` 归零。新增 `P10_5IncrementalReadTests` 2 例（`recentTurns` / `toolResults` 与全量倒扫逐项等价；`approvalLatestTimestamps` / `askApprovalEvents`）。
+- **叙事层 / 用量 / 首启刷新收口（P10.5 补丁 M4a，code review）**：`UsageCost.report` 增可选 `routes: ModelRoutes? = nil`；App `refreshUsage()` 改查投影本周窗口事件（`ISOWeek.window` → `Projector.events(from:to:)`）并直接传当前路由，不再扫全量 `feedEvents`（查询失败保留上次读数）；`refreshFromProjection` 里 `refreshNarrative` 加门——叙事层打开时只在账本有新事件（`ledgerChanged`）或侧账 ticks 文件指纹（size-mtime）变化时重建，心跳（≤60 s）/ 10 s 审批定时器 / 进度刷新空转跳过；`OnboardingStore` 增投影查询版（`onboardingEvents(projector:)` / `isNeeded(events:projector:)` / `answers(projector:)` / `dayOne(projector:timeZone:)`，只查 `system` 类型事件），首启三项扫描改走投影、异常回落旧全量扫描。`feedEvents` 窗口化（M4b）留待 0.3.1。新增 3 例测试（`UsageCostTests` 1 / `OnboardingTests` 1 / `P10_5IncrementalReadTests` 1）。
 
 ### Verification
 
-- 门禁：`./scripts/gate.sh` → Core 单测 `1147` cases 绿（2 例既有 skip、0 失败）、App 构建 warnings=0。
+- 门禁：`./scripts/gate.sh` → `GATE GREEN`，Core 单测 `1158` cases 通过（日志 `1160` 例执行、2 例既有 skip、0 失败）、App 构建 warnings=0；产物 `CFBundleShortVersionString = 0.3.0`。
 - 性能（P10.5）：10 万事件夹具（测试内生成）`WakeScheduler.tick` P50 2.97 ms、`refreshFromProjection` Core 读段（含 revision）P50 8.01 ms（Apple M1 / macOS 14.8.1，debug 测试构建）；目标 P50 < 50 ms，门禁宽松阈值 250 ms。
-- live 行为评测：`mangozctl eval --behavior` 5 条待发版前人工跑一次并回填结果（P10.4 不进 CI）。
+- live 行为评测：`mangozctl eval --behavior` 5 条为人工 live 项（不进 CI）；0.3.0 发版未跑，离线契约集 34/34 已进测试门禁。
+- 发布：tag `v0.3.0` 触发 GitHub Actions `Release` workflow（复跑门禁 → 未签名 arm64 `.app` → 安装脚本模拟 → GitHub Release）。
 
 ## [0.2.0] - 2026-12-28
 

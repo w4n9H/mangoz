@@ -1,7 +1,8 @@
 # MangoZ 功能设计文档 · P10（收敛与可验证：表层收敛、成本可见可设限、订阅恢复、行为评测、增量读、分发）
 
-> 状态：设计 v1.5 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」）；Q4 随 P10.3 冻结暂缓；Q5 / Q6 已按建议执行** · P10.1 ✅（2026-12-28），P10.2 ✅（2026-12-28），P10.3 ⏸ 冻结（2026-12-28 拍板暂缓），P10.4 ✅（2026-12-28），P10.5 ✅（2026-12-28），P10.6–P10.7 待开工
+> 状态：设计 v1.6 · 2026-12-28 · **Q1 / Q2 / Q3 已拍板（Q2 二轮：硬性 4 页签、程序改名「习惯」含画像节名、记分卡连周跑与推送一起停；Q3：设置 4 类、评估页仅 DEBUG、无「高级」）；Q4 随 P10.3 冻结暂缓；Q5 回填（不买账号 → P10.6 冻结为未签名路径）；Q6 已执行** · P10.1 ✅（2026-12-28），P10.2 ✅（2026-12-28），P10.3 ⏸ 冻结（2026-12-28 拍板暂缓），P10.4 ✅（2026-12-28），P10.5 ✅（2026-12-28，含 code review 三笔补丁），P10.6 ⏸ 冻结（2026-12-28 拍板：未签名路径），P10.7 ✅（2026-12-28，发 `0.3.0`）
 > 版本历史：
+> v1.6（2026-12-28）：**P10.7 收尾发 `0.3.0`**；**P10.6 冻结**（未注册 Apple Developer，不做签名 / 公证 / hardened runtime，沿用未签名 arm64 包 + `install.sh` 本地 ad-hoc 重签）；code review 修复三笔补丁留档（P9.1 补丁 H1–H3 + M1、P10.5 补丁 M2 / M3 与 M4a）；§11 / §12 / §13 Q5 / §18 同步。
 > v1.5（2026-12-28）：**P10.5 增量读账本落地**（`Timestamp.parse` 手写快路径；末卷尾读 `lastSeqFromTail` / `readVolumeTail`；投影类型 / origin / 时间窗 / 标量直查；`julianday(ts)` 派生索引；四条热路径去 `readAll()`；10 万事件夹具性能验收 tick P50 3.0 ms / refresh+revision P50 8.0 ms）；§8 补落地口径、§10 记派生索引、§11 / §12 / §18 同步。
 > v1.4（2026-12-28）：用户拍板 **P10.3 连接器事件订阅恢复暂时冻结**（尚未确定是否必须恢复该能力）；**P10.4 模型行为评测落地**（`regression-v1.jsonl` 更名 `contract-v1.jsonl` 34 条 / 9 组 + `live-behavior-v1.jsonl` 5 条 + `mangozctl eval --behavior` + `must_include_any` 断言；live 不进 CI）。§6 置冻结、§7 补落地口径、§11 / §12 / §13 / §18 同步。
 > v1.3（2026-12-28）：Q3 拍板——设置 5 类 → 4 类（常规 / 模型与费用 / 记忆与成长 / 连接器），不设「高级」；评估页仅 DEBUG 构建可见，红线改为条件卡；模型页 6 块 → 3 块（API key / 模型与思考 / 用量与额度）；记忆页重排为「关系初始与自我设定 / 回顾与数据」、性格默认收起；连接器页删停用提示行。重写 §5.3，同步 §1 / §3 / §11 / §12 / §13 Q3 / §14 / §17。
@@ -285,8 +286,8 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 | P10.3 | 连接器事件订阅恢复：修 4 项遗留 + 逐连接器开关 / 上限 / 静默（原 P9.3） | ⏸ 冻结（2026-12-28 拍板暂缓；未开工，代码维持停用现状） |
 | P10.4 | 契约集更名 + 4 条注入 / 越界 + 5 条 live 行为评测（原 P9.4） | ✅ 2026-12-28 |
 | P10.5 | Wake / Growth / Nightly 热路径增量读 + 10 万事件性能验收（原 P9.5） | ✅ 2026-12-28 |
-| P10.6 | Developer ID 签名 + 公证 + 安装 / 升级路径（Sparkle 后置）（原 P9.6） | ⬜ 待开工 |
-| P10.7 | 收尾发 `0.3.0`：Q 回填、README / CHANGELOG、tag `v0.3.0` | ⬜ 待开工 |
+| P10.6 | Developer ID 签名 + 公证 + 安装 / 升级路径（Sparkle 后置）（原 P9.6） | ⏸ 冻结（2026-12-28 拍板：未注册 Apple Developer；沿用未签名 arm64 包 + `install.sh` 本地 ad-hoc 重签，见 §18 P10.7） |
+| P10.7 | 收尾发 `0.3.0`：Q 回填、README / CHANGELOG、tag `v0.3.0` | ✅ 2026-12-28（版本号 `0.3.0` / README / CHANGELOG / 本稿 v1.6；tag `v0.3.0` 触发 `release.yml`） |
 
 ## 12. 手测清单（P10.7 前点验）
 
@@ -294,10 +295,10 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 2. 设置页普通构建看到 4 类：常规 / 模型与费用 / 记忆与成长 / 连接器（无「评估」、无「高级」）；`MANGOZ_SETTINGS_TAB=narrative|connectors|eval` 仍落到对应分类（Release 下 `eval` 落常规）。DEBUG 构建可见评估页（狗粮档 / 能力 / 红线）；模型与费用页 4 块直接展开（订阅额度 / API key 含 DeepSeek / 模型与思考含生图 / 用量），无折叠行；记忆与成长页 2 块且性格默认收起；连接器页无「事件订阅暂时停用」提示；有红线记录时模型与费用页底部出现条件卡，恢复默认后消失。
 3. 叙事层只剩 4 页签：今天 / 承诺 / 用户模型 / 习惯（无「更多」、无横滑溢出）；打开默认落「今天」；`MANGOZ_DOGFOOD` 低档隐藏承诺时剩 3 个且仍落「今天」。用户模型页：默认段「关于你」，首屏 = 关系初始一行（点「详情」看明细）+ 事实卡 + 两个折叠入口（她问过你的 / 修订历史）；切段「你认识的人」→ 人物列表 → 点人看详情 → 返回 → 隐藏一人后在「已隐藏」里恢复；`peopleBoard.hidden` 时显示提示与去设置。状态 / 记分卡 / 工作 / 情景在叙事层与普通构建的设置页均不可见，后台不再周跑记分卡、不再出现 `scorecard` 消息（评估页仅 DEBUG 构建可见；设置记忆页关系开关与已隐藏人列表仍在）。叙事层与上下文画像里不再出现「程序」字样（页签 / 标题 / 空态 / 页脚 / `## 习惯` 画像节 / 修订标签统一为「习惯」）。`MANGOZ_NARRATIVE_TAB=people` 落用户模型、`=scorecard|states|episodes|work` 落今天、`=procedures` 落「习惯」。
 4. 设置「用量」块：本周 token / 估算 ¥ / 构成与账本对得上；把每日预算设很小 → 后台先降到 Flash → 主动停 → 对话仍正常回复；今日一页显示「因预算降级」且只有当日一条；次日恢复。
-5. 连接器页：连接日历后不自动订阅；打开「事件提醒」出确认卡；真机新建日程 → 1 分钟内只 1 次唤醒、能引用事件、无 `sync_batch` 误报；重复 tick 不起多个回合；关掉即停。
-6. `mangozctl eval` 跑契约集 34 条全过（含 `--group injection` / `--group boundary` 各 2 条）；人工跑 `mangozctl eval --behavior` 的 live 5 条并留档（结果写 CHANGELOG Verification）。
+5. （P10.3 已冻结，不适用）连接器页：连接日历后不自动订阅；打开「事件提醒」出确认卡；真机新建日程 → 1 分钟内只 1 次唤醒、能引用事件、无 `sync_batch` 误报；重复 tick 不起多个回合；关掉即停。
+6. `mangozctl eval` 跑契约集 34 条全过（含 `--group injection` / `--group boundary` 各 2 条，离线部分已进测试门禁）；`mangozctl eval --behavior` 的 live 5 条为人工 live 项（不进 CI；0.3.0 发版未跑，如后补结果回填 CHANGELOG Verification）。
 7. 10 万事件种子账本：tick / revision < 50 ms（记录 P50 与机器型号；单测 `P10_5PerformanceTests` 已自动生成夹具并记录，见 §18 P10.5）。
-8. 干净 Mac 下载签名包双击可开；首启到第一句 ≤ 5 分钟；从 0.2.x 覆盖升级保留账本（钥匙串提示按说明处理）。
+8. 未签名路径（P10.6 冻结）：干净 Mac 下载未签名 arm64 包 → `bash MangoZ-0.3.0-install.sh MangoZ-0.3.0-arm64.zip`（清 quarantine → ad-hoc 重签 → `codesign --verify --strict` → 启动验证）后可开；首启到第一句 ≤ 5 分钟；从 0.2.x 覆盖升级保留账本（钥匙串提示按说明处理）。
 9. `./scripts/gate.sh` → `GATE GREEN`；构建产物 `CFBundleShortVersionString = 0.3.0`。
 
 ## 13. 拍板问题（Q1–Q6，开工前定；建议值可默认采用）
@@ -308,7 +309,7 @@ P9 之后「不会乱来」已成立，但普通用户仍被三件事挡住：�
 | Q2 | 叙事层页签收敛（2026-12-28 二轮拍板，覆盖 v1「3 页签 + 更多」） | **已拍板**：硬性 4 页签 **今天 / 承诺 / 用户模型 / 习惯**（原「程序」定名「习惯」，画像 `## 习惯` 节 / 修订标签 / 工具说明同步改词）；「更多」浮层作废；关系并入用户模型，页内两段（关于你 / 你认识的人）并重做 UI；状态 / 记分卡 / 工作 / 情景**完全移除**（页签 + 设置入口 + App 视图 / 读模型；Core 事件 / 投影 / 读模型保留；**记分卡连后台周跑与 `scorecard` 消息推送一并停**）；默认落「今天」；能力档隐藏承诺时剩 3 个 |
 | Q3 | 设置分类与精简（2026-12-28 拍板，覆盖 v1 的「3 类 + 高级」） | **已拍板**：**4 类**——**常规**（运行 / 工作区）· **模型与费用**（API key（含 DeepSeek 折叠）/ 模型与思考（含生图，默认收起）/ 用量与额度（订阅额度折叠））· **记忆与成长**（关系初始与自我设定（性格折叠）/ 回顾与数据）· **连接器**（独立，删停用提示行）。**不设「高级」**；**评估页仅 DEBUG 构建可见**，红线提示改为「模型与费用」底部条件卡（`activeEvalPolicy` 非空时出现，可恢复默认）；`MANGOZ_SETTINGS_TAB=eval` 在 Release 落常规 |
 | Q4 | 订阅恢复上限与静默 | **随 P10.3 冻结暂缓拍板**（原建议：每连接器 **4 次/天**事件唤醒；22:00–08:00 静默（只记账不开口）；默认开关关；沿用 W 档影子） |
-| Q5 | Developer ID 账号与 Sparkle | **买账号（¥688/年）**；Sparkle 自动更新**后置**（P11 验证后决定）；本版只签名 + 公证 + 安装脚本 |
+| Q5 | Developer ID 账号与 Sparkle | **已拍板（2026-12-28）**：未注册 Apple Developer、不买账号 → **P10.6 冻结为未签名路径**：不做 Developer ID 签名 / 公证 / hardened runtime，`0.3.0` 沿用未签名 arm64 `.app` + `install.sh` 本地 ad-hoc 重签；Sparkle 自动更新**后置**（P11 验证后决定） |
 | Q6 | 契约集更名策略 | **已执行（P10.4）**：`evals/regression-v1.jsonl` 直接更名 `contract-v1.jsonl` 并删旧文件，README / `evals/README.md` / `mangozctl` 同步；不保留双份 |
 
 ## 14. 风险与对策
@@ -496,3 +497,12 @@ P11 只做验证与抉择，判据先写死（详细另文）：找 **5–8** �
 - **测试（+3 例）**：`UsageCostTests.testRoutesOverrideMatchesRouteEventOutsideWindow`（窗口外路由配置 + 窗口内用量：显式 `routes:` 与全量事件同数；不传回落默认路由金额不同）；`OnboardingTests.testProjectorQueriesMatchEventScan`（投影版 onboarding 事件 / 答案 / Day 1 / 首启判定与全量扫描等价，含坏 value 忽略与全新账本）；`P10_5IncrementalReadTests.testWeekWindowProjectionWithRoutesMatchesFullUsageReport`（投影本周窗口 + 显式路由报告 == 全量账本报告，窗口外配置与上周事件不混入）。
 - `./scripts/gate.sh` → `GATE GREEN`（Core 1158 例通过 / 日志 1160 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
 - 已知边界（M4a 最小版）：`feedEvents` 仍只追加不裁剪（M4b 窗口化推 0.3.1）；叙事层打开后每次账本变化或 ticks 变化仍按全量 `feedEvents` 重建（不再随心跳 / 审批定时器空转）；`narrativeDays` 仍随历史线性增长；`refreshEval(events:)` 忽略入参，第二层开着时每轮仍查几个轻量投影配置；`refreshReconcileSummary` 每次刷新仍起 Task 查摘要（摘要变化才重算叙事）。
+
+### P10.7（2026-12-28）收尾发 `0.3.0`
+
+- **前置**：code review 修复全部落地并提交——P9.1 补丁（`0db8663`，H1–H3 + M1）、P10.5 补丁 M2 / M3（`30cf20b`）、P10.5 补丁 M4a（`0ac8a29`）；`0.3.0` 范围 = P10.1 / P10.2 / P10.4 / P10.5（含三笔补丁）+ 收尾；P10.3、P10.6 冻结。
+- **版本号**：`mangoz.xcodeproj/project.pbxproj` 两处 `MARKETING_VERSION` 0.2.0 → 0.3.0（Debug / Release 共用；`mangoz/Info.plist` 无硬编码版本号）；README 当前版本 / 正式版 `MARKETING_VERSION` / 安装示例三处同步。
+- **CHANGELOG**：`[Unreleased]` 收为 `## [0.3.0] - 2026-12-28`，补三笔 review 修复条目（P9.1 白名单收紧 + 最小环境；P10.5 补丁 M2 / M3；P10.5 补丁 M4a）与 P10.3 / P10.6 冻结说明；`Verification` 改为门禁 `1158` cases 通过（日志 `1160` 执行、2 例既有 skip、0 失败、warnings=0）、live 行为评测未跑如实标注、tag `v0.3.0` 触发 `release.yml`（未签名 arm64 包）。
+- **文档收口**：本稿升 v1.6（状态行 P10.6 ⏸ 冻结 / P10.7 ✅，附 v1.6 版本历史）；§11 表 P10.6 / P10.7 置态；§12 第 5 条标 P10.3 冻结不适用、第 6 条 live 为人工项、第 8 条改未签名路径；§13 Q5 回填（不买账号、不签名 / 不公证、Sparkle 后置）。
+- **门禁**：`./scripts/gate.sh` → `GATE GREEN`（Core 1158 例通过 / 日志 1160 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）；构建产物 `CFBundleShortVersionString = 0.3.0`。
+- **发版**：提交 `release: 0.3.0 版本号、CHANGELOG 与发版收口`；打 tag `v0.3.0` 并推送触发 `release.yml`（未签名 arm64 `.app` + `install.sh` + `checksums.txt` + GitHub Release）。
