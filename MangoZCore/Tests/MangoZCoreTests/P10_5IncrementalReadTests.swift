@@ -802,4 +802,105 @@ final class P10_5IncrementalReadTests: XCTestCase {
         )
         XCTAssertEqual(NightlySchedule.dueDays(now: date(18, 23, 40), projector: empty, timeZone: tz), [])
     }
+
+    // MARK: - 2026-12-28 review：M2 / M3 定点查询（按 turn / 审批聚合）
+
+    func testRecentTurnsAndToolResultsMatchFullScan() throws {
+        let projector = try makeProjector(name: "db/turns.sqlite")
+        defer { projector.close() }
+        func toolResult(
+            _ seq: Int64, _ ts: String, turn: String, tool: String, status: ToolResultStatus
+        ) -> LedgerEvent {
+            makeEvent(
+                seq, ts, .toolResult, turn: turn,
+                payload: ToolResultPayload(
+                    callID: "c\(seq)", tool: tool, status: status, content: "ok", summary: "s\(seq)"
+                ).json
+            )
+        }
+        let events = [
+            makeEvent(1, "2026-12-21T10:00:00.000+08:00", .userMessage, turn: "t1",
+                      payload: UserMessagePayload(text: "一").json),
+            toolResult(2, "2026-12-21T10:00:01.000+08:00", turn: "t1", tool: "read", status: .ok),
+            toolResult(3, "2026-12-21T10:00:02.000+08:00", turn: "t1", tool: "grep", status: .error),
+            makeEvent(4, "2026-12-21T10:01:00.000+08:00", .userMessage, turn: "t2",
+                      payload: UserMessagePayload(text: "二").json),
+            toolResult(5, "2026-12-21T10:01:01.000+08:00", turn: "t2", tool: "web_fetch", status: .ok),
+            makeEvent(6, "2026-12-21T10:02:00.000+08:00", .userMessage, turn: "t3",
+                      payload: UserMessagePayload(text: "三").json),
+            toolResult(7, "2026-12-21T10:02:01.000+08:00", turn: "t3", tool: "read", status: .ok),
+            makeEvent(8, "2026-12-21T10:03:00.000+08:00", .system, payload: SystemPayload(op: "start").json),
+        ]
+        try projector.apply(events)
+
+        // 最近 turn（排除当前 turn）：与旧的全量倒扫逻辑逐项等价
+        func legacyTurns(excluding turn: String, limit: Int = 10) -> [String] {
+            var turns: [String] = []
+            var seen = Set<String>()
+            for event in events.reversed() {
+                guard let candidate = event.turn, candidate != turn, !seen.contains(candidate) else { continue }
+                seen.insert(candidate)
+                turns.append(candidate)
+                if turns.count >= limit { break }
+            }
+            return turns
+        }
+        for exclude in ["t1", "t2", "t3", "t9"] {
+            for limit in [1, 2, 3, 10] {
+                XCTAssertEqual(
+                    try projector.recentTurns(excluding: exclude, limit: limit),
+                    legacyTurns(excluding: exclude, limit: limit),
+                    "exclude=\(exclude) limit=\(limit)"
+                )
+            }
+        }
+        XCTAssertEqual(try projector.recentTurns(excluding: "t3"), ["t2", "t1"])
+
+        // toolResults：按 seq 升序 + 可选 beforeSeq
+        let turns = ["t1", "t2"]
+        let legacySeqs = events.filter { $0.type == .toolResult && turns.contains($0.turn ?? "") }.map(\.seq)
+        XCTAssertEqual(try projector.toolResults(turns: turns).map(\.seq), legacySeqs)
+        XCTAssertEqual(try projector.toolResults(turns: turns, beforeSeq: 5).map(\.seq), [2, 3])
+        XCTAssertEqual(try projector.toolResults(turns: []).map(\.seq), [])
+        XCTAssertEqual(
+            try projector.toolResults(turns: ["t1"]).map { ToolResultPayload(json: $0.payload).summary },
+            ["s2", "s3"]
+        )
+    }
+
+    func testApprovalLatestTimestampsAndAskApprovalEvents() throws {
+        let projector = try makeProjector(name: "db/approvals.sqlite")
+        defer { projector.close() }
+        func approval(
+            _ seq: Int64, _ ts: String, id: String, tool: String, status: ApprovalStatus
+        ) -> LedgerEvent {
+            makeEvent(
+                seq, ts, .approval, source: .assistant, turn: "t1",
+                payload: ApprovalPayload(
+                    id: id, callID: "c\(seq)", callSeq: 1, tool: tool,
+                    preview: ApprovalPreview(title: "标题 \(id)", lines: [], effect: "write", note: ""),
+                    status: status, expiresAt: "2026-12-21T11:00:00.000+08:00"
+                ).json
+            )
+        }
+        let events = [
+            approval(1, "2026-12-21T10:00:00.000+08:00", id: "a1", tool: "write", status: .requested),
+            approval(2, "2026-12-21T10:00:10.000+08:00", id: "a1", tool: "write", status: .approved),
+            approval(3, "2026-12-21T10:01:00.000+08:00", id: "a2", tool: "ask", status: .requested),
+            approval(4, "2026-12-21T10:02:00.000+08:00", id: "a3", tool: "ask", status: .requested),
+            approval(5, "2026-12-21T10:03:00.000+08:00", id: "a3", tool: "ask", status: .expired),
+            makeEvent(6, "2026-12-21T10:04:00.000+08:00", .system, payload: SystemPayload(op: "start").json),
+        ]
+        try projector.apply(events)
+
+        let latest = try projector.approvalLatestTimestamps()
+        XCTAssertEqual(latest["a1"], "2026-12-21T10:00:10.000+08:00")
+        XCTAssertEqual(latest["a2"], "2026-12-21T10:01:00.000+08:00")
+        XCTAssertEqual(latest["a3"], "2026-12-21T10:03:00.000+08:00")
+        XCTAssertEqual(latest.count, 3)
+
+        let asks = try projector.askApprovalEvents()
+        XCTAssertEqual(asks.map(\.seq), [3, 4, 5], "只取 approval 且 tool == ask")
+        XCTAssertEqual(asks.map { ApprovalPayload(json: $0.payload).id }, ["a2", "a3", "a3"])
+    }
 }

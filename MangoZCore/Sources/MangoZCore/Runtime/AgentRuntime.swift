@@ -1142,23 +1142,13 @@ public actor AgentRuntime: WakeRunning {
         excludingTurn turn: String,
         now: Date
     ) -> (recent: [RecentToolResult], cards: [OpenCardSummary]) {
-        let events = (try? reader.readAll()) ?? []
+        // P10.5 补（M2）：不再全量读账本——最近 turn / tool_result / 审批时间戳都走投影定点查询
+        let turns = (try? projector.recentTurns(excluding: turn, limit: 10)) ?? []
+        let resultEvents = (try? projector.toolResults(turns: turns)) ?? []
 
         // 本回合之外最近 10 轮里的 tool_result 摘要（每条 ≤1 行、带 seq）
-        var turns: [String] = []
-        var seenTurns = Set<String>()
-        for event in events.reversed() {
-            guard let eventTurn = event.turn, eventTurn != turn, !seenTurns.contains(eventTurn) else {
-                continue
-            }
-            seenTurns.insert(eventTurn)
-            turns.append(eventTurn)
-            if turns.count >= 10 { break }
-        }
-        let allowed = Set(turns)
         var recent: [RecentToolResult] = []
-        for event in events where event.type == .toolResult {
-            guard let eventTurn = event.turn, allowed.contains(eventTurn) else { continue }
+        for event in resultEvents {
             let payload = ToolResultPayload(json: event.payload)
             recent.append(RecentToolResult(
                 seq: event.seq, tool: payload.tool, status: payload.status,
@@ -1172,10 +1162,9 @@ public actor AgentRuntime: WakeRunning {
         // 挂着的卡：未决全部；刚过期（1 小时内）最新 1 条；24h 内被拒最新 1 条
         let approvals = (try? projector.approvals()) ?? []
         var latestDecision: [String: Date] = [:]
-        for event in events where event.type == .approval {
-            let payload = ApprovalPayload(json: event.payload)
-            guard let date = Timestamp.parse(event.ts) else { continue }
-            latestDecision[payload.id] = date
+        for (id, ts) in (try? projector.approvalLatestTimestamps()) ?? [:] {
+            guard let date = Timestamp.parse(ts) else { continue }
+            latestDecision[id] = date
         }
         var cards: [OpenCardSummary] = []
         for approval in approvals where approval.status == ApprovalStatus.requested.rawValue {

@@ -471,3 +471,17 @@ P11 只做验证与抉择，判据先写死（详细另文）：找 **5–8** �
 - 门禁阈值放宽到 250 ms（约 5× 余量，防调试 / CI 环境抖动）；实测值随测试日志打印。
 
 **门禁**：`./scripts/gate.sh` → Core 单测 `1147` cases 通过（2 例既有 skip、0 失败）、App 构建 warnings=0。
+
+### P10.5 补丁（2026-12-28，P10.7 前 code review）：对话主路径与修订门的增量读（M2 / M3）
+
+- **起因**：code review（M2 / M3）发现 P10.5 只覆盖了 4 条后台热路径，对话主路径与工具层仍有 6 处 `reader.readAll()`：`AgentRuntime.historyContext`（每回合 3 个调用点各读全账本一次）、`ToolExecutor.hasExternalContext`（每张审批卡读一次）、`perform()` 冻结门、4 个修订工具校验（`performAutoRevision` / `performQuestionAsk` / `performConfirmRevision` / `autoApplyConfirmRevision`，`performQuestionAsk` 另走 `QuestionLedger.hasAsked`）。
+- **修复（只改 Core：`Projection/Projector.swift` / `Runtime/AgentRuntime.swift` / `Tools/ToolExecutor.swift`，不动事件 / schema / UI）**：
+  - `Projector` 新增四个定点查询：`recentTurns(excluding:limit:)`（`GROUP BY turn ORDER BY MAX(seq) DESC`，走 `idx_events_turn`）、`toolResults(turns:beforeSeq:)`（按 turn 集合 + `type = tool_result` 升序）、`approvalLatestTimestamps()`（每张卡最后一条 `approval` 事件的 ts）、`askApprovalEvents()`（`approval` 且 `payload.tool == "ask"`）。
+  - `AgentRuntime.historyContext`：最近 10 个 turn / 最近 20 条 tool_result / 审批决定时间全走投影查询；未决 / 过期 / 被拒卡仍走 `projector.approvals()`。
+  - `ToolExecutor.hasExternalContext`：只查同 turn、`seq < callSeq` 的 `tool_result`，再判 `status == ok && tool ∈ untrustedResultTools`。
+  - 冻结门：`GrowthGate.freezeError(events:)` 换 `RevisionState.isFrozen(projector:)`（P10.5 已有）。
+  - 修订工具：最新 `user_message` 走 `projector.lastEvent(type: .userMessage)`；证据校验只取证据 seq 对应事件（`events(seqs:) → ledgerEvent()`）；周预算只取本 ISO 周 `growth` 窗口事件（`events(from:to:types:[.growth])`）；`question_ask` 去重只取提问卡事件 + 对应 `tool_call` 再交 `QuestionLedger.askedQuestions`（保留 `preview.title` 为空时回退 `tool_call.args.question` 的口径）。`latestUserSeq(_:)` 静态辅助删除（无其它引用）。
+  - 测试夹具修正：`RevisionToolsTests.appendUser` 补 `projector.apply(event)`（与生产 `AgentRuntime.send` 的「落账即折投影」一致——修订工具的证据 / 最新 `user_message` 现走投影查询）。
+- **测试（+2 例）**：`P10_5IncrementalReadTests` 新增 `testRecentTurnsAndToolResultsMatchFullScan`（`recentTurns` 与旧全量倒扫在 exclude / limit 组合下逐项等价；`toolResults` 的 seq 升序、`beforeSeq`、空集合）、`testApprovalLatestTimestampsAndAskApprovalEvents`（同卡多条审批事件取最后一条 ts；`askApprovalEvents` 只含 `tool == ask` 的审批）。既有 `ToolLoopTests.testSecondTurnSeesRecentToolResultsAndPendingCardSummary`、`AccessModeTests`（外部来源标记）、`RevisionToolsTests`（冻结 / 证据 / 预算 / 提问去重）全部回归通过。
+- `./scripts/gate.sh` → `GATE GREEN`（Core 1155 例通过 / 日志 1157 例执行、2 例既有 skip、0 失败；App 构建 warnings=0）。
+- 已知边界：修订门 / 外部来源判定现在依赖投影与账本同步——生产路径「落账即 `projector.apply`」且启动 `ProjectionSync.catchUp`，投影落后于账本时这两处会按投影现状判定（与 P10.5 其它热路径同口径）；`AgentRuntime.resumeApproved`（:733）与 `finishWake`（:1043）两处 `readAll()` 不在本次范围（属审批回放 / 唤醒收尾低频路径，未改）。

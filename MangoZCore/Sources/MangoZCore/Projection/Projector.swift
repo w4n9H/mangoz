@@ -1032,6 +1032,70 @@ public final class Projector: @unchecked Sendable {
         }
     }
 
+    // MARK: - 按 turn / 审批聚合的定点查询（2026-12-28 review：M2 / M3）
+
+    /// 最近若干个不同 turn（按各自最大 seq 倒序，排除指定 turn；`idx_events_turn` 索引）。
+    /// 等价于原 `historyContext` 全量倒扫取「最近 10 个 turn」。
+    public func recentTurns(excluding turn: String, limit: Int = 10) throws -> [String] {
+        guard limit > 0 else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows(
+            "SELECT turn FROM events WHERE turn IS NOT NULL AND turn <> ? GROUP BY turn ORDER BY MAX(seq) DESC LIMIT ?;",
+            [.text(turn), .int(Int64(limit))]
+        ).compactMap { $0[0].stringValue }
+    }
+
+    /// 指定 turn 集合的 `tool_result` 事件（按 seq 升序；可限定 `seq < beforeSeq`）。
+    public func toolResults(turns: [String], beforeSeq: Int64? = nil) throws -> [ProjectedEvent] {
+        let unique = Array(Set(turns))
+        guard !unique.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+        var sql = "SELECT \(Self.eventColumns) FROM events WHERE type = ? AND turn IN (\(placeholders))"
+        var binds: [SQLValue] = [.text(EventType.toolResult.rawValue)]
+        binds.append(contentsOf: unique.map { .text($0) })
+        if let beforeSeq {
+            sql += " AND seq < ?"
+            binds.append(.int(beforeSeq))
+        }
+        sql += " ORDER BY seq ASC;"
+        let decoder = JSONDecoder()
+        return try box.rows(sql, binds).compactMap { Self.parseEventRow($0, decoder: decoder) }
+    }
+
+    /// 每张审批卡最新一条 `approval` 事件的 ts（`id → ts`；等价于原「扫全部 approval 事件、后写覆盖」）。
+    public func approvalLatestTimestamps() throws -> [String: String] {
+        lock.lock()
+        defer { lock.unlock() }
+        let rows = try box.rows(
+            """
+            SELECT json_extract(payload, '$.id') AS id, ts FROM events
+            WHERE type = ? AND seq IN (
+                SELECT MAX(seq) FROM events WHERE type = ? GROUP BY json_extract(payload, '$.id')
+            );
+            """,
+            [.text(EventType.approval.rawValue), .text(EventType.approval.rawValue)]
+        )
+        var out: [String: String] = [:]
+        for row in rows {
+            if let id = row[0].stringValue, let ts = row[1].stringValue { out[id] = ts }
+        }
+        return out
+    }
+
+    /// 提问卡事件（`approval` 且 `payload.tool == "ask"`，按 seq 升序；`question_ask` 去重只查这些）。
+    public func askApprovalEvents() throws -> [ProjectedEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        let decoder = JSONDecoder()
+        return try box.rows(
+            "SELECT \(Self.eventColumns) FROM events WHERE type = ? AND json_extract(payload, '$.tool') = ? ORDER BY seq ASC;",
+            [.text(EventType.approval.rawValue), .text("ask")]
+        ).compactMap { Self.parseEventRow($0, decoder: decoder) }
+    }
+
     /// 时间窗 `[start, end)` 的 SQL 范围预筛边界（前后各放宽 1 秒，防解析舍入；精确语义仍用 `Timestamp.parse` 过滤）。
     private func windowPrefilter(lower: Date, upper: Date?) -> (low: String, high: String?) {
         let utc = TimeZone(secondsFromGMT: 0)!

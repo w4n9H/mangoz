@@ -130,7 +130,10 @@ final class RevisionToolsTests: XCTestCase {
 
     private func appendUser(_ text: String) async throws -> LedgerEvent {
         let turn = await writer.newTurnID()
-        return try await writer.appendUserMessage(text: text, channel: "s", turn: turn)
+        let event = try await writer.appendUserMessage(text: text, channel: "s", turn: turn)
+        // 与生产路径一致：落账即折投影（修订工具的证据 / 最新 user_message 走投影查询）
+        try projector.apply(event)
+        return event
     }
 
     private func execute(

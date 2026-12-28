@@ -489,9 +489,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
     ) -> Bool {
         if tool == "connector_call" { return true }
         guard let turn, !turn.isEmpty else { return false }
-        guard let events = try? reader.readAll() else { return false }
-        return events.contains { event in
-            guard event.type == .toolResult, event.seq < callSeq, event.turn == turn else { return false }
+        // P10.5 补（M3）：只查同 turn、callSeq 之前的 tool_result，不再全量读账本
+        guard let results = try? projector.toolResults(turns: [turn], beforeSeq: callSeq) else {
+            return false
+        }
+        return results.contains { event in
             let payload = ToolResultPayload(json: event.payload)
             return payload.status == .ok && Self.untrustedResultTools.contains(payload.tool)
         }
@@ -605,11 +607,10 @@ public final class ToolExecutor: ToolRunning, Sendable {
         approvalIdem: String? = nil
     ) async throws -> ToolOutcome {
         // P6.3 冻结门：6 个修订工具在冻结期一律拒绝（不校验、不落提案、不出卡；解冻在设置「成长」页开关）
-        if GrowthGate.revisionToolNames.contains(tool) {
-            let events = try reader.readAll()
-            if let error = GrowthGate.freezeError(events: events, tool: tool, args: args) {
-                return Self.revisionOutcome(for: error)
-            }
+        // P10.5 补（M3）：只查最后一条冻结 / 解冻操作，不再全量读账本
+        if GrowthGate.revisionToolNames.contains(tool),
+           try RevisionState.isFrozen(projector: projector) {
+            return Self.revisionOutcome(for: .frozen)
         }
         switch tool {
         case "style_note", "procedural_learn":
@@ -2105,8 +2106,32 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     // MARK: - P6.3 修订工具
 
-    private static func latestUserSeq(_ events: [LedgerEvent]) -> Int64? {
-        events.filter { $0.type == .userMessage }.map(\.seq).max()
+    // ── P10.5 补（M3）：修订门所需的定点事件读取（不再全量读账本） ──
+
+    /// 证据 seq 对应的事件（`validateProposal` 只读这些 seq 的存在性与类型）。
+    private func evidenceEvents(for seqs: [Int64]) throws -> [LedgerEvent] {
+        let unique = Array(Set(seqs))
+        guard !unique.isEmpty else { return [] }
+        let map = try projector.events(seqs: unique)
+        return unique.compactMap { map[$0]?.ledgerEvent() }
+    }
+
+    /// 本 ISO 周的自动修订预算是否已满（只取本周 `growth` 事件窗口）。
+    private func autoRevisionOverBudget(now: Date) throws -> Bool {
+        let window = ISOWeek.window(containing: now, timeZone: .current)
+        let events = try projector.events(from: window.start, to: window.end, types: [.growth])
+            .compactMap { $0.ledgerEvent() }
+        return GrowthGate.autoRevisionOverBudget(events: events, now: now)
+    }
+
+    /// 问题是否问过（只查提问卡事件 + 对应 `tool_call`，语义同 `QuestionLedger.hasAsked(_:events:)`）。
+    private func hasAskedQuestion(_ question: String) throws -> Bool {
+        let askEvents = try projector.askApprovalEvents().compactMap { $0.ledgerEvent() }
+        guard !askEvents.isEmpty else { return false }
+        let callSeqs = askEvents.map { ApprovalPayload(json: $0.payload).callSeq }.filter { $0 > 0 }
+        let callEvents = try projector.events(seqs: callSeqs).values.compactMap { $0.ledgerEvent() }
+        let asked = QuestionLedger.askedQuestions(events: askEvents + callEvents)
+        return asked.contains(QuestionLedger.normalize(question))
     }
 
     private static func revisionOutcome(for error: GrowthGateError) -> ToolOutcome {
@@ -2218,23 +2243,23 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private func performAutoRevision(
         tool: String, args: JSONValue, callID: String, callSeq: Int64, turn: String?
     ) async throws -> ToolOutcome {
-        let events = try reader.readAll()
+        // P10.5 补（M3）：只查所需事件（最新 user_message + 证据 seq + 本周 growth），不再全量读账本
         let evidence: [Int64]
         if tool == "style_note" {
             evidence = args.int64Array("evidence")
-        } else if let seq = Self.latestUserSeq(events) {
+        } else if let seq = try projector.lastEvent(type: .userMessage)?.seq {
             evidence = [seq]
         } else {
             evidence = []
         }
         if let error = GrowthGate.validateProposal(
-            tool: tool, args: args, evidence: evidence, events: events
+            tool: tool, args: args, evidence: evidence, events: try evidenceEvents(for: evidence)
         ) {
             return Self.revisionOutcome(for: error)
         }
         let proposalID = GrowthGate.proposalID(callSeq: callSeq)
         let allowed: Bool
-        if GrowthGate.autoRevisionOverBudget(events: events, now: clock.now()) {
+        if try autoRevisionOverBudget(now: clock.now()) {
             allowed = false
         } else {
             allowed = await usageMeter.tryConsume(UsageMeter.autoRevisionKind)
@@ -2267,8 +2292,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         args: JSONValue, callID: String, callSeq: Int64
     ) async throws -> ToolOutcome {
         let question = args.string("question")
-        let events = try reader.readAll()
-        if QuestionLedger.hasAsked(question, events: events) {
+        if try hasAskedQuestion(question) {
             return ToolOutcome(
                 status: .error, errorKind: .toolInvalidArgs,
                 message: "这个问题已经问过了，不重问"
@@ -2319,17 +2343,16 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 message: "这个动作 24 小时内被拒过，不重复问；换个做法或先问我"
             )
         }
-        let events = try reader.readAll()
         let evidence: [Int64]
         if tool == "user_model_propose" {
             evidence = args.int64Array("evidence")
-        } else if let seq = Self.latestUserSeq(events) {
+        } else if let seq = try projector.lastEvent(type: .userMessage)?.seq {
             evidence = [seq]
         } else {
             evidence = []
         }
         if let error = GrowthGate.validateProposal(
-            tool: tool, args: args, evidence: evidence, events: events
+            tool: tool, args: args, evidence: evidence, events: try evidenceEvents(for: evidence)
         ) {
             return Self.revisionOutcome(for: error)
         }
@@ -2357,17 +2380,17 @@ public final class ToolExecutor: ToolRunning, Sendable {
     private func autoApplyConfirmRevision(
         tool: String, args: JSONValue, callSeq: Int64
     ) async throws -> ToolOutcome {
-        let events = try reader.readAll()
+        // P10.5 补（M3）：只查所需事件（最新 user_message + 证据 seq），不再全量读账本
         let evidence: [Int64]
         if tool == "user_model_propose" {
             evidence = args.int64Array("evidence")
-        } else if let seq = Self.latestUserSeq(events) {
+        } else if let seq = try projector.lastEvent(type: .userMessage)?.seq {
             evidence = [seq]
         } else {
             evidence = []
         }
         if let error = GrowthGate.validateProposal(
-            tool: tool, args: args, evidence: evidence, events: events
+            tool: tool, args: args, evidence: evidence, events: try evidenceEvents(for: evidence)
         ) {
             return Self.revisionOutcome(for: error)
         }
