@@ -20,6 +20,7 @@ struct SettingsLayerView: View {
     @State private var imageError: String?
     @State private var usageBudgetDraft = ""
     @State private var usageError: String?
+    @State private var traitsExpanded = false
     @State private var quotaPlanError: String?
     @State private var powerError: String?
     @State private var workspaceError: String?
@@ -156,19 +157,19 @@ struct SettingsLayerView: View {
                     case .model:
                         subscriptionBlock
                         sectionDivider
-                        keyBlock
+                        apiKeyBlock
                         sectionDivider
-                        deepSeekBlock
-                        sectionDivider
-                        modelsBlock
-                        sectionDivider
-                        imageBlock
+                        modelThinkingBlock
                         sectionDivider
                         usageBlock
+                        if !model.activeEvalPolicy.isEmpty {
+                            redlineConditionCard
+                                .padding(.top, 12)
+                        }
                     case .narrative:
-                        narrativeBlock
+                        selfSettingBlock
                         sectionDivider
-                        growthBlock
+                        reviewDataBlock
                     case .connectors:
                         ConnectorSettingsView(dialog: $confirmDialog)
                     case .eval:
@@ -648,61 +649,84 @@ struct SettingsLayerView: View {
         return "\(left)后 · \(clock)"
     }
 
-    // MARK: - 模型 · MiniMax API key（P1.7 沿用）
+    // MARK: - 模型 · API key（MiniMax 主 + DeepSeek 可选；同一张卡直接展开）
 
-    private var keyBlock: some View {
+    private var apiKeyBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            blockHeader("MiniMax API key", "只存在本机钥匙串，不写入账本、日志和快照。")
+            blockHeader("API key", "只存在本机钥匙串，不写入账本、日志和快照。")
 
-            SecureField(
-                "",
-                text: $draft,
-                prompt: Text("粘贴 API key").foregroundColor(ZTheme.placeholder)
-            )
-            .textFieldStyle(.plain)
-            .font(ZTheme.mono(10.5))
-            .foregroundStyle(ZTheme.ink)
-            .focused($fieldFocused)
-            .onSubmit(save)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(
-                        fieldFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
-                    )
-            )
-            .padding(.top, 6)
-            .accessibilityLabel("MiniMax API key")
-
-            HStack(spacing: 5) {
-                Circle().fill(stateColor).frame(width: 6, height: 6)
-                Text(model.apiKeyState.text)
-                    .font(ZTheme.mono(8.5, .medium))
-                    .foregroundStyle(stateColor)
-                if let saveError {
-                    Text(saveError)
+            compactCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("MiniMax · 对话 / 生图 / 语音")
                         .font(ZTheme.mono(8.5))
-                        .foregroundStyle(ZTheme.rose)
-                        .lineLimit(1)
+                        .foregroundStyle(ZTheme.muted)
+                    SecureField(
+                        "",
+                        text: $draft,
+                        prompt: Text("粘贴 API key").foregroundColor(ZTheme.placeholder)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(ZTheme.mono(10.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .focused($fieldFocused)
+                    .onSubmit(save)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.paper))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                fieldFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
+                            )
+                    )
+                    .padding(.top, 4)
+                    .accessibilityLabel("MiniMax API key")
+
+                    HStack(spacing: 5) {
+                        Circle().fill(stateColor).frame(width: 6, height: 6)
+                        Text(model.apiKeyState.text)
+                            .font(ZTheme.mono(8.5, .medium))
+                            .foregroundStyle(stateColor)
+                        if let saveError {
+                            Text(saveError)
+                                .font(ZTheme.mono(8.5))
+                                .foregroundStyle(ZTheme.rose)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        compactButton(
+                            "保存", color: ZTheme.green, filled: true, disabled: trimmed.isEmpty,
+                            help: "保存到钥匙串", action: save
+                        )
+                    }
+                    .padding(.top, 6)
                 }
-                Spacer(minLength: 6)
-                compactButton(
-                    "保存", color: ZTheme.green, filled: true, disabled: trimmed.isEmpty,
-                    help: "保存到钥匙串", action: save
-                )
+
+                hairline().padding(.top, 8)
+
+                deepSeekKeySection
+                    .padding(.top, 7)
             }
             .padding(.top, 6)
         }
     }
 
-    // MARK: - 模型 · DeepSeek API key（可选 · 联网搜索 / 读网页）
-
-    private var deepSeekBlock: some View {
+    /// DeepSeek 可选 key（联网搜索 / 读网页）：直接展开在同一张卡里，不再折叠。
+    private var deepSeekKeySection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            blockHeader("DeepSeek API key（可选 · 联网搜索 / 读网页）", "只用于联网搜索和读网页；对话 / 生图 / 语音仍走 MiniMax；只存本机钥匙串，不进账本。")
-
+            HStack(spacing: 5) {
+                Text("DeepSeek · 联网搜索 / 读网页（可选）")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
+                    .frame(width: 5, height: 5)
+                Text(model.deepSeekKeyConfigured ? "已配" : "未配")
+                    .font(ZTheme.mono(8.5, .medium))
+                    .foregroundStyle(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
+            }
             SecureField(
                 "",
                 text: $deepSeekDraft,
@@ -715,27 +739,24 @@ struct SettingsLayerView: View {
             .onSubmit(saveDeepSeek)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.paper))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(
                         deepSeekFocused ? ZTheme.green.opacity(0.5) : ZTheme.line, lineWidth: 1
                     )
             )
-            .padding(.top, 6)
+            .padding(.top, 4)
             .accessibilityLabel("DeepSeek API key")
 
             HStack(spacing: 5) {
-                Circle()
-                    .fill(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
-                    .frame(width: 6, height: 6)
                 Text(
                     model.deepSeekKeyConfigured
                         ? "已配 · 联网工具可用"
-                        : "未配 · 不会把 web_search / web_fetch 给\(model.selfProfile.pronoun)"
+                        : "未配 · 不给\(model.selfProfile.pronoun) web_search / web_fetch"
                 )
-                .font(ZTheme.mono(8.5, .medium))
-                .foregroundStyle(model.deepSeekKeyConfigured ? ZTheme.green : ZTheme.muted)
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
                 .lineLimit(1)
                 if let deepSeekError {
                     Text(deepSeekError)
@@ -757,18 +778,42 @@ struct SettingsLayerView: View {
                 )
             }
             .padding(.top, 6)
+            noteText("只用于联网搜索和读网页；对话 / 生图 / 语音仍走 MiniMax；只存本机钥匙串，不进账本。")
+                .padding(.top, 5)
         }
     }
 
-    // MARK: - 模型 · 模型与思考（即时保存）
+    // MARK: - 模型 · 模型与思考（即时保存；全部直接展开）
 
-    private var modelsBlock: some View {
+    private var modelThinkingBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            blockHeader("模型与思考", "每个场景各选一只模型和思考强度，改动立即生效。")
+            blockHeader("模型与思考", "每个场景各选一只模型和思考强度；生图按张计费，每次先问你。改动立即生效。")
 
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(ModelRoutes.Scene.allCases, id: \.self) { scene in
-                    sceneRow(scene)
+            compactCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(ModelRoutes.Scene.allCases.enumerated()), id: \.offset) { index, scene in
+                        if index > 0 { hairline() }
+                        sceneRow(scene)
+                    }
+                    hairline()
+                    HStack(spacing: 6) {
+                        Text("生图")
+                            .font(ZTheme.sans(10.5))
+                            .foregroundStyle(ZTheme.ink)
+                            .frame(width: 46, alignment: .leading)
+                        dropdown(
+                            title: model.imageQuality.pickerTitle,
+                            width: 236,
+                            options: ImageQuality.allCases.map { ($0.rawValue, $0.pickerTitle) },
+                            selected: model.imageQuality.rawValue
+                        ) { raw in
+                            guard let quality = ImageQuality(rawValue: raw) else { return }
+                            writeImageQuality(quality)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
                 }
             }
             .padding(.top, 6)
@@ -777,12 +822,15 @@ struct SettingsLayerView: View {
                 noteText("还没配 key，先在上面填 MiniMax key")
                     .padding(.top, 6)
             }
-
+            if let imageError {
+                errorLine(imageError)
+            }
             noteText("思考强度影响延迟和用量；对话更换模型不影响\(model.selfProfile.pronoun)记得的东西。")
                 .padding(.top, 6)
         }
     }
 
+    /// 场景行：无独立卡片（同一张卡内用细线分隔），避免卡片套卡片。
     private func sceneRow(_ scene: ModelRoutes.Scene) -> some View {
         let route = model.routes[scene]
         let spec = ModelCatalog.spec(requestID: route.model) ?? ModelCatalog.m4
@@ -820,16 +868,9 @@ struct SettingsLayerView: View {
                     .padding(.leading, 51)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(ZTheme.line, lineWidth: 1)
-        )
     }
 
     private func dropdown(
@@ -848,37 +889,7 @@ struct SettingsLayerView: View {
         )
     }
 
-    // MARK: - 模型 · 生图
-
-    private var imageBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            blockHeader("生图", "生图按张计费，每次都会先问你。")
-            compactCard {
-                HStack(spacing: 6) {
-                    Text("档位")
-                        .font(ZTheme.sans(10.5))
-                        .foregroundStyle(ZTheme.ink)
-                        .frame(width: 46, alignment: .leading)
-                    dropdown(
-                        title: model.imageQuality.pickerTitle,
-                        width: 236,
-                        options: ImageQuality.allCases.map { ($0.rawValue, $0.pickerTitle) },
-                        selected: model.imageQuality.rawValue
-                    ) { raw in
-                        guard let quality = ImageQuality(rawValue: raw) else { return }
-                        writeImageQuality(quality)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(.top, 6)
-            if let imageError {
-                errorLine(imageError)
-            }
-        }
-    }
-
-    // MARK: - 模型 · 用量与预算（P10.1）
+    // MARK: - 模型 · 用量（P10.1 用量统计 + 每日预算）
 
     private var usageBlock: some View {
         let week = model.usageReport.week
@@ -1093,11 +1104,11 @@ struct SettingsLayerView: View {
         }
     }
 
-    // MARK: - 记忆页（回顾 + 成长）
+    // MARK: - 记忆页（关系初始与自我设定 + 回顾与数据）
 
-    private var narrativeBlock: some View {
+    private var reviewDataBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            blockTitle("回顾")
+            blockTitle("回顾与数据")
 
             groupedCard {
                 compactToggleRow(
@@ -1221,18 +1232,21 @@ struct SettingsLayerView: View {
 
     // MARK: - 成长（P6.6 §9.5）
 
-    private var growthBlock: some View {
+    private var selfSettingBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
-            blockTitle("成长")
+            blockTitle("关系初始与自我设定")
 
             groupedCard {
                 relationRow
                 hairline()
                 genderRow
                 hairline()
-                traitsRow
-                hairline()
-                customTraitRow
+                traitsFoldRow
+                if traitsExpanded {
+                    hairline()
+                    traitsRow
+                    customTraitRow
+                }
                 hairline()
                 compactToggleRow(
                     "冻结成长",
@@ -1253,6 +1267,36 @@ struct SettingsLayerView: View {
         }
     }
 
+    private var traitsFoldRow: some View {
+        let traits = model.selfProfile.traits + model.selfProfile.customTraits
+        let summary = traits.isEmpty
+            ? "还没选"
+            : traits.joined(separator: " · ") + "（\(traits.count) 项）"
+        return Button {
+            traitsExpanded.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text("性格")
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink)
+                Text(summary)
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text(traitsExpanded ? "▴" : "▸")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("展开 / 收起性格标签（点选，可多选）")
+        .accessibilityLabel(traitsExpanded ? "收起性格" : "展开性格")
+    }
+
     private var relationRow: some View {
         HStack(spacing: 6) {
             Text("关系初始")
@@ -1264,8 +1308,8 @@ struct SettingsLayerView: View {
                 .lineLimit(1)
             Spacer(minLength: 6)
             compactButton(
-                "修改…", color: ZTheme.green,
-                help: "打开七题编辑（预填当前答案，保存写一条新的 onboarding）"
+                "完善…", color: ZTheme.green,
+                help: "打开完善关系初始（3 个必答 + 4 个可补；预填当前答案，保存写一条新的 onboarding）"
             ) {
                 // P7.1：关第二层进 P6 编辑态（M 不收起）
                 model.closeSecondLayer()
@@ -1306,15 +1350,9 @@ struct SettingsLayerView: View {
 
     private var traitsRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text("性格")
-                    .font(ZTheme.sans(10.5))
-                    .foregroundStyle(ZTheme.ink)
-                Text("点选，可多选")
-                    .font(ZTheme.mono(8.5))
-                    .foregroundStyle(ZTheme.muted)
-                Spacer(minLength: 0)
-            }
+            Text("点选，可多选")
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.muted)
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 48), spacing: 4, alignment: .leading)],
                 alignment: .leading,
@@ -1439,6 +1477,95 @@ struct SettingsLayerView: View {
         let name = answers?.name ?? "未填"
         let proactive = (answers?.proactive ?? .balanced).label
         return "\(name) · 主动：\(proactive)"
+    }
+
+    // MARK: - 红线条件卡（仅 activeEvalPolicy 非空时出现在模型与费用页底部）
+
+    private var redlineConditionCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("红线降级进行中")
+                .font(ZTheme.sans(10.5, .semibold))
+                .foregroundStyle(ZTheme.rose)
+            Text(redlinePolicySummary(model.activeEvalPolicy))
+                .font(ZTheme.mono(8.5))
+                .foregroundStyle(ZTheme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !model.evalRedlines.isEmpty {
+                ForEach(Array(model.evalRedlines.suffix(3).enumerated()), id: \.offset) { _, record in
+                    Text("第 \(record.week) 周 · \(record.id) · \(record.action)")
+                        .font(ZTheme.mono(8))
+                        .foregroundStyle(ZTheme.muted)
+                }
+            }
+            Text("降级不是惩罚，是回到上一个安全版本；恢复默认只清 policy，不改 onboarding 答案。")
+                .font(ZTheme.mono(8))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                confirmDialog = ZConfirmDialog(
+                    title: "恢复默认？",
+                    message: "会清空红线降级（暂停主动开口 / 静默覆盖 / 日上限减半），回到关系初始里的偏好；红线记录保留在账本。",
+                    confirmTitle: "恢复默认",
+                    destructive: true,
+                    action: {
+                        confirmDialog = nil
+                        Task { await model.restoreEvalPolicy() }
+                    }
+                )
+            } label: {
+                Text("恢复默认")
+                    .font(ZTheme.sans(9.5, .semibold))
+                    .foregroundStyle(ZTheme.rose)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(ZTheme.rose.opacity(0.10))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(ZTheme.rose.opacity(0.25), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("清空红线降级 policy")
+            .accessibilityLabel("恢复默认")
+            .padding(.top, 1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(ZTheme.rose.opacity(0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(ZTheme.rose.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private func redlinePolicySummary(_ policy: EvalPolicy) -> String {
+        var parts: [String] = []
+        if let until = policy.proactivePausedUntil {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = .current
+            formatter.dateFormat = "MM-dd HH:mm"
+            parts.append("主动开口暂停至 \(formatter.string(from: until))")
+        }
+        if let start = policy.quietStart, let end = policy.quietEnd {
+            parts.append("静默时段 \(start)–\(end)")
+        }
+        if let limit = policy.proactiveDailyLimit {
+            parts.append("主动开口日上限 \(limit)")
+        }
+        if let version = policy.thresholdVersion {
+            parts.append("阈值版本 \(version)")
+        }
+        return parts.isEmpty ? "policy 已设置" : parts.joined(separator: " · ")
     }
 
     // MARK: - 动作

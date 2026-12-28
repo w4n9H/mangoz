@@ -377,6 +377,23 @@ public enum OnboardingFlow {
         ),
     ]
 
+    /// P10.2 首启 3 题：称呼 / 沟通风格 / 主动程度（其余 4 题收进「完善关系初始」）。
+    public static let essentialQuestionIDs: [String] = ["name", "style", "proactive"]
+
+    /// 首启 3 题（顺序即展示顺序）。
+    public static let essentialQuestions: [OnboardingQuestion] = {
+        let byID = Dictionary(uniqueKeysWithValues: questions.map { ($0.id, $0) })
+        return essentialQuestionIDs.compactMap { byID[$0] }
+    }()
+
+    /// 其余 4 题：在「完善关系初始」里补填。
+    public static let followUpQuestions: [OnboardingQuestion] = questions.filter {
+        !essentialQuestionIDs.contains($0.id)
+    }
+
+    /// 首启未问的 4 题字段名：完成 3 题时未补填则记入 skipped（默认值仍生效）。
+    public static let followUpSkipFields: [String] = followUpQuestions.flatMap(\.skipFields)
+
     /// 第一封信固定模板：有称呼带名字，无称呼（跳过 / 空）用无称呼版。
     public static func firstLetter(_ answers: OnboardingAnswers) -> String {
         if let name = answers.name, !name.isEmpty {

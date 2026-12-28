@@ -2,8 +2,8 @@ import SwiftUI
 import MangoZCore
 
 /// P6.6：M 面板内的 onboarding 引导 / 关系初始编辑（替换对话区与输入条）。
-/// 暖纸底沿用 `ZTheme`；开场自介 → 7 题一次一题（进度 `n/7`）→ 连接器占位 → 完成
-/// 写 `system(onboarding)`（`source = .onboarding`）+ 第一封信；编辑态预填当前答案，保存 / 取消。
+/// 暖纸底沿用 `ZTheme`；开场自介 → 首启 3 题（称呼 / 沟通风格 / 主动程度，进度 `n/3`）→ 连接器占位 → 完成
+/// 写 `system(onboarding)`（`source = .onboarding`）+ 第一封信；编辑态「完善关系初始」预填全部 7 题，保存 / 取消。
 struct OnboardingView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -19,7 +19,10 @@ struct OnboardingView: View {
     @State private var showCancelConfirm = false
 
     private var editing: Bool { model.onboardingEditing }
-    private var questions: [OnboardingQuestion] { OnboardingFlow.questions }
+    /// 首启只问 3 题；编辑态（完善关系初始）看全部 7 题。
+    private var questions: [OnboardingQuestion] {
+        editing ? OnboardingFlow.questions : OnboardingFlow.essentialQuestions
+    }
     private var submitting: Bool { model.onboardingSubmitting }
 
     var body: some View {
@@ -87,7 +90,7 @@ struct OnboardingView: View {
                     .font(ZTheme.serif(12, .bold))
                     .foregroundStyle(Color(hex: 0xF7FBF9))
             }
-            Text(editing ? "关系初始" : "认识一下")
+            Text(editing ? "完善关系初始" : "认识一下")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
             Spacer(minLength: 0)
@@ -138,7 +141,7 @@ struct OnboardingView: View {
                             .strokeBorder(ZTheme.line, lineWidth: 1)
                     )
             }
-            Text("约 2–3 分钟 · 全部可跳过 · 以后都能改")
+            Text("约 1 分钟 · 3 个小问题 · 全部可跳过 · 以后都能改")
                 .font(ZTheme.mono(9))
                 .foregroundStyle(ZTheme.muted)
                 .padding(.leading, 36)
@@ -283,32 +286,21 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - 编辑态（预填全部七题）
+    // MARK: - 编辑态（完善关系初始：预填全部七题）
 
     private var editContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text("\(index + 1)/\(questions.count)")
-                            .font(ZTheme.mono(8.5, .semibold))
-                            .foregroundStyle(ZTheme.muted)
-                        Spacer(minLength: 0)
-                    }
-                    questionBlock(question, onSubmit: {
-                        if canSave { submitCurrent() }
-                    })
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(ZTheme.line, lineWidth: 1)
-                )
+            questionCards(OnboardingFlow.essentialQuestions, startIndex: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("再补 4 题")
+                    .font(ZTheme.mono(9, .semibold))
+                    .foregroundStyle(ZTheme.ink2)
+                Text("可随时补，不填用默认值。")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
             }
+            .padding(.top, 2)
+            questionCards(OnboardingFlow.followUpQuestions, startIndex: OnboardingFlow.essentialQuestions.count)
             HStack(spacing: 8) {
                 Button {
                     showCancelConfirm = true
@@ -328,10 +320,37 @@ struct OnboardingView: View {
                 .opacity(canSave ? 1 : 0.45)
                 .keyboardShortcut(.defaultAction)
             }
-            .padding(.top, 2)
+            .padding(.top, 4)
+
             if let notice = model.onboardingNotice {
                 noticeLine(notice)
             }
+        }
+    }
+
+    private func questionCards(_ items: [OnboardingQuestion], startIndex: Int) -> some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { offset, question in
+            let index = startIndex + offset
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("\(index + 1)/\(questions.count)")
+                        .font(ZTheme.mono(8.5, .semibold))
+                        .foregroundStyle(ZTheme.muted)
+                    Spacer(minLength: 0)
+                }
+                questionBlock(question, onSubmit: {
+                    if canSave { submitCurrent() }
+                })
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
         }
     }
 
@@ -613,8 +632,15 @@ struct OnboardingView: View {
         if index + 1 < questions.count {
             step = .question(index + 1)
         } else {
+            if !editing { markFollowUpsUnanswered() }
             step = .connector
         }
+    }
+
+    /// 首启只问 3 题：其余 4 题没填的字段记入 skipped（默认值仍生效，之后可在「完善关系初始」补）。
+    private func markFollowUpsUnanswered() {
+        let merged = Set(answers.skipped).union(OnboardingFlow.followUpSkipFields)
+        answers.skipped = merged.sorted()
     }
 
     private func skipQuestion(_ question: OnboardingQuestion) {

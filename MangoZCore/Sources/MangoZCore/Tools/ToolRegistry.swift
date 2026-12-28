@@ -295,7 +295,7 @@ public enum ToolRegistry {
         item(
             "style_note", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
-            summary: "记一条风格 / 默契（说话方式、回复长短、用词等个人偏好；多步流程别用这个，用 procedural_learn；自动但有预算：与程序合计 ≤3 条/周，必带 evidence seq）。",
+            summary: "记一条风格 / 默契（说话方式、回复长短、用词等个人偏好；多步流程别用这个，用 procedural_learn；自动但有预算：与习惯合计 ≤3 条/周，必带 evidence seq）。",
             properties: [
                 "trait": JSONSchema.string(minLength: 1, maxLength: 80, description: "主题（简短，如 回复精简 / 称呼）"),
                 "note": JSONSchema.string(minLength: 1, maxLength: 500, description: "具体要求（一两句）"),
@@ -307,7 +307,7 @@ public enum ToolRegistry {
         item(
             "procedural_learn", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
-            summary: "记下一个可复用的做法 / 流程（名字 + 何时用 + 步骤；用户说「以后就按这个步骤来」也直接记成程序，不要求先反复成功；自动、与默契合计 ≤3 条/周）。",
+            summary: "记下一个可复用的做法 / 流程（名字 + 何时用 + 步骤；用户说「以后就按这个步骤来」也直接记成习惯，不要求先反复成功；自动、与默契合计 ≤3 条/周）。",
             properties: [
                 "name": JSONSchema.string(minLength: 1, maxLength: 80, description: "做法名字（如 整理笔记三段）"),
                 "when_to_use": JSONSchema.string(minLength: 1, maxLength: 300, description: "什么时候用（如 帮你整理笔记时）"),

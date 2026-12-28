@@ -54,8 +54,6 @@ public actor WakeScheduler: WakeScheduling {
     private var driftProbes: (any DriftProbing)?
     /// 连接器状态中心（P7.5；可空，旧测试默认 nil 不轮询 / 不快照）。
     private var connectorHub: ConnectorHub?
-    /// 记分卡周跑（P7.5；可空，旧测试默认 nil 不跑周报）。
-    private var scorecardRunner: ScorecardRunner?
     /// 用户在跑回合（P4.5 抢占）：门 2 `userBusy`，醒来回合让位。
     private var userBusy = false
     /// P4.6 心跳退避状态（用户一开口立刻回 30 min）。
@@ -151,11 +149,6 @@ public actor WakeScheduler: WakeScheduling {
     /// 接上连接器中心（P7.5：每 tick 轮询；清晨简报连接器快照）。
     public func attachConnectorHub(_ hub: ConnectorHub) {
         connectorHub = hub
-    }
-
-    /// 接上记分卡周跑（P7.5：周一清晨）。
-    public func attachScorecardRunner(_ runner: ScorecardRunner) {
-        scorecardRunner = runner
     }
 
     /// 当前能力档（只读 `meta.eval.profile`，缺省 steady 与 P6 一致）。
@@ -359,9 +352,6 @@ public actor WakeScheduler: WakeScheduling {
             await connectorHub.pollIfDue(now: at) { event in
                 _ = await self.enqueueConnectorEvent(event)
             }
-        }
-        if let scorecardRunner {
-            _ = await scorecardRunner.runIfDue(now: at, force: false)
         }
         var pending: [PendingWake] = []
 
@@ -1188,8 +1178,6 @@ public actor WakeScheduler: WakeScheduling {
         await deliverMorning(item, now: now)
         // P6.5：清晨流程（含周记）之后顺带跑本周漂移探针（不占门 2/3、不写 assistant_message）
         _ = await driftProbes?.runIfDue(now: now, force: false)
-        // P7.5：记分卡周跑（周一 08:00 后）
-        _ = await scorecardRunner?.runIfDue(now: now, force: false)
     }
 
     private func deliverMorning(_ item: PendingWake, now: Date) async {

@@ -101,6 +101,25 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(OnboardingFlow.connectorPlaceholder, "连接器（邮箱 / 日历）还没接入，先跳过；以后在设置里接")
     }
 
+    /// P10.2 首启 3 题：称呼 / 沟通风格 / 主动程度；其余 4 题归「完善关系初始」。
+    func testEssentialAndFollowUpQuestionsPartition() {
+        XCTAssertEqual(OnboardingFlow.essentialQuestionIDs, ["name", "style", "proactive"])
+        XCTAssertEqual(OnboardingFlow.essentialQuestions.map(\.id), ["name", "style", "proactive"])
+        XCTAssertEqual(OnboardingFlow.followUpQuestions.map(\.id), ["focus", "length", "presence", "quiet"])
+        XCTAssertEqual(OnboardingFlow.followUpSkipFields, ["focus", "answer_length", "presence", "quiet_start", "quiet_end"])
+        // 3 + 4 恰好是全部 7 题，不重不漏
+        let all = (OnboardingFlow.essentialQuestions + OnboardingFlow.followUpQuestions).map(\.id)
+        XCTAssertEqual(Set(all), Set(OnboardingFlow.questions.map(\.id)))
+        XCTAssertEqual(all.count, OnboardingFlow.questions.count)
+        // 未答的 4 题默认值仍明确、稳定（不是空串）
+        let answers = OnboardingAnswers(skipped: OnboardingFlow.followUpSkipFields)
+        XCTAssertEqual(answers.answerLength, .concise)
+        XCTAssertEqual(answers.presence, .adaptive)
+        XCTAssertEqual(answers.quietStart, OnboardingAnswers.defaultQuietStart)
+        XCTAssertEqual(answers.quietEnd, OnboardingAnswers.defaultQuietEnd)
+        XCTAssertNil(answers.focus)
+    }
+
     func testChoiceLabelsAndDetails() {
         XCTAssertEqual(OnboardingReplyStyle.allCases.map(\.label), ["先给结论，再展开", "先问清楚，再动手", "先听你说，不急着给方案"])
         XCTAssertEqual(OnboardingReplyStyle.allCases.map(\.rawValue), ["conclusion_first", "ask_first", "listen_first"])

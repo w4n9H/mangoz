@@ -123,8 +123,10 @@ public enum LookbackFeed {
             if event.type == .system, SystemPayload(json: event.payload).op == "onboarding" {
                 sawOnboarding = true
             }
-            let (day, date) = dayAndDate(of: event, timeZone: timeZone)
-            let clock = eventClock(event.ts, timeZone: timeZone)
+            let stamp = eventStamp(event.ts, timeZone: timeZone)
+            let day = stamp.day
+            let date = stamp.date
+            let clock = stamp.clock
             if event.type == .assistantMessage,
                AssistantMessagePayload(json: event.payload).kind == "weekly" {
                 let payload = AssistantMessagePayload(json: event.payload)
@@ -790,6 +792,20 @@ public enum LookbackFeed {
         return String(collapsed.prefix(limit)) + "…"
     }
 
+    private static func eventStamp(
+        _ ts: String, timeZone: TimeZone
+    ) -> (day: String, date: Date, clock: String) {
+        if let date = Timestamp.parse(ts) {
+            return (
+                Timestamp.dayString(from: date, timeZone: timeZone),
+                date,
+                Timestamp.hhmm(from: date, timeZone: timeZone)
+            )
+        }
+        let day = String(ts.prefix(10))
+        return (day.isEmpty ? "unknown" : day, .distantPast, TimeText.hhmm(fromISO: ts))
+    }
+
     private static func dayAndDate(of event: LedgerEvent, timeZone: TimeZone) -> (String, Date) {
         if let date = Timestamp.parse(event.ts) {
             return (Timestamp.dayString(from: date, timeZone: timeZone), date)
@@ -804,12 +820,7 @@ public enum LookbackFeed {
     }
 
     private static func clockString(_ date: Date, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date)
+        Timestamp.hhmm(from: date, timeZone: timeZone)
     }
 
     private static func dayLabel(day: String, now: Date, timeZone: TimeZone) -> String {

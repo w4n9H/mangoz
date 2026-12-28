@@ -53,12 +53,12 @@ public struct Narrative: Sendable {
             ("关于你", factLines),
             ("挂着的承诺", prospectLines),
             ("人物", peopleLines),
-            ("程序", procedureLines),
+            ("习惯", procedureLines),
         ]
         var text = Self.render(sections)
         guard Self.estimateTokens(text) > limits.tokenBudget else { return text }
 
-        // 从末尾逐条丢（程序 → 人物 → 挂着的承诺 → 关于你），保留截断标记后 ≤ 预算
+        // 从末尾逐条丢（习惯 → 人物 → 挂着的承诺 → 关于你），保留截断标记后 ≤ 预算
         while Self.estimateTokens(text + "\n" + Self.truncatedMarker) > limits.tokenBudget {
             guard let index = sections.lastIndex(where: { !$0.lines.isEmpty }) else { break }
             sections[index].lines.removeLast()

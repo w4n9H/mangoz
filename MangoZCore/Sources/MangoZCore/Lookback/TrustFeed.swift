@@ -414,11 +414,6 @@ public struct TrustPage: Equatable, Sendable {
     }
 
     private static func clockLabel(_ date: Date, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date)
+        Timestamp.hhmm(from: date, timeZone: timeZone)
     }
 }

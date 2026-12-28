@@ -130,12 +130,7 @@ public struct UserModelBoard: Equatable, Sendable {
     }
 
     static func format(_ date: Date, pattern: String, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        Timestamp.format(date, pattern: pattern, timeZone: timeZone)
     }
 }
 
@@ -251,10 +246,10 @@ public struct ProcedureCard: Equatable, Sendable {
 
 /// 程序读模型（P5.8 §9.1）：`procedures` 表 active 行，按 `updated_seq DESC, id ASC`；只读。
 public struct ProceduresBoard: Equatable, Sendable {
-    public static let heading = "程序记忆"
+    public static let heading = "习惯"
     public static let subtitle = "做事的方式 · 改前确认 · 可回滚"
-    public static let emptyNotice = "还没有提炼出做事程序"
-    public static let footer = "从反复成功的协作里提炼；自然语言改不动的习惯，才叫程序记忆。"
+    public static let emptyNotice = "还没有提炼出习惯"
+    public static let footer = "从反复成功的协作里提炼；改之前会先问你，随时可回滚。"
 
     public var procedures: [ProcedureCard]
 

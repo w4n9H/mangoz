@@ -58,6 +58,25 @@ final class CommitmentBoardTests: XCTestCase {
 
     // MARK: - 分组与排序
 
+    func testProjectorEventsBySeqReturnsOnlyRequestedSeqs() throws {
+        let projector = try makeProjector([
+            prospectEvent(1, op: "add", id: "p_a", kind: "promise", title: "甲", dueAt: day(14, 0)),
+            prospectEvent(2, op: "add", id: "p_b", kind: "todo", title: "乙"),
+            prospectEvent(3, op: "done", id: "p_a", at: day(11, 0)),
+            prospectEvent(4, op: "add", id: "p_c", kind: "promise", title: "丙"),
+        ])
+        XCTAssertTrue(try projector.events(seqs: []).isEmpty)
+        let subset = try projector.events(seqs: [1, 3, 4, 3, 999])
+        XCTAssertEqual(subset.keys.sorted(), [1, 3, 4])
+        XCTAssertEqual(subset[1]?.type, "prospect")
+        XCTAssertEqual(subset[3]?.payload["op"]?.stringValue, "done")
+        XCTAssertEqual(subset[4]?.ts, day(10, 0))
+        // 与全表读取得到的同 seq 事件一致
+        let all = Dictionary(uniqueKeysWithValues: try projector.events().map { ($0.seq, $0) })
+        XCTAssertEqual(subset[1], all[1])
+        XCTAssertEqual(subset[4], all[4])
+    }
+
     func testOpenSortedByDueWithNilLastThenCreatedSeq() throws {
         let projector = try makeProjector([
             prospectEvent(1, op: "add", id: "p_late", kind: "promise", title: "交房租", dueAt: day(14, 0)),

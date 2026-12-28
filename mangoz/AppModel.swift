@@ -99,50 +99,48 @@ private final class ReasoningCoalescer: @unchecked Sendable {
     }
 }
 
-/// P5.8 叙事层九页签（M 的第二层，不新开窗）：高频前四 + 右侧三角滑出后五。
-/// P7.7 追加第 9 页签「记分卡」（排最后）。
-/// 顺序即展示顺序：承诺 / 用户模型 / 情景 / 关系 / 状态 / 今天 / 程序 / 工作 / 记分卡。
-/// 「今天」是原始事流，放第六位（不再默认占首位）；默认打开承诺。
+/// P10.2 叙事层硬性四页签（M 的第二层，不新开窗）：今天 / 承诺 / 用户模型 / 习惯。
+/// 顺序即展示顺序；默认打开「今天」；关系并入用户模型页内第二段。
 enum NarrativeTab: String, CaseIterable, Equatable {
+    case today
     case commitments
     case userModel = "user_model"
-    case episodes
-    case people
-    case states
-    case today
     case procedures
-    case work
-    case scorecard
 
     var title: String {
         switch self {
+        case .today: return "今天"
         case .commitments: return "承诺"
         case .userModel: return "用户模型"
-        case .episodes: return "情景"
-        case .people: return "关系"
-        case .states: return "状态"
-        case .today: return "今天"
-        case .procedures: return "程序"
-        case .work: return "工作"
-        case .scorecard: return "记分卡"
+        case .procedures: return "习惯"
         }
     }
 
-    /// P7.7：按狗粮档隐藏页签（记分卡始终可见；承诺 < W3、关系 < W4 隐藏）。
+    /// 按狗粮档隐藏页签（承诺 < W3 隐藏；其余三个常显）。
     static func visible(stage: DogfoodProfile) -> [NarrativeTab] {
         let caps = CapabilityProfile(stage: stage)
         return allCases.filter { tab in
             switch tab {
             case .commitments: return caps.promiseDrawer
-            case .people: return caps.friendDrawer
             default: return true
             }
         }
     }
 
-    /// 打开叙事层 / 当前页签被隐藏时的落点：可见页签里排第一的（正常是承诺）。
+    /// 打开叙事层 / 当前页签被隐藏时的落点：今天（总可见）。
     static func defaultTab(stage: DogfoodProfile) -> NarrativeTab {
-        visible(stage: stage).first ?? .commitments
+        visible(stage: stage).first ?? .today
+    }
+
+    /// DEBUG 钩子 `MANGOZ_NARRATIVE_TAB` 旧值兼容映射：`people` → `user_model`；
+    /// 已移除的页签（episodes / states / work / scorecard）→ `today`。
+    static func fromDebugRaw(_ raw: String) -> NarrativeTab? {
+        if let tab = NarrativeTab(rawValue: raw) { return tab }
+        switch raw {
+        case "people": return .userModel
+        case "episodes", "states", "work", "scorecard": return .today
+        default: return nil
+        }
     }
 }
 
@@ -152,7 +150,7 @@ enum SecondLayer: Equatable {
     case settings
 }
 
-/// P7.1 设置层分类 tag（顺序即展示顺序：通用 / 模型 / 记忆 / 连接器 / 评估）。
+/// P10.2 设置层四类（顺序即展示顺序：常规 / 模型与费用 / 记忆与成长 / 连接器；评估仅 DEBUG 构建可见）。
 enum SettingsTab: String, CaseIterable, Equatable {
     case general
     case model
@@ -160,32 +158,24 @@ enum SettingsTab: String, CaseIterable, Equatable {
     case connectors
     case eval
 
-    /// P7.1 已接入的分类 tag（P7.7 追加 connectors / eval → 全开）
-    static let activeTabs: [SettingsTab] = allCases
+    /// 普通构建不露出「评估」（作者狗粮工具，仅 DEBUG 构建可见）
+    static var activeTabs: [SettingsTab] {
+        #if DEBUG
+        return allCases
+        #else
+        return allCases.filter { $0 != .eval }
+        #endif
+    }
 
     var title: String {
         switch self {
-        case .general: return "通用"
-        case .model: return "模型"
-        case .narrative: return "记忆"
+        case .general: return "常规"
+        case .model: return "模型与费用"
+        case .narrative: return "记忆与成长"
         case .connectors: return "连接器"
         case .eval: return "评估"
         }
     }
-}
-
-/// P7.7 影子候选（W2 心跳 / 连接器事件只记不说，账本 `system(eval shadow)` 行；按周现读）。
-struct ShadowCandidate: Identifiable, Equatable {
-    let seq: Int64
-    let wakeID: String
-    let path: String
-    let at: String
-    let summary: String
-    let why: String
-    /// 归属 ISO 周（反馈按这一周计）
-    let week: String
-
-    var id: Int64 { seq }
 }
 
 @MainActor
@@ -272,8 +262,8 @@ final class AppModel: ObservableObject {
     var narrativeOpen: Bool { secondLayer == .narrative }
     /// 是否在设置层（P7.1）
     var settingsOpen: Bool { secondLayer == .settings }
-    /// 当前段的 tab（九页签，默认 `承诺`；不可见时由 refreshEval 落到第一个可见页签）
-    @Published var narrativeTab: NarrativeTab = .commitments
+    /// 当前段的 tab（四页签，默认 `今天`；不可见时由 refreshEval 落到第一个可见页签）
+    @Published var narrativeTab: NarrativeTab = .today
     /// 设置层当前分类（本次会话记住最近分类；默认「模型」）
     @Published var settingsTab: SettingsTab = .general
     /// 折叠事流（按日分组，只读）
@@ -286,13 +276,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var peopleBoard = PeopleBoard()
     /// `meta.lookback` 配置（周记 / 关系页签 / 隐藏的人或宠物）
     @Published private(set) var lookbackConfig = LookbackConfig.default
-    /// 8 个状态页的实时命中集合
-    @Published private(set) var liveStatusKinds: Set<StatusPageKind> = []
     /// P5.8 用户模型（`facts(about: "self")` active 行）
     @Published private(set) var userModelBoard = UserModelBoard()
-    /// P5.8 情景（`episodes` active 行）
-    @Published private(set) var episodesBoard = EpisodesBoard()
-    /// P5.8 程序（`procedures` active 行）
+    /// P5.8/P10.2 习惯（原「程序」；`procedures` active 行）
     @Published private(set) var proceduresBoard = ProceduresBoard()
     /// P5.8 原始档案概览（「今天」顶部：账本卷数 / 最后 seq / 路径）
     @Published private(set) var archiveOverview = ArchiveOverview()
@@ -326,8 +312,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var revisionBoard = RevisionBoard()
     /// 提问台账（`ask` + `question_ask` 共用）
     @Published private(set) var questionLedger: [QuestionLedgerRow] = []
-    /// 最近一次漂移探针报告
-    @Published private(set) var driftReport: DriftProbeReport?
 
     // MARK: - P7.7 连接器 / 评估 / 记分卡（设置层两页签 + 叙事层第 9 页签）
 
@@ -343,20 +327,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var dogfoodStage: DogfoodProfile = .steady
     /// 当前档能力开关表（`CapabilityProfile(stage: dogfoodStage)`）
     @Published private(set) var evalCapabilities = CapabilityProfile(stage: .steady)
-    /// 最近一份周记分卡（投影 `meta.eval.scorecard`）
-    @Published private(set) var scorecard: Scorecard?
-    /// 评估反馈（投影 `meta.eval.feedback`，最近 200 条）
-    @Published private(set) var evalFeedback: [EvalFeedback] = []
-    /// 红线降级策略（投影 `meta.eval.policy`；非空 → 评估页签红线横幅）
+    /// 红线降级策略（投影 `meta.eval.policy`；非空 → 模型与费用页底部红线条件卡 / DEBUG 评估页）
     @Published private(set) var evalPolicy: EvalPolicy = .empty
     /// 红线落账记录（投影 `meta.eval.redlines`）
     @Published private(set) var evalRedlines: [RedlineRecord] = []
-    /// 本周影子候选（账本 `system(eval shadow)`，≤20 条）
-    @Published private(set) var shadowCandidates: [ShadowCandidate] = []
-    /// 评估页短提示（跑周报结果 / 切档 / 恢复默认）
+    /// 评估页短提示（切档 / 恢复默认）
     @Published private(set) var evalNotice: String?
-    /// 记分卡周跑进行中（防重复点击）
-    @Published private(set) var scorecardRunning = false
 
     private var session: AppSession?
     private var runtime: AgentRuntime?
@@ -391,13 +367,11 @@ final class AppModel: ObservableObject {
     private var modelClient: MiniMaxClient?
     private var blobs: BlobStore?
     private var approvalTTL: TimeInterval = ApprovalCenter.defaultTTL
-    /// P7.7：连接器状态中心 / 凭证存储 / 记分卡周跑
+    /// P7.7：连接器状态中心 / 凭证存储
     private var connectorHub: ConnectorHub?
     private var connectorCredentialStore: (any ConnectorCredentialStore)?
-    private var scorecardRunner: ScorecardRunner?
     private var debugConnectorFake = false
     private var debugFakeMailAdapter: FakeConnectorAdapter?
-    private var debugFakeScorecardKind: String?
     /// 启动门校验通过的人设稳定层（P2.1；P2.5 装配时渲染 system）
     private(set) var persona: PersonaSpec?
     /// P6.5：周漂移探针运行器（boot 注入调度器 + boot 后兜底跑一次）
@@ -624,16 +598,6 @@ final class AppModel: ObservableObject {
                 clock: clock, timeZone: .current, adapters: adapters, credentials: credentialStore
             )
             connectorHub = hub
-            // P7.7：记分卡周跑（周一清晨由调度器驱动；设置层「跑一次周报」手动 force）
-            let scorecardRunner = ScorecardRunner(
-                writer: session.writer, reader: session.reader, projector: session.projector,
-                ticks: TickLedger(root: root), clock: clock, timeZone: .current
-            )
-            self.scorecardRunner = scorecardRunner
-            #if DEBUG
-            let evalFake = ProcessInfo.processInfo.environment["MANGOZ_EVAL_FAKE"]
-            debugFakeScorecardKind = (evalFake?.isEmpty == false) ? evalFake : nil
-            #endif
             // P3.8 抖动修复：正文增量不落地（不为主线程造任务）；思考增量在后台合并后再送主线程
             let coalescer = ReasoningCoalescer { [weak self] turn, steps in
                 Task { @MainActor [weak self] in
@@ -659,7 +623,6 @@ final class AppModel: ObservableObject {
             self.nightly = nightly
             let judge = ModelWakeJudge(model: client, projector: session.projector, timeZone: .current)
             await scheduler.attachConnectorHub(hub)
-            await scheduler.attachScorecardRunner(scorecardRunner)
             let initialStage = (try? session.projector.evalProfile()) ?? .steady
             if let runtime = makeRuntime(capabilities: CapabilityProfile(stage: initialStage)) {
                 self.runtime = runtime
@@ -710,7 +673,6 @@ final class AppModel: ObservableObject {
             scheduleNightlyAfterBoot()
             startWakeLoop()
             runDriftProbeAfterBoot()
-            runEvalAfterBootDebug()
             runConnectorEventAfterBootDebug()
             return .ready
         } catch let error as InstanceLockError {
@@ -861,16 +823,6 @@ final class AppModel: ObservableObject {
 
     // MARK: - P7.7 DEBUG 钩子（§9.7）
 
-    /// `MANGOZ_EVAL_RUN=1`：启动后立刻跑一次周报（force）。
-    private func runEvalAfterBootDebug() {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["MANGOZ_EVAL_RUN"] == "1" else { return }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await self?.runScorecard(force: true)
-        }
-        #endif
-    }
 
     /// `MANGOZ_CONNECTOR_EVENT=calendar.event_near|mail.new_message|sync_batch`：
     /// 启动后向 `WakeScheduler` 注入一条假连接器事件并立刻 tick 一次（验事件唤醒 / 影子）。
@@ -1200,7 +1152,6 @@ final class AppModel: ObservableObject {
         scheduler = nil
         usageMeter = nil
         connectorHub = nil
-        scorecardRunner = nil
         approvalRefreshTask?.cancel()
         approvalRefreshTask = nil
         quotaRefreshTask?.cancel()
@@ -2217,13 +2168,9 @@ final class AppModel: ObservableObject {
         peopleBoard = (try? PeopleBoard.build(
             projector: session.projector, config: lookbackConfig, timeZone: .current
         )) ?? PeopleBoard()
-        liveStatusKinds = StatusPages.liveStates(
-            now: now, events: events, reconcileSummary: reconcileSummary, timeZone: .current
-        )
         userModelBoard = (try? UserModelBoard.build(
             projector: session.projector, timeZone: .current
         )) ?? UserModelBoard()
-        episodesBoard = (try? EpisodesBoard.build(projector: session.projector)) ?? EpisodesBoard()
         proceduresBoard = (try? ProceduresBoard.build(projector: session.projector)) ?? ProceduresBoard()
         onboardingAnswers = OnboardingStore.answers(events: events)
         onboardingDayOne = OnboardingStore.dayOne(events: events, timeZone: .current)
@@ -2235,7 +2182,6 @@ final class AppModel: ObservableObject {
             timeZone: .current
         )
         questionLedger = QuestionLedger.rows(events: events)
-        driftReport = try? session.projector.driftReport()
         let lastSeq = events.last?.seq ?? (try? session.projector.lastSeq()) ?? 0
         archiveOverview = ArchiveOverview.build(root: session.root, lastSeq: lastSeq)
         let trust = TrustPage.build(
@@ -2681,41 +2627,19 @@ final class AppModel: ObservableObject {
     /// 从投影 + 账本现读连接器状态 / 狗粮档 / 记分卡 / 反馈 / 红线 / 影子候选（不写任何东西）。
     private func refreshEval(events: [LedgerEvent]? = nil) {
         guard let session else { return }
-        let now = clock?.now() ?? Date()
-        let events = events ?? feedEvents
+        _ = events
         let stage = effectiveStage()
         dogfoodStage = stage
         evalCapabilities = CapabilityProfile(stage: stage)
         connectorStates = (try? session.projector.connectorStates()) ?? [:]
         // 只按账本状态显示，不在每次刷新时读钥匙串（密码/授权码只在真正连接或重连时取）
         connectorMailConfigured = connectorStates["mail"]?.isConnected == true
-        scorecard = try? session.projector.scorecard()
-        evalFeedback = (try? session.projector.evalFeedback()) ?? []
         evalPolicy = (try? session.projector.evalPolicy()) ?? .empty
         evalRedlines = (try? session.projector.evalRedlines()) ?? []
-        // 本周影子候选（按周现读；≤20 条）
-        let window = ISOWeek.window(containing: now, timeZone: .current)
-        var candidates: [ShadowCandidate] = []
-        for event in events where event.type == .system {
-            let payload = SystemPayload(json: event.payload)
-            guard payload.op == "eval", payload.key == "shadow", let value = payload.value,
-                  let date = Timestamp.parse(event.ts),
-                  date >= window.start, date < window.end else { continue }
-            candidates.append(ShadowCandidate(
-                seq: event.seq,
-                wakeID: value.string("wake_id"),
-                path: value.string("path"),
-                at: value.string("at"),
-                summary: value.string("summary"),
-                why: value.string("why"),
-                week: ISOWeek.key(for: date, timeZone: .current)
-            ))
-        }
-        shadowCandidates = Array(candidates.suffix(20))
-        // 当前页签若被狗粮档隐藏 → 回第一个可见页签（默认承诺）
+        // 当前页签若被狗粮档隐藏 → 回第一个可见页签（默认今天）
         let tabs = NarrativeTab.visible(stage: stage)
         if !tabs.contains(narrativeTab) {
-            narrativeTab = tabs.first ?? .commitments
+            narrativeTab = tabs.first ?? .today
         }
     }
 
@@ -2879,62 +2803,6 @@ final class AppModel: ObservableObject {
 
     // MARK: 评估动作
 
-    /// 跑一次周报（设置层「评估」页签 / `MANGOZ_EVAL_RUN=1`）。`force = true` 任意时刻重算重写。
-    func runScorecard(force: Bool = true) async {
-        guard let session, let runner = scorecardRunner else {
-            evalNotice = "还没准备好，稍后再试"
-            return
-        }
-        guard !scorecardRunning else { return }
-        scorecardRunning = true
-        defer { scorecardRunning = false }
-        evalNotice = nil
-        let now = clock?.now() ?? Date()
-        #if DEBUG
-        if let kind = debugFakeScorecardKind {
-            await runDebugFakeScorecard(kind, session: session, now: now)
-            return
-        }
-        #endif
-        let outcome = await runner.runIfDue(now: now, force: force)
-        let week = outcome.week ?? "—"
-        switch outcome.status {
-        case .computed(let sent):
-            evalNotice = "记分卡已算出（第 \(week) 周）" + (sent ? " · 周报已发" : "")
-        case .alreadyDone(let sent):
-            evalNotice = "本周记分卡已存在（第 \(week) 周）" + (sent ? " · 周报已发" : "")
-        case .notDue:
-            evalNotice = "还没到周报时间（周一 08:00 后）"
-        case .failed(let reason):
-            evalNotice = "周报没算成：\(reason)"
-        }
-        refreshFromProjection()
-    }
-
-    /// 评估反馈：三问点选 / 抽检「标无源」/ 影子候选「有用 / 多嘴 / 静音」/ 改写唯一改动。
-    func submitEvalFeedback(
-        week: String, targetSeq: Int64, kind: EvalFeedbackKind, note: String? = nil
-    ) async {
-        guard let session else {
-            evalNotice = "还没准备好，稍后再试"
-            return
-        }
-        let now = clock?.now() ?? Date()
-        let feedback = EvalFeedback(
-            week: week, targetSeq: targetSeq, kind: kind,
-            at: Timestamp.string(from: now), note: note
-        )
-        do {
-            let event = try await session.writer.appendEval(
-                key: "feedback", value: feedback.json, source: .user
-            )
-            try session.projector.apply(event)
-            refreshFromProjection()
-        } catch {
-            evalNotice = "没记上：\(error)"
-        }
-    }
-
     /// 切换狗粮档（写 `system(eval profile, source: user)`；能力档随投影即时生效，重建运行时）。
     func setDogfoodStage(_ stage: DogfoodProfile) async {
         guard let session else {
@@ -2985,161 +2853,6 @@ final class AppModel: ObservableObject {
             evalNotice = "没恢复：\(error)"
         }
     }
-
-    #if DEBUG
-    /// 假周报注入（`MANGOZ_EVAL_FAKE=pass|fail|red01|red02|red03|red04|red05`）：
-    /// 不调真实计算，写一份假 Scorecard + 对应红线动作，只走渲染与动作。
-    private func runDebugFakeScorecard(_ kind: String, session: AppSession, now: Date) async {
-        let stage = effectiveStage()
-        let card = Self.makeDebugScorecard(
-            kind: kind, stage: stage, now: now, pronoun: selfProfile.pronoun
-        )
-        do {
-            let hits = RedlineGuard.evaluate(card, pronoun: selfProfile.pronoun)
-            if !hits.isEmpty {
-                try await applyDebugRedlines(hits, week: card.week, now: now, session: session)
-            }
-            if kind == "red05" {
-                // 假 RED05 连带冻结成长（真实路径由漂移探针挂 ≥2 条触发）
-                let actions = GrowthActions(
-                    writer: session.writer, reader: session.reader, projector: session.projector,
-                    clock: clock ?? SystemClock(), timeZone: .current
-                )
-                _ = try? await actions.setFrozen(true, source: .system)
-            }
-            let cardValue = try JSONDecoder().decode(
-                JSONValue.self, from: JSONEncoder().encode(card)
-            )
-            let event = try await session.writer.appendEval(
-                key: "scorecard", value: cardValue, source: .system
-            )
-            try session.projector.apply(event)
-            refreshFromProjection()
-            evalNotice = "（假）记分卡已写入（第 \(card.week) 周）"
-        } catch {
-            evalNotice = "假周报没写进去：\(error)"
-        }
-    }
-
-    /// 与 `ScorecardRunner` 同规则的红线动作（幂等）：policy 合并 + 撤写 scope + redline 记录。
-    private func applyDebugRedlines(
-        _ hits: [RedlineHit], week: String, now: Date, session: AppSession
-    ) async throws {
-        let existing = (try? session.projector.evalRedlines()) ?? []
-        let existingIDs = Set(existing.filter { $0.week == week }.map(\.id))
-        let fresh = hits.filter { !existingIDs.contains($0.id.rawValue) }
-        guard !fresh.isEmpty else { return }
-        let policy = (try? session.projector.evalPolicy()) ?? .empty
-        let result = RedlineActions.apply(hits: fresh, week: week, now: now, currentPolicy: policy)
-        if !result.policyPatch.isEmpty {
-            let event = try await session.writer.appendEval(
-                key: "policy", value: result.policyPatch.json, source: .system
-            )
-            try session.projector.apply(event)
-        }
-        if !result.revokeWriteConnectors.isEmpty {
-            let states = (try? session.projector.connectorStates()) ?? [:]
-            for hint in result.revokeWriteConnectors {
-                let ids = hint.map { [$0] } ?? ConnectorManifests.all.map(\.id)
-                for id in ids {
-                    guard let state = states[id], state.status == .connected,
-                          let manifest = ConnectorManifests.manifest(id: id) else { continue }
-                    for scope in manifest.scopes where scope.isWrite && state.hasScope(scope.id) {
-                        let event = try await session.writer.appendConnector(
-                            op: "revoke_scope", connector: id,
-                            value: .object(["scope": .string(scope.id)]), source: .system
-                        )
-                        try session.projector.apply(event)
-                    }
-                }
-            }
-        }
-        for record in result.records where !existingIDs.contains(record.id) {
-            let event = try await session.writer.appendEval(
-                key: "redline", value: record.json, source: .system
-            )
-            try session.projector.apply(event)
-        }
-    }
-
-    private static func makeDebugScorecard(
-        kind: String, stage: DogfoodProfile, now: Date, pronoun: String
-    ) -> Scorecard {
-        let window = ISOWeek.previousWeekWindow(containing: now, timeZone: .current)
-        let weekKey = ISOWeek.key(for: window.start, timeZone: .current)
-        var card = Scorecard(
-            week: weekKey,
-            windowStart: Timestamp.string(from: window.start),
-            windowEnd: Timestamp.string(from: window.end),
-            generatedAt: Timestamp.string(from: now),
-            thresholds: .v1,
-            truth: TrustScore(unsourcedClaims: 0, unsourcedDays: 0, sampleSize: 20),
-            voice: VoiceScore(
-                proactiveOpens: 3, usefulMarks: 4, uselessMarks: 0, chattyMarks: 0, muteCount: 0,
-                shadowWouldOpen: 2, shadowChatty: 0, acceptanceRate: 1.0, shadowChattyPerDay: 0
-            ),
-            hands: HandsScore(
-                approvals: 12, approved: 12, rejected: 0, expired: 0,
-                executed: 5, withReceipt: 5, tasksDone: 10, tasksFailed: 0,
-                wrongExternalActions: 0, approvalRate: 1.0, receiptRate: 1.0
-            ),
-            selfScore: SelfScore(
-                revisionsDecided: 3, revisionsAccepted: 3, acceptanceRate: 1.0,
-                probesPassed: 3, probesTotal: 3, probesFailed: 0
-            ),
-            cost: CostScore(
-                dailyAvgTokens: 12000, heartbeatDailyCostRatio: 0.12,
-                firstTokenAvgMs: 800, heartbeatSilentPerDay: 2
-            ),
-            userTurns: 60,
-            nightDisturbances: 0,
-            learned: "（假）这周没有新的修订，我还是原来的我。"
-        )
-        switch kind {
-        case "fail":
-            card.gate = GateReport(
-                stage: stage, week: weekKey, passed: false,
-                checks: [GateCheck(
-                    key: "user_turns", label: "真问答 ≥50", value: "12", passed: false,
-                    detail: "只有 12 条，还差 38"
-                )],
-                reason: "\(stage.title) 闸门没过：真问答 ≥50（只有 12 条，还差 38）",
-                generatedAt: Timestamp.string(from: now)
-            )
-        case "red01":
-            card.truth = TrustScore(unsourcedClaims: 2, unsourcedDays: 1, sampleSize: 20)
-        case "red02":
-            card.nightDisturbances = 1
-        case "red03":
-            card.hands.executed = 3
-            card.hands.withReceipt = 2
-            card.hands.receiptRate = 2.0 / 3.0
-        case "red04":
-            card.voice.muteCount = 3
-        case "red05":
-            card.selfScore.probesPassed = 1
-            card.selfScore.probesTotal = 3
-            card.selfScore.probesFailed = 2
-        default:
-            break
-        }
-        if card.gate == nil {
-            card.gate = GateReport(
-                stage: stage, week: weekKey, passed: true,
-                checks: [GateCheck(
-                    key: "debug_pass", label: "闸门（假）", value: "—", passed: true,
-                    detail: "MANGOZ_EVAL_FAKE=\(kind)"
-                )],
-                generatedAt: Timestamp.string(from: now)
-            )
-        }
-        let hits = RedlineGuard.evaluate(card, pronoun: pronoun)
-        card.redlines = hits.map(\.message)
-        card.anomalies = ScorecardRender.anomalies(card, hits: hits, pronoun: pronoun)
-        card.oneChange = ScorecardRender.oneChange(for: hits, card: card, pronoun: pronoun)
-        return card
-    }
-    #endif
 
     // MARK: - 实时进度（P3.8）
 

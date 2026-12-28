@@ -248,11 +248,11 @@ final class NarrativeLayersTests: XCTestCase {
 
         let empty = try ProceduresBoard.build(projector: try makeProjector([]))
         XCTAssertTrue(empty.isEmpty)
-        XCTAssertEqual(ProceduresBoard.emptyNotice, "还没有提炼出做事程序")
-        XCTAssertEqual(ProceduresBoard.heading, "程序记忆")
+        XCTAssertEqual(ProceduresBoard.emptyNotice, "还没有提炼出习惯")
+        XCTAssertEqual(ProceduresBoard.heading, "习惯")
         XCTAssertEqual(ProceduresBoard.subtitle, "做事的方式 · 改前确认 · 可回滚")
         XCTAssertEqual(ProceduresBoard.footer,
-                       "从反复成功的协作里提炼；自然语言改不动的习惯，才叫程序记忆。")
+                       "从反复成功的协作里提炼；改之前会先问你，随时可回滚。")
     }
 
     // MARK: - 投影读 API

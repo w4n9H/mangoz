@@ -93,12 +93,15 @@ public struct CommitmentBoard: Equatable, Sendable {
     ) throws -> CommitmentBoard {
         let prospects = try projector.prospects()
         let wakes = try projector.wakes()
-        let events = try projector.events()
-        var eventBySeq: [Int64: ProjectedEvent] = [:]
-        for event in events { eventBySeq[event.seq] = event }
+        var seqs: [Int64] = []
+        for prospect in prospects {
+            seqs.append(prospect.createdSeq)
+            if let closed = prospect.closedSeq { seqs.append(closed) }
+        }
+        let events = try projector.events(seqs: seqs)
         let pronoun = SelfProfileConfig.load(projector: projector).pronoun
         return build(
-            prospects: prospects, wakes: wakes, events: eventBySeq,
+            prospects: prospects, wakes: wakes, events: events,
             now: now, timeZone: timeZone, pronoun: pronoun
         )
     }
@@ -267,11 +270,6 @@ public struct CommitmentBoard: Equatable, Sendable {
     }
 
     private static func format(_ date: Date, pattern: String, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        Timestamp.format(date, pattern: pattern, timeZone: timeZone)
     }
 }

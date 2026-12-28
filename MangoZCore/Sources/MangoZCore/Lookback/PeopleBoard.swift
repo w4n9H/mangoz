@@ -187,11 +187,6 @@ public struct PeopleBoard: Equatable, Sendable {
     }
 
     private static func format(_ date: Date, pattern: String, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        Timestamp.format(date, pattern: pattern, timeZone: timeZone)
     }
 }

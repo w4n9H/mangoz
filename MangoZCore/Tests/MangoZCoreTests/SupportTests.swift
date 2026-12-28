@@ -10,6 +10,29 @@ final class SupportTests: XCTestCase {
         XCTAssertEqual(Timestamp.fileStamp(from: Date(timeIntervalSince1970: 0), timeZone: plus8), "19700101-080000-000")
     }
 
+    func testTimestampCachedFormattersAreConsistentAcrossZonesPatternsAndThreads() {
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let plus8 = TimeZone(secondsFromGMT: 8 * 3600)!
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let iso = Timestamp.string(from: date, timeZone: plus8)
+        XCTAssertEqual(Timestamp.parse(iso), date)
+        XCTAssertEqual(Timestamp.hhmm(from: date, timeZone: plus8), Timestamp.format(date, pattern: "HH:mm", timeZone: plus8))
+        XCTAssertEqual(Timestamp.format(date, pattern: "MM-dd", timeZone: utc),
+                       Timestamp.format(date, pattern: "MM-dd", timeZone: plus8))
+        // 不同模式 / 时区交错调用不能串（缓存 key 含模式与时区）
+        let utcDay = Timestamp.format(date, pattern: "MM-dd HH:mm", timeZone: utc)
+        let cnClock = Timestamp.hhmm(from: date, timeZone: plus8)
+        XCTAssertNotEqual(Timestamp.format(date, pattern: "MM-dd HH:mm", timeZone: plus8), utcDay)
+        XCTAssertEqual(Timestamp.format(date, pattern: "MM-dd HH:mm", timeZone: utc), utcDay)
+        XCTAssertEqual(Timestamp.hhmm(from: date, timeZone: plus8), cnClock)
+        // 缓存共享后并发读写仍正确
+        DispatchQueue.concurrentPerform(iterations: 100) { _ in
+            let text = Timestamp.string(from: date, timeZone: plus8)
+            if Timestamp.parse(text) != date { XCTFail("并发解析不一致") }
+            if Timestamp.hhmm(from: date, timeZone: plus8) != cnClock { XCTFail("并发格式化不一致") }
+        }
+    }
+
     func testClocks() {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         XCTAssertEqual(FixedClock(date).now(), date)

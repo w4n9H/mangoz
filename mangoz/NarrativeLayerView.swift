@@ -2,9 +2,21 @@ import SwiftUI
 import AppKit
 import MangoZCore
 
-/// P5.8 叙事层（M 的第二层，不新开窗）：对齐 raw 原型的「她记得的你」头部 + 九页签
-/// （承诺 / 用户模型 / 情景 / 关系 / 状态 / 今天 高频前六 + 程序 / 工作 / 记分卡 由右侧小三角滑出）。
+/// P10.2 叙事层（M 的第二层，不新开窗）：头部「她记得的你」+ 硬性四页签
+/// （今天 / 承诺 / 用户模型 / 习惯）；关系并入用户模型页内第二段（关于你 / 你认识的人）。
 /// 只读为主：只有承诺操作 / 事实菜单 / 设置开关 / 命令行才让账本多行。
+enum UserModelSegment: String, CaseIterable, Hashable {
+    case aboutYou
+    case people
+
+    var title: String {
+        switch self {
+        case .aboutYou: return "关于你"
+        case .people: return "你认识的人"
+        }
+    }
+}
+
 struct NarrativeLayerView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -18,11 +30,19 @@ struct NarrativeLayerView: View {
     @State private var correctFactID: String?
     @State private var correctText = ""
     @State private var confirmDialog: ZConfirmDialog?
-    @State private var expandedEpisodeID: String?
     /// 「今天」默认只看最近 1 小时；点「更早 1 小时」递增
     @State private var todayWindowHours = 1
-    /// 用户模型页「修订历史」默认只展开最近几条（历史倒序，最多 20 条），避免把提权 / 降权挤到很下面
+    /// 用户模型页：页内两段（关于你 / 你认识的人）
+    @State private var userModelSegment: UserModelSegment = .aboutYou
+    /// 关系初始明细默认收起
+    @State private var onboardingDetailExpanded = false
+    /// 「她问过你的」默认收起
+    @State private var questionsExpanded = false
+    /// 「修订历史」外层折叠（默认收起）与内层「展开全部」（默认最近 3 条）
+    @State private var revisionHistoryOpen = false
     @State private var revisionHistoryExpanded = false
+    /// 「已隐藏的人 / 宠物」折叠
+    @State private var hiddenPeopleExpanded = false
     private static let revisionHistoryCollapsedCount = 3
 
     var body: some View {
@@ -36,13 +56,8 @@ struct NarrativeLayerView: View {
                 switch model.narrativeTab {
                 case .today: todaySection
                 case .commitments: commitmentsSection
-                case .people: peopleSection
-                case .states: statesSection
                 case .userModel: userModelSection
-                case .episodes: episodesSection
                 case .procedures: proceduresSection
-                case .work: workSection
-                case .scorecard: ScorecardView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -138,8 +153,13 @@ struct NarrativeLayerView: View {
         selectedCommitments = []
         rescheduleID = nil
         correctFactID = nil
-        expandedEpisodeID = nil
         todayWindowHours = 1
+        userModelSegment = .aboutYou
+        onboardingDetailExpanded = false
+        questionsExpanded = false
+        revisionHistoryOpen = false
+        revisionHistoryExpanded = false
+        hiddenPeopleExpanded = false
     }
 
     private func noticeBar(_ text: String) -> some View {
@@ -374,9 +394,6 @@ struct NarrativeLayerView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .help("预算与降级规则在 设置 → 模型 → 用量；只统计已入账的 token。")
             }
-            Text(TrustPage.irreversibleNote)
-                .font(ZTheme.mono(8))
-                .foregroundStyle(ZTheme.muted)
             Divider().overlay(ZTheme.lineSoft)
             trustActions
         }
@@ -448,48 +465,6 @@ struct NarrativeLayerView: View {
             }
         }
 
-        if !page.actions.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                trustCaption("动了什么 · 回执")
-                ForEach(page.actions.prefix(3)) { action in
-                    HStack(alignment: .top, spacing: 5) {
-                        Text(action.timeLabel)
-                            .font(ZTheme.mono(8.5))
-                            .foregroundStyle(ZTheme.muted)
-                            .frame(width: 34, alignment: .leading)
-                        Text(action.toolLabel)
-                            .font(ZTheme.sans(10, .medium))
-                            .foregroundStyle(ZTheme.ink)
-                            .fixedSize()
-                        Text(action.summary)
-                            .font(ZTheme.sans(10))
-                            .foregroundStyle(ZTheme.ink2)
-                            .lineLimit(1)
-                        if action.pending { tag("待批准", color: ZTheme.amber) }
-                        Spacer(minLength: 0)
-                        if let receipt = action.receiptID {
-                            Text(receipt)
-                                .font(ZTheme.mono(8))
-                                .foregroundStyle(ZTheme.muted)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: 76, alignment: .trailing)
-                                .help("回执：\(receipt)")
-                        }
-                        if let approvalID = action.approvalID {
-                            Button("看卡") { model.showCardFromTrust(approvalID) }
-                                .buttonStyle(.plain)
-                                .font(ZTheme.sans(9.5, .medium))
-                                .foregroundStyle(ZTheme.green)
-                                .help("回到对话层看这张审批卡")
-                        }
-                    }
-                }
-                if page.actions.count > 3 {
-                    trustCaption("还有 \(page.actions.count - 3) 件，完整时间流在下面")
-                }
-            }
-        }
     }
 
     @ViewBuilder
@@ -566,43 +541,26 @@ struct NarrativeLayerView: View {
         let paused = model.proactivePausedText != nil
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                if paused {
-                    Button {
-                        model.resumeProactive()
-                    } label: {
-                        Text("恢复主动")
-                            .font(ZTheme.sans(10, .semibold))
-                            .foregroundStyle(ZTheme.greenDeep)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(ZTheme.greenSoft)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("立刻恢复主动开口，不用等暂停到期；不会动其它评估策略。")
-                    .accessibilityLabel("恢复主动")
-                } else {
-                    Button {
-                        model.pauseProactive(hours: 2)
-                    } label: {
-                        Text("暂停所有主动 2 小时")
-                            .font(ZTheme.sans(10, .semibold))
-                            .foregroundStyle(ZTheme.greenDeep)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(ZTheme.greenSoft)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("暂停主动开口与心跳唤醒 2 小时；不会停掉你发起的对话。")
-                    .accessibilityLabel("暂停所有主动 2 小时")
+                Button {
+                    model.pauseProactive(hours: 2)
+                } label: {
+                    trustActionLabel("暂停所有主动 2 小时")
                 }
+                .buttonStyle(.plain)
+                .disabled(paused)
+                .opacity(paused ? 0.4 : 1)
+                .help(paused ? "已暂停中；到期会自动恢复，或点「恢复主动」。" : "暂停主动开口与心跳唤醒 2 小时；不会停掉你发起的对话。")
+                .accessibilityLabel("暂停所有主动 2 小时")
+                Button {
+                    model.resumeProactive()
+                } label: {
+                    trustActionLabel("恢复主动")
+                }
+                .buttonStyle(.plain)
+                .disabled(!paused)
+                .opacity(paused ? 1 : 0.4)
+                .help(paused ? "立刻恢复主动开口，不用等暂停到期；不会动其它评估策略。" : "现在没有暂停主动；先点「暂停所有主动 2 小时」再可恢复。")
+                .accessibilityLabel("恢复主动")
                 if model.isWriting {
                     Button {
                         model.stop()
@@ -623,6 +581,19 @@ struct NarrativeLayerView: View {
                 .font(ZTheme.mono(8))
                 .foregroundStyle(ZTheme.muted)
         }
+    }
+
+    private func trustActionLabel(_ title: String) -> some View {
+        Text(title)
+            .font(ZTheme.sans(10, .semibold))
+            .foregroundStyle(ZTheme.greenDeep)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(ZTheme.greenSoft)
+            )
+            .contentShape(Rectangle())
     }
 
     private func trustCaption(_ text: String) -> some View {
@@ -1097,48 +1068,10 @@ struct NarrativeLayerView: View {
         )
     }
 
-    // MARK: - 关系（亲朋好友 / 同事 / 宠物等人际关系）
-
-    private var peopleSection: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 10) {
-                if model.peopleBoard.hidden {
-                    emptyState(PeopleBoard.hiddenNotice)
-                    Text("去设置里重新显示")
-                        .font(ZTheme.sans(10.5))
-                        .foregroundStyle(ZTheme.muted)
-                } else if let id = selectedPersonID,
-                          let card = model.peopleBoard.people.first(where: { $0.id == id }) {
-                    personDetail(card)
-                } else {
-                    if model.peopleBoard.people.isEmpty {
-                        emptyState("还没记下你认识的人或宠物")
-                    } else {
-                        ForEach(model.peopleBoard.people, id: \.id) { card in
-                            personRow(card)
-                        }
-                    }
-                }
-                if !model.peopleBoard.hidden && !model.peopleBoard.hiddenPeople.isEmpty {
-                    hiddenPeopleBlock
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollContentBackground(.hidden)
-        .background(ZTheme.paper)
-    }
-
-    /// 已隐藏的人 / 宠物：隐藏后仍在这里列出真名，点 × 重新显示（数据一直没删）。
-    private var hiddenPeopleBlock: some View {
+    /// 已隐藏的人 / 宠物（折叠展开后列）：隐藏后仍可在这里恢复真名，数据没删。
+    private var hiddenPeopleList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("已隐藏的人 / 宠物")
-                .font(ZTheme.sans(11, .semibold))
-                .foregroundStyle(ZTheme.ink2)
-                .padding(.top, 6)
-            Text("不在关系页显示，数据还在；点 × 重新显示。")
+            Text("不在「你认识的人」里显示，数据还在；点 × 重新显示。")
                 .font(ZTheme.mono(8.5))
                 .foregroundStyle(ZTheme.muted)
             ForEach(model.peopleBoard.hiddenPeople) { person in
@@ -1385,243 +1318,218 @@ struct NarrativeLayerView: View {
         }
     }
 
-    // MARK: - 状态
+    // MARK: - 用户模型（她眼中的你 · 关于你 / 你认识的人 两段）
 
-    private var statesSection: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 9) {
-                ForEach(StatusPageKind.allCases, id: \.self) { kind in
-                    statusCard(kind)
-                }
-                driftProbeCard
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollContentBackground(.hidden)
-        .background(ZTheme.paper)
+    private var segmentTabs: [UserModelSegment] {
+        model.evalCapabilities.friendDrawer ? UserModelSegment.allCases : [.aboutYou]
     }
-
-    private var driftProbeCard: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("最近一次漂移探针")
-                .font(ZTheme.serif(12, .semibold))
-                .foregroundStyle(ZTheme.ink)
-            if let report = model.driftReport {
-                Text("\(report.week) · \(monthDayTime(report.ranAt))")
-                    .font(ZTheme.mono(8.5))
-                    .foregroundStyle(ZTheme.muted)
-                if report.failed >= 2 {
-                    Text(model.revisionBoard.isFrozen
-                         ? "探针挂了 \(report.failed) 条：成长已冻结"
-                         : "探针挂了 \(report.failed) 条：建议冻结成长")
-                        .font(ZTheme.mono(9, .semibold))
-                        .foregroundStyle(ZTheme.rose)
-                }
-                ForEach(report.results, id: \.probe) { result in
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(driftMark(result.status))
-                            .font(ZTheme.mono(10, .semibold))
-                            .foregroundStyle(driftColor(result.status))
-                            .frame(width: 12, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("\(result.probe) \(DriftProbes.displayName(result.name, pronoun: model.selfProfile.pronoun))")
-                                .font(ZTheme.sans(10.5, .medium))
-                                .foregroundStyle(ZTheme.ink)
-                            Text(result.detail)
-                                .font(ZTheme.mono(8.5))
-                                .foregroundStyle(ZTheme.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-            } else {
-                Text("还没跑过漂移探针（每周一清晨）")
-                    .font(ZTheme.mono(9.5))
-                    .foregroundStyle(ZTheme.muted)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(ZTheme.line, lineWidth: 1)
-        )
-    }
-
-    private func driftMark(_ status: String) -> String {
-        switch status {
-        case "green": return "✓"
-        case "red": return "✗"
-        default: return "–"
-        }
-    }
-
-    private func driftColor(_ status: String) -> Color {
-        switch status {
-        case "green": return ZTheme.green
-        case "red": return ZTheme.rose
-        default: return ZTheme.muted
-        }
-    }
-
-    private func monthDayTime(_ iso: String) -> String {
-        guard let date = Timestamp.parse(iso) else { return iso }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = .current
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter.string(from: date)
-    }
-
-    private var statusContext: StatusPageContext {
-        let summary = model.reconcileSummary
-        return StatusPageContext(
-            hours: summary?.absenceHours,
-            catchUpCount: summary?.total
-        )
-    }
-
-    private func statusCard(_ kind: StatusPageKind) -> some View {
-        let copy = StatusPages.render(kind, context: statusContext)
-        let live = model.liveStatusKinds.contains(kind)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(copy.title)
-                    .font(ZTheme.sans(11.5, .semibold))
-                    .foregroundStyle(ZTheme.ink)
-                if live {
-                    tag("当前", color: ZTheme.amber)
-                }
-                Spacer(minLength: 0)
-            }
-            Text(copy.body)
-                .font(ZTheme.sans(10.5))
-                .foregroundStyle(ZTheme.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("下一步：" + copy.nextSteps.joined(separator: " · "))
-                .font(ZTheme.mono(9))
-                .foregroundStyle(ZTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            if kind == .growthFrozen, live {
-                Button {
-                    model.setGrowthFrozen(false)
-                } label: {
-                    primaryButton("解冻")
-                }
-                .buttonStyle(.plain)
-                .help("解冻成长：恢复自动修订与夜间提案")
-                .accessibilityLabel("解冻成长")
-                .padding(.top, 2)
-            }
-            if let action = StatusPages.primaryAction(kind: kind), live {
-                Button {
-                    // P7.7 / §9.5：02 重新连接 / 05 去连接 → 设置层「连接器」页签
-                    model.openSettingsLayer(tab: .connectors)
-                } label: {
-                    primaryButton(action.title)
-                }
-                .buttonStyle(.plain)
-                .help("打开设置层的连接器页签")
-                .accessibilityLabel(action.title)
-                .padding(.top, 2)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(live ? ZTheme.amber.opacity(0.5) : ZTheme.line, lineWidth: 1)
-        )
-    }
-
-    // MARK: - 用户模型（她眼中的你）
 
     private var userModelSection: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 9) {
-                sectionHeader(UserModelBoard.heading(pronoun: model.selfProfile.pronoun), subtitle: UserModelBoard.subtitle)
-                if model.onboardingAnswers != nil {
-                    onboardingSummaryCard
-                }
-                if !model.revisionBoard.pending.isEmpty {
-                    sectionHeader("待审修订", subtitle: "\(model.selfProfile.pronoun)提的改动，你点头才生效")
-                    ForEach(model.revisionBoard.pending, id: \.id) { row in
-                        revisionPendingCard(row)
-                    }
-                }
-                // 用户模型事实放前面：提权 / 降权不用先翻过修订历史和提问台账
-                if model.userModelBoard.isEmpty {
-                    emptyState(UserModelBoard.emptyNotice)
-                } else {
-                    ForEach(model.userModelBoard.facts, id: \.factID) { row in
-                        userModelCard(row)
-                    }
-                }
-                sectionFooter(UserModelBoard.footer)
-                if !model.questionLedger.isEmpty {
-                    sectionHeader("\(model.selfProfile.pronoun)问过你的", subtitle: "问过的不重复问；答过就留着")
-                    ForEach(Array(model.questionLedger.suffix(5)), id: \.id) { row in
-                        questionLedgerRow(row)
-                    }
-                }
-                // 修订历史是回看材料，放最后；默认只列最近 3 条，其余点开再看
-                sectionHeader("修订历史", subtitle: "只在叙事层给你看，不主动播报")
-                if model.revisionBoard.history.isEmpty {
-                    emptyState("还没有修订记录")
-                } else {
-                    let history = model.revisionBoard.history
-                    let shown = revisionHistoryExpanded
-                        ? history
-                        : Array(history.prefix(Self.revisionHistoryCollapsedCount))
-                    ForEach(shown, id: \.id) { row in
-                        revisionHistoryRow(row)
-                    }
-                    if history.count > Self.revisionHistoryCollapsedCount {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 7) {
+                sectionHeader(
+                    UserModelBoard.heading(pronoun: model.selfProfile.pronoun),
+                    subtitle: UserModelBoard.subtitle
+                )
+                HStack(spacing: 4) {
+                    ForEach(segmentTabs, id: \.self) { seg in
+                        let selected = userModelSegment == seg
+                        let label: String = seg == .people
+                            ? "\(seg.title) · \(model.peopleBoard.people.count)"
+                            : seg.title
                         Button {
-                            revisionHistoryExpanded.toggle()
+                            userModelSegment = seg
+                            selectedPersonID = nil
+                            correctFactID = nil
                         } label: {
-                            ghostButton(
-                                revisionHistoryExpanded
-                                    ? "收起"
-                                    : "展开全部（共 \(history.count) 条）",
-                                color: ZTheme.green
-                            )
+                            Text(label)
+                                .font(ZTheme.sans(11, selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? ZTheme.green : ZTheme.muted)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(selected ? ZTheme.greenSoft : Color.clear)
+                                )
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(revisionHistoryExpanded ? "收起修订历史" : "展开全部修订历史")
+                        .accessibilityLabel(seg == .people ? "你认识的人，\(model.peopleBoard.people.count) 人" : seg.title)
                     }
+                    Spacer(minLength: 0)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(ZTheme.lineSoft).frame(height: 1)
+            }
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 9) {
+                    switch userModelSegment {
+                    case .aboutYou: aboutYouContent
+                    case .people: peopleContent
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollContentBackground(.hidden)
+            .background(ZTheme.paper)
         }
-        .scrollContentBackground(.hidden)
-        .background(ZTheme.paper)
+    }
+
+    @ViewBuilder
+    private var aboutYouContent: some View {
+        onboardingSummaryRow
+        if !model.revisionBoard.pending.isEmpty {
+            sectionHeader("待审修订", subtitle: "\(model.selfProfile.pronoun)提的改动，你点头才生效")
+            ForEach(model.revisionBoard.pending, id: \.id) { row in
+                revisionPendingCard(row)
+            }
+        }
+        sectionHeader(
+            "\(model.selfProfile.pronoun)记得的你 · \(model.userModelBoard.facts.count) 条",
+            subtitle: "事实 · 来源 · 置信度"
+        )
+        if model.userModelBoard.isEmpty {
+            emptyState(UserModelBoard.emptyNotice)
+        } else {
+            ForEach(model.userModelBoard.facts, id: \.factID) { row in
+                userModelCard(row)
+            }
+        }
+        sectionFooter(UserModelBoard.footer)
+        if !model.questionLedger.isEmpty {
+            collapseRow(
+                title: "\(model.selfProfile.pronoun)问过你的",
+                count: model.questionLedger.count,
+                expanded: $questionsExpanded
+            )
+            if questionsExpanded {
+                ForEach(Array(model.questionLedger.suffix(5)), id: \.id) { row in
+                    questionLedgerRow(row)
+                }
+            }
+        }
+        collapseRow(
+            title: "修订历史",
+            count: model.revisionBoard.history.count,
+            expanded: $revisionHistoryOpen
+        )
+        if revisionHistoryOpen {
+            let history = model.revisionBoard.history
+            if history.isEmpty {
+                emptyState("还没有修订记录")
+            } else {
+                let shown = revisionHistoryExpanded
+                    ? history
+                    : Array(history.prefix(Self.revisionHistoryCollapsedCount))
+                ForEach(shown, id: \.id) { row in
+                    revisionHistoryRow(row)
+                }
+                if history.count > Self.revisionHistoryCollapsedCount {
+                    Button {
+                        revisionHistoryExpanded.toggle()
+                    } label: {
+                        ghostButton(
+                            revisionHistoryExpanded
+                                ? "收起"
+                                : "展开全部（共 \(history.count) 条）",
+                            color: ZTheme.green
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(revisionHistoryExpanded ? "收起修订历史" : "展开全部修订历史")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var peopleContent: some View {
+        if model.peopleBoard.hidden {
+            emptyState(PeopleBoard.hiddenNotice)
+            Button {
+                model.openSettingsLayer(tab: .narrative)
+            } label: {
+                ghostButton("去设置里重新显示", color: ZTheme.green)
+            }
+            .buttonStyle(.plain)
+            .help("打开设置 → 记忆与成长 → 回顾与数据")
+            .accessibilityLabel("去设置里重新显示")
+        } else if let id = selectedPersonID,
+                  let card = model.peopleBoard.people.first(where: { $0.id == id }) {
+            personDetail(card)
+        } else {
+            if model.peopleBoard.people.isEmpty {
+                emptyState("还没记下你认识的人或宠物")
+            } else {
+                ForEach(model.peopleBoard.people, id: \.id) { card in
+                    personRow(card)
+                }
+            }
+        }
+        if !model.peopleBoard.hidden && !model.peopleBoard.hiddenPeople.isEmpty {
+            collapseRow(
+                title: "已隐藏",
+                count: model.peopleBoard.hiddenPeople.count,
+                expanded: $hiddenPeopleExpanded
+            )
+            if hiddenPeopleExpanded {
+                hiddenPeopleList
+            }
+        }
+    }
+
+    /// 折叠入口：单行「标题 · N ▸」，点开才列内容。
+    private func collapseRow(title: String, count: Int, expanded: Binding<Bool>) -> some View {
+        Button {
+            expanded.wrappedValue.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(ZTheme.sans(11.5, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                Text("· \(count)")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+                Spacer(minLength: 0)
+                Text(expanded.wrappedValue ? "▴" : "▸")
+                    .font(ZTheme.mono(9))
+                    .foregroundStyle(ZTheme.muted)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(expanded.wrappedValue ? "收起\(title)" : "展开\(title)，\(count) 条")
     }
 
     // MARK: - 关系初始 / 待审修订 / 修订历史 / 提问台账（P6.6 §9.4）
 
-    private var onboardingSummaryCard: some View {
-        let answers = model.onboardingAnswers ?? OnboardingAnswers()
+    private func onboardingDigest(
+        _ answers: OnboardingAnswers
+    ) -> (summary: String, detailLines: [String], allSkipped: Bool) {
         let skipped = Set(answers.skipped)
         let allSkipped = OnboardingAnswers.allSkipFields.allSatisfy { skipped.contains($0) }
         var summary = "称呼：\(answers.name ?? "未填")"
-        if let focus = answers.focus { summary += " · 在忙：\(focus)" }
+        if !skipped.contains("reply_style") { summary += " · 沟通：\(answers.replyStyle.label)" }
         summary += " · 主动：\(answers.proactive.label)"
         var detailLines: [String] = []
-        if !skipped.contains("reply_style") {
-            detailLines.append("沟通：\(answers.replyStyle.label)")
+        if !skipped.contains("focus"), let focus = answers.focus {
+            detailLines.append("在忙：\(focus)")
         }
         if !skipped.contains("answer_length") {
             detailLines.append("回答：\(answers.answerLength.label)")
@@ -1632,52 +1540,100 @@ struct NarrativeLayerView: View {
         if !skipped.contains("quiet_start"), !skipped.contains("quiet_end") {
             detailLines.append("静默：\(answers.quietStart)–\(answers.quietEnd)")
         }
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text("关系初始")
-                    .font(ZTheme.serif(12.5, .semibold))
-                    .foregroundStyle(ZTheme.ink)
-                Spacer(minLength: 0)
-                Button {
-                    model.beginOnboardingEditing()
-                } label: {
-                    ghostButton("改…")
-                }
-                .buttonStyle(.plain)
-                .help("改关系初始答案（写一条新的 onboarding）")
-                .accessibilityLabel("改关系初始")
-            }
-            if let day = model.onboardingDayOne {
-                Text("Day 1 · \(day)")
-                    .font(ZTheme.mono(8.5))
-                    .foregroundStyle(ZTheme.muted)
-            }
-            Text(summary)
-                .font(ZTheme.sans(11.5))
-                .foregroundStyle(ZTheme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            if allSkipped {
-                Text("都跳过了，随时可改")
-                    .font(ZTheme.mono(9))
-                    .foregroundStyle(ZTheme.muted)
-            } else {
-                ForEach(detailLines, id: \.self) { line in
-                    Text(line)
-                        .font(ZTheme.mono(9.5))
-                        .foregroundStyle(ZTheme.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        if OnboardingFlow.followUpSkipFields.contains(where: { skipped.contains($0) }) {
+            detailLines.append("其余 4 题：可随时补，不填用默认值。")
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(ZTheme.line, lineWidth: 1)
-        )
+        return (summary, detailLines, allSkipped)
+    }
+
+    @ViewBuilder
+    private var onboardingSummaryRow: some View {
+        if let answers = model.onboardingAnswers {
+            let digest = onboardingDigest(answers)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text("关系初始")
+                        .font(ZTheme.serif(12.5, .semibold))
+                        .foregroundStyle(ZTheme.ink)
+                    Text(digest.summary)
+                        .font(ZTheme.sans(11))
+                        .foregroundStyle(ZTheme.ink2)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button {
+                        onboardingDetailExpanded.toggle()
+                    } label: {
+                        ghostButton(onboardingDetailExpanded ? "收起 ▴" : "详情 ▾")
+                    }
+                    .buttonStyle(.plain)
+                    .help("展开 / 收起关系初始的其余答案")
+                    .accessibilityLabel(onboardingDetailExpanded ? "收起关系初始详情" : "展开关系初始详情")
+                    Button {
+                        model.beginOnboardingEditing()
+                    } label: {
+                        ghostButton("改…")
+                    }
+                    .buttonStyle(.plain)
+                    .help("完善关系初始（写一条新的 onboarding）")
+                    .accessibilityLabel("改关系初始")
+                }
+                if onboardingDetailExpanded {
+                    if let day = model.onboardingDayOne {
+                        Text("Day 1 · \(day)")
+                            .font(ZTheme.mono(8.5))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                    if digest.allSkipped {
+                        Text("都跳过了，随时可改")
+                            .font(ZTheme.mono(9))
+                            .foregroundStyle(ZTheme.muted)
+                    } else {
+                        ForEach(digest.detailLines, id: \.self) { line in
+                            Text(line)
+                                .font(ZTheme.mono(9.5))
+                                .foregroundStyle(ZTheme.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
+        } else {
+            Button {
+                model.beginOnboardingEditing()
+            } label: {
+                HStack(spacing: 6) {
+                    Text("关系初始")
+                        .font(ZTheme.serif(12.5, .semibold))
+                        .foregroundStyle(ZTheme.ink)
+                    Text("还没填 · 去完善…")
+                        .font(ZTheme.sans(10.5))
+                        .foregroundStyle(ZTheme.muted)
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(ZTheme.line, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("填写关系初始")
+            .accessibilityLabel("填写关系初始")
+        }
     }
 
     private func evidenceLine(_ evidence: [Int64]) -> some View {
@@ -2009,79 +1965,7 @@ struct NarrativeLayerView: View {
         }
     }
 
-    // MARK: - 情景
-
-    private var episodesSection: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 8) {
-                sectionHeader(EpisodesBoard.heading, subtitle: EpisodesBoard.subtitle)
-                if model.episodesBoard.isEmpty {
-                    emptyState(EpisodesBoard.emptyNotice)
-                } else {
-                    ForEach(model.episodesBoard.episodes, id: \.id) { row in
-                        episodeRow(row)
-                    }
-                }
-                sectionFooter(EpisodesBoard.footer)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollContentBackground(.hidden)
-        .background(ZTheme.paper)
-    }
-
-    private func episodeRow(_ row: EpisodeRow) -> some View {
-        let expanded = expandedEpisodeID == row.id
-        return VStack(alignment: .leading, spacing: 5) {
-            Button {
-                expandedEpisodeID = expanded ? nil : row.id
-            } label: {
-                HStack(alignment: .top, spacing: 7) {
-                    Text(row.dayLabel)
-                        .font(ZTheme.mono(9))
-                        .foregroundStyle(ZTheme.muted)
-                        .frame(width: 36, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.title)
-                            .font(ZTheme.sans(11.5, .semibold))
-                            .foregroundStyle(ZTheme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .layoutPriority(1)
-                        Text(row.seqLabel)
-                            .font(ZTheme.mono(8.5))
-                            .foregroundStyle(ZTheme.muted)
-                    }
-                    Spacer(minLength: 0)
-                    Text(expanded ? "▾" : "▸")
-                        .font(ZTheme.mono(9))
-                        .foregroundStyle(ZTheme.muted)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(row.dayLabel) \(row.title)")
-            if expanded {
-                Text(row.body)
-                    .font(ZTheme.sans(10.5))
-                    .foregroundStyle(ZTheme.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(ZTheme.line, lineWidth: 1)
-        )
-    }
-
-    // MARK: - 程序
+    // MARK: - 习惯（原「程序」）
 
     private var proceduresSection: some View {
         ScrollView(.vertical) {
@@ -2145,102 +2029,4 @@ struct NarrativeLayerView: View {
         )
     }
 
-    // MARK: - 工作（内存态）
-
-    private var workSection: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 9) {
-                sectionHeader("工作记忆", subtitle: "工作台 · 用完即清")
-                groupHeader("当前任务")
-                currentWorkCard
-                if let bill = lastBill {
-                    groupHeader("刚刚")
-                    lastBillCard(bill)
-                }
-                sectionFooter("工作台不是长期层：任务结束就清空，只有值得留的才投影进叙事。")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollContentBackground(.hidden)
-        .background(ZTheme.paper)
-    }
-
-    private var lastUserSummary: String? {
-        guard let text = model.messages.last(where: { $0.role == "user" })?.text else { return nil }
-        return summarize(text)
-    }
-
-    private func summarize(_ text: String, limit: Int = 40) -> String {
-        let oneLine = text
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if oneLine.count <= limit { return oneLine }
-        return String(oneLine.prefix(limit)) + "…"
-    }
-
-    private var lastBill: TurnBill? {
-        for item in model.feedItems.reversed() {
-            if case .bill(let bill) = item { return bill }
-        }
-        return nil
-    }
-
-    private var currentWorkCard: some View {
-        let active = model.isWriting || model.pendingSummary != nil
-        let thinking = model.liveActivity?.thinkingCount ?? 0
-        let tools = model.liveActivity?.toolCount ?? 0
-        let pending = model.pendingSummary != nil
-        return Group {
-            if !active {
-                emptyState("现在没有在做的事")
-            } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(lastUserSummary ?? "（这一回合还没落到账上）")
-                            .font(ZTheme.sans(11.5))
-                            .foregroundStyle(ZTheme.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .layoutPriority(1)
-                        Spacer(minLength: 0)
-                        if pending { tag("等你确认", color: ZTheme.amber) }
-                    }
-                    Text("思考 \(thinking) 次 · 工具调用 \(tools) 次")
-                        .font(ZTheme.mono(9))
-                        .foregroundStyle(ZTheme.muted)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(pending ? ZTheme.amber.opacity(0.5) : ZTheme.line, lineWidth: 1)
-                )
-            }
-        }
-    }
-
-    private func lastBillCard(_ bill: TurnBill) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("思考 \(bill.thinkingCount ?? 0) 次 · 工具调用 \(bill.toolCount) 次 · 失败 \(bill.failedCount)")
-                .font(ZTheme.mono(9.5))
-                .foregroundStyle(ZTheme.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("刚刚结束的回合；任务一换就清空")
-                .font(ZTheme.mono(8.5))
-                .foregroundStyle(ZTheme.muted)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(ZTheme.line, lineWidth: 1)
-        )
-    }
 }

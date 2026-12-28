@@ -127,7 +127,7 @@ final class SelfProfileTests: XCTestCase {
             （暂无）
             ## 人物
             （暂无）
-            ## 程序
+            ## 习惯
             （暂无）
             """
         )
@@ -153,7 +153,7 @@ final class SelfProfileTests: XCTestCase {
             （暂无）
             ## 人物
             （暂无）
-            ## 程序
+            ## 习惯
             （暂无）
             """
         )

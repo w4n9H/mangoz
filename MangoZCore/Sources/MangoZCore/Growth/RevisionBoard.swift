@@ -94,7 +94,7 @@ public struct RevisionBoard: Equatable, Sendable {
         let tool = ToolNames.canonical(rawTool)
         return switch tool {
         case "style_note": "风格"
-        case "procedural_learn": "程序"
+        case "procedural_learn": "习惯"
         case "prospective_add": "承诺"
         case "relationship_propose": "关系"
         case "user_model_propose": "用户模型"

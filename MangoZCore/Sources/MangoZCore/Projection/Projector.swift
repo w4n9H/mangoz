@@ -875,6 +875,30 @@ public final class Projector: @unchecked Sendable {
         }
     }
 
+    /// 按 seq 集合取投影事件（承诺墙等只读少量事件时用，避免整表 JSON 解码）。
+    public func events(seqs: [Int64]) throws -> [Int64: ProjectedEvent] {
+        let unique = Array(Set(seqs))
+        guard !unique.isEmpty else { return [:] }
+        lock.lock()
+        defer { lock.unlock() }
+        let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+        let bindings: [SQLValue] = unique.map { .int($0) }
+        var out: [Int64: ProjectedEvent] = [:]
+        let rows = try box.rows(
+            "SELECT seq, ts, type, payload FROM events WHERE seq IN (\(placeholders));",
+            bindings
+        )
+        for row in rows {
+            guard let seq = row[0].intValue, let ts = row[1].stringValue,
+                  let type = row[2].stringValue
+            else { continue }
+            let payloadText = row[3].stringValue ?? ""
+            let payload = (try? JSONDecoder().decode(JSONValue.self, from: Data(payloadText.utf8))) ?? .null
+            out[seq] = ProjectedEvent(seq: seq, ts: ts, type: type, payload: payload)
+        }
+        return out
+    }
+
     /// `messages` 全量，按 seq 升序（界面 / 上下文组装只读它，不读账本原文）。
     public func messages() throws -> [ProjectedMessage] {
         try queryMessages(

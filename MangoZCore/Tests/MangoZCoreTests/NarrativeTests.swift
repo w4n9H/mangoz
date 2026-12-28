@@ -48,7 +48,7 @@ final class NarrativeTests: XCTestCase {
         （暂无）
         ## 人物
         （暂无）
-        ## 程序
+        ## 习惯
         （暂无）
         """)
     }
@@ -91,7 +91,7 @@ final class NarrativeTests: XCTestCase {
         - 买个杯子（promise · seq 6）
         ## 人物
         - 阿哲（朋友）
-        ## 程序
+        ## 习惯
         - 周报：写周报
         """)
         XCTAssertFalse(profile.contains("交电费"))
@@ -121,7 +121,7 @@ final class NarrativeTests: XCTestCase {
         XCTAssertLessThanOrEqual(Narrative.estimateTokens(profile), 2000)
         let factLines = profile.components(separatedBy: "\n").filter { $0.hasPrefix("- 话题") }
         XCTAssertLessThan(factLines.count, 20, "从末尾逐条丢")
-        XCTAssertTrue(profile.contains("## 程序\n（暂无）"))
+        XCTAssertTrue(profile.contains("## 习惯\n（暂无）"))
     }
 
     func testSectionLimitsApplied() throws {
@@ -174,7 +174,7 @@ final class NarrativeTests: XCTestCase {
         （暂无）
         ## 人物
         （暂无）
-        ## 程序
+        ## 习惯
         （暂无）
         """)
         // 旧字段不渲染
@@ -203,7 +203,7 @@ final class NarrativeTests: XCTestCase {
         （暂无）
         ## 人物
         （暂无）
-        ## 程序
+        ## 习惯
         （暂无）
         """)
 
@@ -259,7 +259,7 @@ final class NarrativeTests: XCTestCase {
         （暂无）
         ## 人物
         （暂无）
-        ## 程序
+        ## 习惯
         （暂无）
         """)
     }

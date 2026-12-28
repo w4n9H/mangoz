@@ -59,13 +59,6 @@ struct ConnectorSettingsView: View {
                 .foregroundStyle(ZTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 3)
-            if !ConnectorEventSubscriptions.isEnabled {
-                Text("事件订阅和后台轮询暂时停用，连接器只保留操作能力；后续开放。")
-                    .font(ZTheme.mono(8.5))
-                    .foregroundStyle(ZTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 3)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }

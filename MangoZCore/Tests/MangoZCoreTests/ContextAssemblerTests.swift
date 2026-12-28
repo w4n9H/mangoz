@@ -26,7 +26,7 @@ final class ContextAssemblerTests: XCTestCase {
         （暂无）
         ## 人物
         （暂无）
-        ## 程序
+        ## 习惯
         （暂无）
         """
     }
@@ -237,7 +237,7 @@ final class ContextAssemblerTests: XCTestCase {
         let ctx1 = assembler.build(
             input: "我爱喝什么", channel: "s",
             history: [message(2, role: "user", text: "我爱拿铁")],
-            profile: "# 当前画像\n## 关于你\n- 咖啡：爱拿铁（user_said · seq 2 · 2026-12-18）\n## 挂着的承诺\n（暂无）\n## 人物\n（暂无）\n## 程序\n（暂无）",
+            profile: "# 当前画像\n## 关于你\n- 咖啡：爱拿铁（user_said · seq 2 · 2026-12-18）\n## 挂着的承诺\n（暂无）\n## 人物\n（暂无）\n## 习惯\n（暂无）",
             recalled: [
                 TestFixtures.hit(refID: "2", seq: 2, quote: "我爱拿铁"),
                 TestFixtures.hit(kind: .fact, refID: "f_3", seq: 2, quote: "爱拿铁", evidence: true),

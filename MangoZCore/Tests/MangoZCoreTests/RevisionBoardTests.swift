@@ -69,7 +69,7 @@ final class RevisionBoardTests: XCTestCase {
     func testSummaryAndLabelPerTool() {
         let cases: [(String, JSONValue, String, String)] = [
             ("style_note", .object(["trait": .string("回复简短"), "note": .string("默认一两句")]), "风格", "记下一条默契：回复简短"),
-            ("procedural_learn", .object(["name": .string("查日志三步")]), "程序", "学到一个做法：查日志三步"),
+            ("procedural_learn", .object(["name": .string("查日志三步")]), "习惯", "学到一个做法：查日志三步"),
             ("prospective_add", .object(["title": .string("周五交房租")]), "承诺", "记住承诺：周五交房租"),
             ("relationship_propose", .object(["name": .string("阿哲"), "rel": .string("朋友")]), "关系", "记住关系：阿哲"),
             ("user_model_propose", .object(["topic": .string("习惯"), "statement": .string("喜欢短回复")]), "用户模型", "记下关于你：习惯"),
