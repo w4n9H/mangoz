@@ -633,7 +633,7 @@ final class ToolLoopTests: XCTestCase {
 
         let roots = WorkspaceConfig.load(projector: projector).roots.map(\.path)
         let digestOff = ToolRegistry.digest(webEnabled: false, workspaceRoots: roots, workConfig: .defaults)
-        XCTAssertEqual(plain.requests[0].tools.count, 28, "用户回合带常驻 13 + 按需 15（连接器 2 + 修订 6 + 工作台 7）")
+        XCTAssertEqual(plain.requests[0].tools.count, 29, "用户回合带常驻 14 + 按需 15（连接器 2 + 修订 6 + 工作台 7）")
         let systemOff = plain.requests[0].messages[0].content
         XCTAssertTrue(systemOff.contains("# 工具约定"))
         XCTAssertTrue(systemOff.contains("200 步"))
@@ -649,7 +649,7 @@ final class ToolLoopTests: XCTestCase {
         let on = try await runtimeOn.send("配了 key")
 
         let digestOn = ToolRegistry.digest(webEnabled: true, workspaceRoots: roots, workConfig: .defaults)
-        XCTAssertEqual(keyed.requests[0].tools.count, 30, "用户回合带常驻 15 + 按需 15（连接器 2 + 修订 6 + 工作台 7）")
+        XCTAssertEqual(keyed.requests[0].tools.count, 31, "用户回合带常驻 16 + 按需 15（连接器 2 + 修订 6 + 工作台 7）")
         let systemOn = keyed.requests[0].messages[0].content
         XCTAssertTrue(systemOn.contains("web_search"))
         XCTAssertTrue(systemOn.contains("web_fetch"))

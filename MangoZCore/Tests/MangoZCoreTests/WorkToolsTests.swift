@@ -238,7 +238,7 @@ final class WorkToolsTests: XCTestCase {
         for name in ["work_delegate", "work_continue", "work_stop", "work_merge", "work_discard"] {
             XCTAssertFalse(wake.contains(name), "\(name) 不应在唤醒回合工具表")
         }
-        XCTAssertEqual(ToolRegistry.wakeSpecNames(webEnabled: false).count, 15)
+        XCTAssertEqual(ToolRegistry.wakeSpecNames(webEnabled: false).count, 16)
 
         // 约定文本：用户回合列全部 work_*；唤醒回合只列只读两个
         let normal = ToolRegistry.conventions(webEnabled: true)

@@ -125,6 +125,7 @@ public struct ContextAssembler: Sendable {
         cards: [OpenCardSummary] = [],
         answeredAsk: AnsweredAsk? = nil,
         wake: WakeInjection? = nil,
+        selfNotes: [ProjectedSelfNote] = [],
         pronoun: String = "她"
     ) -> TurnContext {
         let recentTurns = Self.recentHistory(history, maxTurns: maxTurns)
@@ -140,6 +141,7 @@ public struct ContextAssembler: Sendable {
         let toolsBlock = tools?.conventions ?? ""
         let recentBlock = Self.recentBlock(recent)
         let cardsBlock = Self.cardsBlock(cards)
+        let selfNotesBlock = Self.selfNotesBlock(selfNotes)
         var dynamic = "【此刻】\(moment) · 渠道 \(channel.uppercased())"
         if !recentBlock.isEmpty {
             dynamic += "\n\n" + recentBlock
@@ -161,6 +163,10 @@ public struct ContextAssembler: Sendable {
                 ? "（只发了一张图）"
                 : input
             dynamic += "\n\n【用户说】\(spoken)"
+        }
+        if !selfNotesBlock.isEmpty {
+            // P11 §4.5：每轮层 current 末尾追加 open 自记摘要（0 条不出现，旧上下文逐字节不变）
+            dynamic += "\n\n" + selfNotesBlock
         }
 
         var system = persona.stableText
@@ -272,6 +278,19 @@ public struct ContextAssembler: Sendable {
             }
         }
         return ([cardsHeader] + lines).joined(separator: "\n")
+    }
+
+    public static let selfNotesHeader = "【你留着的自记】（只读；要关就 self_note close）"
+
+    /// open 自记摘要（P11 §4.5）：最多 5 条（按过期时间近的优先，传进来应已排好序）；0 条返回空串。
+    public static func selfNotesBlock(_ notes: [ProjectedSelfNote]) -> String {
+        let active = notes.filter { $0.status == "open" }.prefix(5)
+        guard !active.isEmpty else { return "" }
+        let lines = active.map { note -> String in
+            let sources = note.sourceSeqs.map(String.init).joined(separator: ",")
+            return "- \(note.id) [\(note.kind)] \(singleLine(note.text))（出处 \(sources)）"
+        }
+        return ([selfNotesHeader] + lines).joined(separator: "\n")
     }
 
     static func singleLine(_ text: String) -> String {

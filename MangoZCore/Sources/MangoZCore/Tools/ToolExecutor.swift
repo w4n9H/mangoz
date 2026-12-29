@@ -400,7 +400,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     // MARK: - 醒来回合只读闸（P4.5）
 
-    /// 醒来回合里除 `read` 档与 `wake_schedule` 外的调用：不执行，仍落 `tool_call` + `tool_result(error)`。
+    /// 醒来回合里除 `read` 档、`wake_schedule`、`self_note` 外的调用：不执行，仍落 `tool_call` + `tool_result(error)`。
     public func rejectWakeTool(
         callID: String,
         tool: String,
@@ -415,7 +415,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             effect: plan?.effect ?? .write, gate: plan?.gate ?? .confirm, turn: turn
         )
         try projector.apply(call)
-        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具和 wake_schedule"
+        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具、wake_schedule 和 self_note"
         return try await record(
             callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
             outcome: ToolOutcome(status: .error, errorKind: .toolFailed, message: message)
@@ -669,6 +669,11 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return await performWakeSchedule(
                 args, callID: callID, callSeq: callSeq, turn: turn,
                 approved: approved, approvalID: approvalID, approvalSeq: approvalSeq
+            )
+        case "self_note":
+            return try await SelfNoteTools.perform(
+                args: args, projector: projector, writer: writer,
+                clock: clock, idGen: idGen, turn: turn
             )
         case "connector_list":
             return await performConnectorList()

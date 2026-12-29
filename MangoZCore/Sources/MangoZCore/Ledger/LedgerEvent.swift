@@ -1,6 +1,7 @@
 import Foundation
 
 /// 事件类型：15 类一次定全（技术方案① §03）。P1 只写其中 4 类，其余解码器先有、暂无写入者。
+/// P11：新增第 16 类 `self_note`（自记，旧 15 个 rawValue 不变）。
 public enum EventType: String, CaseIterable, Codable, Sendable {
     case userMessage = "user_message"
     case assistantMessage = "assistant_message"
@@ -17,6 +18,7 @@ public enum EventType: String, CaseIterable, Codable, Sendable {
     case episode
     case nightly
     case system
+    case selfNote = "self_note"
 }
 
 /// 事件来源：谁发起的（技术方案① §03）。

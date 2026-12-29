@@ -88,6 +88,24 @@ public enum WakeLimits {
     public static let morningBriefDailyLimit = 1
     /// 静默时段紧急到期例外：1 条 / 天。
     public static let urgentReminderDailyLimit = 1
+    // MARK: P11 自记限额（写死，她不能自己调）
+
+    /// 同一自记同时 armed 上限（支持 10 / 11 / 12 三条）。
+    public static let selfNoteMaxArmed = 3
+    /// 同一自记 armed 最小间隔：30 分钟。
+    public static let selfNoteArmedMinGap: TimeInterval = 30 * 60
+    /// 每天新建自记上限。
+    public static let selfNoteDailyCreateLimit = 4
+    /// 同时 open 的自记上限。
+    public static let selfNoteMaxOpen = 10
+    /// 自记正文上限（字）。
+    public static let selfNoteTextMaxLength = 300
+    /// `say` 默认 TTL：24h。
+    public static let selfNoteSayTTL: TimeInterval = 24 * 3600
+    /// `followup` 默认 TTL：72h。
+    public static let selfNoteFollowupTTL: TimeInterval = 72 * 3600
+    /// `look` 默认 TTL：72h。
+    public static let selfNoteLookTTL: TimeInterval = 72 * 3600
 }
 
 /// 当日预算快照（纯数据，由调度器从主账 / UsageMeter 汇总）。

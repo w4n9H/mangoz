@@ -19,6 +19,9 @@ public struct WakePayload: Equatable, Sendable {
     public var evidence: [Int64]
     public var approvedOverflow: Bool?
     public var reason: String?
+    /// P11：归属（`prospect` 缺省 / `self_note`）
+    public var ownerKind: String?
+    public var selfNoteID: String?
 
     public init(
         op: String,
@@ -36,7 +39,9 @@ public struct WakePayload: Equatable, Sendable {
         result: String? = nil,
         evidence: [Int64] = [],
         approvedOverflow: Bool? = nil,
-        reason: String? = nil
+        reason: String? = nil,
+        ownerKind: String? = nil,
+        selfNoteID: String? = nil
     ) {
         self.op = op
         self.id = id
@@ -54,6 +59,8 @@ public struct WakePayload: Equatable, Sendable {
         self.evidence = evidence
         self.approvedOverflow = approvedOverflow
         self.reason = reason
+        self.ownerKind = ownerKind
+        self.selfNoteID = selfNoteID
     }
 
     public init(json: JSONValue) {
@@ -73,6 +80,8 @@ public struct WakePayload: Equatable, Sendable {
         evidence = json.int64Array("evidence")
         approvedOverflow = json["approved_overflow"]?.boolValue
         reason = json.optionalString("reason")
+        ownerKind = json.optionalString("owner_kind")
+        selfNoteID = json.optionalString("self_note_id")
     }
 
     public var json: JSONValue {
@@ -94,6 +103,8 @@ public struct WakePayload: Equatable, Sendable {
         object["evidence"] = .array(evidence.map { .int($0) })
         if let approvedOverflow { object["approved_overflow"] = .bool(approvedOverflow) }
         if let reason { object["reason"] = .string(reason) }
+        if let ownerKind { object["owner_kind"] = .string(ownerKind) }
+        if let selfNoteID { object["self_note_id"] = .string(selfNoteID) }
         return .object(object)
     }
 }

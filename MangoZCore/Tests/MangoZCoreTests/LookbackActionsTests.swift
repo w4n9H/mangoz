@@ -595,7 +595,7 @@ final class LookbackActionsTests: XCTestCase {
         try rebuilt.rebuild(from: events, clock: FixedClock(fixedDate))
         XCTAssertEqual(LookbackConfig.load(projector: rebuilt), config, "重建后读回同值")
         XCTAssertEqual(try rebuilt.metaValue("lookback"), config.canonicalText)
-        XCTAssertEqual(try rebuilt.metaValue("schema_version"), "4", "schema 保持 v4")
+        XCTAssertEqual(try rebuilt.metaValue("schema_version"), "5", "schema 跟随当前版本 v5")
     }
 
     func testOldV4DatabaseWithoutLookbackOpensAndReadsDefault() throws {
@@ -604,7 +604,7 @@ final class LookbackActionsTests: XCTestCase {
             LedgerEvent(seq: 1, ts: day(10, 0), type: .system, source: .system,
                         payload: SystemPayload(op: "start").json),
         ])
-        XCTAssertEqual(Schema.currentVersion, 4)
+        XCTAssertEqual(Schema.currentVersion, 5)
         XCTAssertNil(try projector.metaValue("lookback"))
         XCTAssertEqual(LookbackConfig.load(projector: projector), .default)
     }
@@ -641,7 +641,7 @@ final class LookbackActionsTests: XCTestCase {
         let replayDump = normalized(try replay.tableDump())
 
         XCTAssertEqual(incrementalDump, replayDump, "逐步 apply 与整库重放逐表逐行相等")
-        XCTAssertEqual(try incremental.metaValue("schema_version"), "4")
+        XCTAssertEqual(try incremental.metaValue("schema_version"), "5")
         XCTAssertEqual(try incremental.metaValue("lookback"), config.canonicalText)
         let p = try XCTUnwrap(try incremental.prospects().first)
         XCTAssertEqual(p.dueAt, day(16, 0))

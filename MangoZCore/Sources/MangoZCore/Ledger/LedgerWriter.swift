@@ -304,6 +304,30 @@ public actor LedgerWriter {
         )
     }
 
+    // MARK: P11 自记事件
+
+    @discardableResult
+    public func appendSelfNote(
+        op: String,
+        id: String,
+        kind: String? = nil,
+        text: String? = nil,
+        sourceSeqs: [Int64] = [],
+        expireAt: String? = nil,
+        reason: String? = nil,
+        source: EventSource = .assistant,
+        turn: String? = nil,
+        originSeq: Int64? = nil
+    ) throws -> LedgerEvent {
+        try append(
+            type: .selfNote, source: source, turn: turn, originSeq: originSeq,
+            payload: SelfNotePayload(
+                op: op, id: id, kind: kind, text: text,
+                sourceSeqs: sourceSeqs, expireAt: expireAt, reason: reason
+            ).json
+        )
+    }
+
     // MARK: P4 wake / decision 事件
 
     @discardableResult

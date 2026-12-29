@@ -1,16 +1,16 @@
 import Foundation
 
-/// SQLite 投影的 v4 结构：十二张表 + 一张 FTS5。
+/// SQLite 投影的 v5 结构：十三张表 + 一张 FTS5。
 /// v2 = P2a 给 `messages` 加 `blob` 列；**v3 = P3（工具 / 审批 / 指针）加 `approvals` / `pointers` 两表**（旧表不动）；
-/// **v4 = P4 加 `wakes` 表**（自定唤醒，旧表不动）。
+/// **v4 = P4 加 `wakes` 表**（自定唤醒，旧表不动）；**v5 = P11 加 `self_notes` 表 + `wakes` 的 owner 两列**。
 public enum Schema {
-    public static let currentVersion: Int32 = 4
+    public static let currentVersion: Int32 = 5
 
     /// 普通表（可 DELETE / 可整库重放）
     static let baseTables = [
         "meta", "events", "messages", "episodes", "facts",
         "people", "procedures", "prospects", "growth_proposals",
-        "approvals", "pointers", "wakes",
+        "approvals", "pointers", "wakes", "self_notes",
     ]
 
     /// 全部可查询对象（含全文索引表）
@@ -107,6 +107,26 @@ public enum Schema {
     CREATE INDEX idx_wakes_due ON wakes(status, due_at);
     """
 
+    /// Migration v5 · 自记表 + 唤醒归属两列（P11 §4.3 / §10）
+    public static let v5DDL = """
+    CREATE TABLE self_notes (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      text TEXT NOT NULL,
+      source_seqs TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      close_reason TEXT,
+      expire_at TEXT,
+      created_seq INTEGER NOT NULL,
+      closed_seq INTEGER,
+      updated_seq INTEGER NOT NULL
+    );
+    CREATE INDEX idx_self_notes_open ON self_notes(status, expire_at);
+    ALTER TABLE wakes ADD COLUMN owner_kind TEXT NOT NULL DEFAULT 'prospect';
+    ALTER TABLE wakes ADD COLUMN self_note_id TEXT;
+    CREATE INDEX idx_wakes_owner ON wakes(owner_kind, self_note_id);
+    """
+
     /// P10.5 热路径加速索引（按 `julianday(ts)` 范围扫；派生索引，不占 schema 版本，打开时幂等补建）。
     public static let jdIndexDDL = """
     CREATE INDEX IF NOT EXISTS idx_events_jd ON events(julianday(ts));
@@ -144,6 +164,12 @@ public enum Schema {
                     try box.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '4');")
                     v = 4
                     try box.execute("PRAGMA user_version = 4;")
+                }
+                if v < 5 {
+                    try box.execute(v5DDL)
+                    try box.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', '5');")
+                    v = 5
+                    try box.execute("PRAGMA user_version = 5;")
                 }
             }
         }

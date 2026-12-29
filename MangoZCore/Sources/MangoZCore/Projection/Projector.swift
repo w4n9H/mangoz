@@ -93,13 +93,17 @@ public struct ProjectedWake: Equatable, Sendable {
     public let firedSeq: Int64?
     public let result: String?
     public let updatedSeq: Int64
+    /// P11：归属（`prospect` 缺省 / `self_note`；旧行自动 `prospect`）
+    public let ownerKind: String
+    public let selfNoteID: String?
 
     public init(
         id: String, prospectiveID: String, because: String, check: String,
         dueAt: String, expireAt: String? = nil, onReady: String = "speak",
         maxFires: Int = 3, fires: Int = 0, baseInterval: Int = 1800,
         status: String = "armed", createdSeq: Int64, firedSeq: Int64? = nil,
-        result: String? = nil, updatedSeq: Int64
+        result: String? = nil, updatedSeq: Int64,
+        ownerKind: String = "prospect", selfNoteID: String? = nil
     ) {
         self.id = id
         self.prospectiveID = prospectiveID
@@ -116,6 +120,46 @@ public struct ProjectedWake: Equatable, Sendable {
         self.firedSeq = firedSeq
         self.result = result
         self.updatedSeq = updatedSeq
+        self.ownerKind = ownerKind
+        self.selfNoteID = selfNoteID
+    }
+}
+
+/// 自记读模型（`self_notes` 表一行，P11 §4.3 / §10）。
+public struct ProjectedSelfNote: Equatable, Sendable {
+    public let id: String
+    /// `say | followup | look`
+    public let kind: String
+    public let text: String
+    public let sourceSeqs: [Int64]
+    /// `open | closed`
+    public let status: String
+    public let closeReason: String?
+    public let expireAt: String?
+    public let createdSeq: Int64
+    public let updatedSeq: Int64
+
+    public init(
+        id: String, kind: String, text: String, sourceSeqs: [Int64],
+        status: String = "open", closeReason: String? = nil, expireAt: String? = nil,
+        createdSeq: Int64, updatedSeq: Int64
+    ) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.sourceSeqs = sourceSeqs
+        self.status = status
+        self.closeReason = closeReason
+        self.expireAt = expireAt
+        self.createdSeq = createdSeq
+        self.updatedSeq = updatedSeq
+    }
+
+    /// 是否仍然有效（open 且未过 `expire_at`；过期按读模型判失效，不靠后台改状态）。
+    public func isActive(now: Date) -> Bool {
+        guard status == "open" else { return false }
+        guard let expireAt, let expiry = Timestamp.parse(expireAt) else { return true }
+        return expiry > now
     }
 }
 
@@ -684,7 +728,8 @@ public final class Projector: @unchecked Sendable {
         defer { lock.unlock() }
         return try box.rows("""
             SELECT id, prospective_id, because, check_text, due_at, expire_at, on_ready,
-                   max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq
+                   max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq,
+                   owner_kind, self_note_id
             FROM wakes ORDER BY due_at ASC, id ASC;
             """).compactMap(Self.parseWakeRow)
     }
@@ -705,7 +750,8 @@ public final class Projector: @unchecked Sendable {
             baseInterval: Int(row[9].intValue ?? Int64(WakeLimits.defaultWakeInterval)),
             status: status, createdSeq: createdSeq,
             firedSeq: row[12].intValue, result: row[13].stringValue,
-            updatedSeq: updatedSeq
+            updatedSeq: updatedSeq,
+            ownerKind: row[15].stringValue ?? "prospect", selfNoteID: row[16].stringValue
         )
     }
 
@@ -720,10 +766,62 @@ public final class Projector: @unchecked Sendable {
         defer { lock.unlock() }
         return try box.rows("""
             SELECT id, prospective_id, because, check_text, due_at, expire_at, on_ready,
-                   max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq
+                   max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq,
+                   owner_kind, self_note_id
             FROM wakes WHERE prospective_id = ? AND status = 'armed'
             ORDER BY due_at ASC, id ASC;
             """, [.text(prospectiveID)]).compactMap(Self.parseWakeRow)
+    }
+
+    // MARK: - P11 自记读模型
+
+    /// 自记表全量（按 `created_seq` 升序、id 升序）。
+    public func selfNotes() throws -> [ProjectedSelfNote] {
+        lock.lock()
+        defer { lock.unlock() }
+        return try box.rows("""
+            SELECT id, kind, text, source_seqs, status, close_reason, expire_at,
+                   created_seq, updated_seq
+            FROM self_notes ORDER BY created_seq ASC, id ASC;
+            """).compactMap(Self.parseSelfNoteRow)
+    }
+
+    /// 单条自记（任意状态；找不到 nil）。
+    public func selfNote(id: String) throws -> ProjectedSelfNote? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let row = try box.rows("""
+            SELECT id, kind, text, source_seqs, status, close_reason, expire_at,
+                   created_seq, updated_seq
+            FROM self_notes WHERE id = ?;
+            """, [.text(id)]).first else { return nil }
+        return Self.parseSelfNoteRow(row)
+    }
+
+    /// open 且未过期（过期按 `expire_at` 判失效）；按过期时间近的优先（无 `expire_at` 排最后，同刻按 id）。
+    public func openSelfNotes(now: Date) throws -> [ProjectedSelfNote] {
+        try selfNotes()
+            .filter { $0.isActive(now: now) }
+            .sorted { lhs, rhs in
+                let left = lhs.expireAt.flatMap(Timestamp.parse) ?? .distantFuture
+                let right = rhs.expireAt.flatMap(Timestamp.parse) ?? .distantFuture
+                if left != right { return left < right }
+                return lhs.id < rhs.id
+            }
+    }
+
+    private static func parseSelfNoteRow(_ row: [SQLValue]) -> ProjectedSelfNote? {
+        guard let id = row[0].stringValue, let kind = row[1].stringValue,
+              let text = row[2].stringValue, let sourceText = row[3].stringValue,
+              let status = row[4].stringValue, let createdSeq = row[7].intValue,
+              let updatedSeq = row[8].intValue
+        else { return nil }
+        let sourceSeqs = (try? JSONDecoder().decode([Int64].self, from: Data(sourceText.utf8))) ?? []
+        return ProjectedSelfNote(
+            id: id, kind: kind, text: text, sourceSeqs: sourceSeqs,
+            status: status, closeReason: row[5].stringValue, expireAt: row[6].stringValue,
+            createdSeq: createdSeq, updatedSeq: updatedSeq
+        )
     }
 
     /// 承诺 / 前瞻表全量（按 `created_seq` 升序、id 升序；P5 §5.1 上层按状态分组排序）。
@@ -1390,6 +1488,8 @@ public final class Projector: @unchecked Sendable {
             try applyProspect(event)
         case .wake:
             try applyWake(event)
+        case .selfNote:
+            try applySelfNote(event)
         case .forget:
             try applyForget(event)
         case .system:
@@ -1747,11 +1847,13 @@ public final class Projector: @unchecked Sendable {
         switch payload.op {
         case "schedule":
             let onReady = (payload.onReady?.isEmpty == false) ? payload.onReady! : "speak"
+            let ownerKind = (payload.ownerKind?.isEmpty == false) ? payload.ownerKind! : "prospect"
             try box.run("""
                 INSERT OR REPLACE INTO wakes(
                     id, prospective_id, because, check_text, due_at, expire_at, on_ready,
-                    max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'armed', ?, NULL, NULL, ?);
+                    max_fires, fires, base_interval, status, created_seq, fired_seq, result, updated_seq,
+                    owner_kind, self_note_id
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'armed', ?, NULL, NULL, ?, ?, ?);
                 """, [
                 .text(payload.id), .text(payload.prospectiveID ?? ""),
                 .text(payload.because ?? ""), .text(payload.check ?? ""),
@@ -1759,6 +1861,7 @@ public final class Projector: @unchecked Sendable {
                 .text(onReady), .int(Int64(payload.maxFires ?? WakeLimits.targetMaxFires)),
                 .int(Int64(payload.baseInterval ?? Int(WakeLimits.defaultWakeInterval))),
                 .int(event.seq), .int(event.seq),
+                .text(ownerKind), nonEmptyText(payload.selfNoteID),
             ])
         case "fire":
             try box.run("""
@@ -1782,6 +1885,41 @@ public final class Projector: @unchecked Sendable {
                 """, [
                 payload.result.map { .text($0) } ?? .text(""),
                 .int(event.seq), .text(payload.id),
+            ])
+        default:
+            break
+        }
+    }
+
+    /// P11：折 `self_note`（add 插入 / close 只改 open 行；已关闭行重复 close 幂等忽略）。
+    private func applySelfNote(_ event: LedgerEvent) throws {
+        let payload = SelfNotePayload(json: event.payload)
+        guard !payload.id.isEmpty else { return }
+        switch payload.op {
+        case "add":
+            let kind = payload.kind ?? ""
+            guard SelfNoteKind(rawValue: kind) != nil else { return }
+            let seqsText = try LedgerCodec.encodePayloadText(
+                .array(payload.sourceSeqs.map { .int($0) })
+            )
+            try box.run("""
+                INSERT OR REPLACE INTO self_notes(
+                    id, kind, text, source_seqs, status, close_reason, expire_at,
+                    created_seq, closed_seq, updated_seq
+                ) VALUES(?, ?, ?, ?, 'open', NULL, ?, ?, NULL, ?);
+                """, [
+                .text(payload.id), .text(kind), .text(payload.text ?? ""),
+                .text(seqsText), nonEmptyText(payload.expireAt),
+                .int(event.seq), .int(event.seq),
+            ])
+        case "close":
+            let reason = (payload.reason?.isEmpty == false) ? payload.reason! : "dropped"
+            try box.run("""
+                UPDATE self_notes
+                SET status = 'closed', close_reason = ?, closed_seq = ?, updated_seq = ?
+                WHERE id = ? AND status = 'open';
+                """, [
+                .text(reason), .int(event.seq), .int(event.seq), .text(payload.id),
             ])
         default:
             break

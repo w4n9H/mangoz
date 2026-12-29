@@ -636,6 +636,18 @@ public enum LookbackFeed {
             return "判定 · \(payload.gate) · \(payload.passed ? "过" : "拦")"
         case .contextSnapshot:
             return "上下文快照"
+        case .selfNote:
+            let payload = SelfNotePayload(json: event.payload)
+            let text = summarized(payload.text ?? "")
+            switch payload.op {
+            case "add":
+                return text.isEmpty ? "留了张自记" : "留了张自记 · \(text)"
+            case "close":
+                let reason = payload.reason ?? ""
+                return reason.isEmpty ? "收起了自记" : "收起了自记（\(reason)）"
+            default:
+                return "自记 · \(payload.op)"
+            }
         }
     }
 

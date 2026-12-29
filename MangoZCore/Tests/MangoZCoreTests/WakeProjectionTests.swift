@@ -102,20 +102,24 @@ final class WakeProjectionTests: XCTestCase {
 
     func testSchemaV4HasWakesTableAndIndex() throws {
         let projector = try Projector(databaseURL: dbURL)
-        XCTAssertEqual(Schema.currentVersion, 4)
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 4)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "4")
+        XCTAssertEqual(Schema.currentVersion, 5)
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 5)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "5")
         let names = try projector.box
             .rows("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') ORDER BY name;")
             .compactMap { $0.first?.stringValue }
         XCTAssertTrue(names.contains("wakes"))
         XCTAssertTrue(names.contains("idx_wakes_due"))
+        XCTAssertTrue(names.contains("self_notes"))
+        XCTAssertTrue(names.contains("idx_self_notes_open"))
+        XCTAssertTrue(names.contains("idx_wakes_owner"))
         let columns = try projector.box.rows("PRAGMA table_info(wakes);")
             .compactMap { $0[1].stringValue }
         XCTAssertEqual(columns, [
             "id", "prospective_id", "because", "check_text", "due_at", "expire_at",
             "on_ready", "max_fires", "fires", "base_interval", "status",
             "created_seq", "fired_seq", "result", "updated_seq",
+            "owner_kind", "self_note_id",
         ])
         XCTAssertTrue(try projector.wakes().isEmpty)
         XCTAssertTrue(try projector.armedWakes().isEmpty)
@@ -136,10 +140,40 @@ final class WakeProjectionTests: XCTestCase {
         raw.close()
 
         let projector = try Projector(databaseURL: dbURL)
-        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 4)
-        XCTAssertEqual(try projector.metaValue("schema_version"), "4")
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 5)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "5")
         XCTAssertEqual(try projector.messages().map(\.text), ["早"], "旧行不动")
         XCTAssertTrue(try projector.wakes().isEmpty, "v3 库直接升空 wakes 表")
+        XCTAssertTrue(try projector.selfNotes().isEmpty, "v3 库直接升空 self_notes 表")
+    }
+
+    func testSchemaV4DatabaseMigratesToV5WithOwnerDefaults() throws {
+        try FileManager.default.createDirectory(
+            at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let raw = try SQLiteBox(path: dbURL.path)
+        try raw.execute(Schema.v1DDL)
+        try raw.execute("ALTER TABLE messages ADD COLUMN blob TEXT;")
+        try raw.execute(Schema.v3DDL)
+        try raw.execute(Schema.v4DDL)
+        try raw.run("INSERT INTO meta(key, value) VALUES('schema_version', '4');")
+        try raw.run("""
+            INSERT INTO wakes(id, prospective_id, because, check_text, due_at, expire_at, on_ready,
+                max_fires, fires, base_interval, status, created_seq, updated_seq)
+            VALUES('wk_old', 'p_1', '旧理由', '旧检查', ?, NULL, 'speak', 3, 0, 1800, 'armed', 1, 1);
+            """, [.text(ts)])
+        try raw.execute("PRAGMA user_version = 4;")
+        raw.close()
+
+        let projector = try Projector(databaseURL: dbURL)
+        XCTAssertEqual(try projector.box.scalar("PRAGMA user_version;").intValue, 5)
+        XCTAssertEqual(try projector.metaValue("schema_version"), "5")
+        let wakes = try projector.wakes()
+        XCTAssertEqual(wakes.count, 1)
+        XCTAssertEqual(wakes.first?.id, "wk_old")
+        XCTAssertEqual(wakes.first?.ownerKind, "prospect", "旧 wakes 行升级后默认 owner_kind=prospect")
+        XCTAssertNil(wakes.first?.selfNoteID)
+        XCTAssertTrue(try projector.selfNotes().isEmpty)
     }
 
     // MARK: - 折叠

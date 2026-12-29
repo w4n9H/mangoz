@@ -39,12 +39,12 @@ final class LedgerCodecTests: XCTestCase {
         XCTAssertEqual(decoded.originSeq, 3)
     }
 
-    func testAllFifteenEventTypesRoundTrip() throws {
-        XCTAssertEqual(EventType.allCases.count, 15)
+    func testAllSixteenEventTypesRoundTrip() throws {
+        XCTAssertEqual(EventType.allCases.count, 16)
         XCTAssertEqual(Set(EventType.allCases.map(\.rawValue)), [
             "user_message", "assistant_message", "context_snapshot", "wake", "decision",
             "tool_call", "tool_result", "approval", "prospect", "growth", "correction",
-            "forget", "episode", "nightly", "system",
+            "forget", "episode", "nightly", "system", "self_note",
         ])
         XCTAssertEqual(EventSource.allCases.count, 12)
         XCTAssertEqual(Set(EventSource.allCases.map(\.rawValue)), [
@@ -145,7 +145,7 @@ final class LedgerCodecTests: XCTestCase {
     // MARK: - P7.3 新 system 行 / latency_ms
 
     func testP73ConnectorAndEvalSystemLinesRoundTrip() throws {
-        XCTAssertEqual(EventType.allCases.count, 15, "P7 不新增事件类型")
+        XCTAssertEqual(EventType.allCases.count, 16, "P11 新增第 16 类 self_note")
         XCTAssertEqual(EventSource.allCases.count, 12, "P7 不新增事件来源")
 
         let connector = SystemPayload(
