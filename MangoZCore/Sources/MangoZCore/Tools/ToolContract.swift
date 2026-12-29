@@ -159,7 +159,7 @@ public extension ToolRunning {
         arguments: JSONValue,
         turn: String?
     ) async throws -> ToolExecution {
-        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具和 wake_schedule"
+        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具、wake_schedule、self_note 和 wake_manage"
         return ToolExecution(
             status: .error, content: "", summary: "",
             message: message, errorKind: .toolFailed, modelContent: message

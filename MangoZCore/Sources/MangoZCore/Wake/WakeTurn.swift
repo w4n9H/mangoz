@@ -1,5 +1,34 @@
 import Foundation
 
+/// 醒来注入里的「接下来已约的自唤醒」一行（P11 §5.4；纯数据，由调度器现读投影填入）。
+public struct UpcomingWake: Equatable, Sendable {
+    public let id: String
+    public let timeLabel: String
+    public let ownerKind: WakeOwnerKind
+    public let ownerRef: String
+    public let ownerText: String?
+    public let because: String
+    public let dueAt: Date
+
+    public init(
+        id: String,
+        timeLabel: String,
+        ownerKind: WakeOwnerKind = .prospect,
+        ownerRef: String = "",
+        ownerText: String? = nil,
+        because: String = "",
+        dueAt: Date
+    ) {
+        self.id = id
+        self.timeLabel = timeLabel
+        self.ownerKind = ownerKind
+        self.ownerRef = ownerRef
+        self.ownerText = ownerText
+        self.because = because
+        self.dueAt = dueAt
+    }
+}
+
 /// 醒来回合的每轮层注入（P4 §9.1）：并入 `current` 块，不改稳定层与七块名。
 /// `user_message` 回合为 nil，上下文字节与 P3 完全一致。
 public struct WakeInjection: Equatable, Sendable {
@@ -17,6 +46,14 @@ public struct WakeInjection: Equatable, Sendable {
     public let quietOnly: Bool
     /// 其它路径的补充说明（如到期前瞻标题 / connector 标题）。
     public let detail: String
+    /// P11：归属（`prospect` 缺省 / `self_note`）与触发自记（自记身份 / 内容）。
+    public let ownerKind: WakeOwnerKind
+    public let selfNoteID: String?
+    public let selfNoteKind: String?
+    public let selfNoteText: String?
+    /// 接下来已约的自唤醒 + 今日已受理次数（渲染「【接下来已约的自唤醒】」）。
+    public let upcoming: [UpcomingWake]
+    public let selfWakeUsedToday: Int
 
     public init(
         path: WakePath,
@@ -27,7 +64,13 @@ public struct WakeInjection: Equatable, Sendable {
         check: String = "",
         evidenceSeqs: [Int64] = [],
         quietOnly: Bool = false,
-        detail: String = ""
+        detail: String = "",
+        ownerKind: WakeOwnerKind = .prospect,
+        selfNoteID: String? = nil,
+        selfNoteKind: String? = nil,
+        selfNoteText: String? = nil,
+        upcoming: [UpcomingWake] = [],
+        selfWakeUsedToday: Int = 0
     ) {
         self.path = path
         self.wakeID = wakeID
@@ -38,12 +81,22 @@ public struct WakeInjection: Equatable, Sendable {
         self.evidenceSeqs = evidenceSeqs
         self.quietOnly = quietOnly
         self.detail = detail
+        self.ownerKind = ownerKind
+        self.selfNoteID = selfNoteID
+        self.selfNoteKind = selfNoteKind
+        self.selfNoteText = selfNoteText
+        self.upcoming = upcoming
+        self.selfWakeUsedToday = selfWakeUsedToday
     }
 
-    /// 注入 `current` 块的三～四行（设计 §6 的醒来模板）。
+    /// 注入 `current` 块的三～四行（设计 §6 的醒来模板）；自记 / 已约清单按需追加。
     public var rendered: String {
         var lines: [String] = []
         var head = "【你为什么醒】\(path.rawValue)"
+        if ownerKind == .selfNote, let selfNoteID {
+            let kindLabel = selfNoteKind.map { " [\($0)]" } ?? ""
+            head += " · 自记 \(selfNoteID)\(kindLabel)"
+        }
         if let originSeq {
             head += " · 账本 seq \(originSeq)"
         }
@@ -59,14 +112,65 @@ public struct WakeInjection: Equatable, Sendable {
             lines.append("【这次要做的】check: \(trimmedCheck)")
         } else if !trimmedDetail.isEmpty {
             lines.append("【这次要做的】\(trimmedDetail)")
+        } else if ownerKind == .selfNote {
+            lines.append("【这次要做的】\(Self.selfNoteTask(selfNoteKind))")
         } else {
             lines.append("【这次要做的】\(Self.defaultTask(path))")
         }
-        lines.append("【约束】\(Self.constraint(path))")
+        if ownerKind == .selfNote, let selfNoteText, !selfNoteText.isEmpty {
+            let sources = evidenceSeqs.map(String.init).joined(separator: ",")
+            lines.append("【来自你的自记】\(selfNoteText)（由头 seq \(sources)）")
+        }
+        lines.append("【约束】\(constraint)")
         lines.append(quietOnly
             ? "【门禁】静默时段只读检查，不写消息"
             : "【门禁】可开口；有结果且说得出处才说")
+        if !upcoming.isEmpty {
+            lines.append(upcomingBlock)
+        }
         return lines.joined(separator: "\n")
+    }
+
+    /// 接下来已约的自唤醒（无则空串）。
+    public var upcomingBlock: String {
+        guard !upcoming.isEmpty else { return "" }
+        var lines = [
+            "【接下来已约的自唤醒】（今日已受理 \(selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit) · 用 wake_manage 可改/可取消）"
+        ]
+        for item in upcoming {
+            let owner = item.ownerKind == .selfNote ? "自记" : "承诺"
+            var line = "- \(item.id)  \(item.timeLabel) \(owner) \(item.ownerRef)"
+            if let text = item.ownerText, !text.isEmpty {
+                line += "「\(Self.truncate(text, limit: 30))」"
+            }
+            if !item.because.isEmpty {
+                line += "· 因为\(Self.truncate(item.because, limit: 40))"
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private var constraint: String {
+        if ownerKind == .selfNote {
+            if selfNoteKind == "look" {
+                return "只读检查（可用 read / web_search / web_fetch）；查到了带出处说，查不到 silent 或再约；不写工作区"
+            }
+            return "只读检查；可写 self_note / 取消自己的自唤醒（wake_manage）；有由头才说，说得出处；觉得后面约得太频繁就 wake_manage 取消；不想说 silent"
+        }
+        return Self.constraint(path)
+    }
+
+    private static func selfNoteTask(_ kind: String?) -> String {
+        if kind == "look" {
+            return "按自记内容去查（只读）；查到有结论才说，说不出就 silent 或再约"
+        }
+        return "按自记的内容看要不要说；说出处；不想说就 silent"
+    }
+
+    private static func truncate(_ text: String, limit: Int) -> String {
+        if text.count <= limit { return text }
+        return String(text.prefix(limit)) + "…"
     }
 
     private static func defaultTask(_ path: WakePath) -> String {
@@ -143,6 +247,8 @@ public struct WakeRunOutcome: Equatable, Sendable {
     /// 门 3 未过（未写 `assistant_message`，已写 `decision(gate:"evidence", passed:false)`）。
     public let evidenceRejected: Bool
     public let decisionSeq: Int64?
+    /// P11.2：本回合依据的自记（非自记回合为 nil）。
+    public let selfNoteID: String?
 
     public init(
         turn: String,
@@ -157,7 +263,8 @@ public struct WakeRunOutcome: Equatable, Sendable {
         usage: TokenUsage = TokenUsage(),
         pendingApprovalID: String? = nil,
         evidenceRejected: Bool = false,
-        decisionSeq: Int64? = nil
+        decisionSeq: Int64? = nil,
+        selfNoteID: String? = nil
     ) {
         self.turn = turn
         self.snapshotSeq = snapshotSeq
@@ -172,6 +279,7 @@ public struct WakeRunOutcome: Equatable, Sendable {
         self.pendingApprovalID = pendingApprovalID
         self.evidenceRejected = evidenceRejected
         self.decisionSeq = decisionSeq
+        self.selfNoteID = selfNoteID
     }
 }
 

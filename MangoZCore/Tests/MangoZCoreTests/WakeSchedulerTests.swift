@@ -247,6 +247,45 @@ final class WakeSchedulerTests: XCTestCase {
         return rows.first?[0].stringValue
     }
 
+    // MARK: - P11.2 自记自唤醒辅助
+
+    @discardableResult
+    private func appendSelfNote(
+        id: String, kind: String = "say", text: String = "想问他昨晚说的方案后来咋样了",
+        sourceSeqs: [Int64], expireAt: String? = "2026-12-21T20:00:00.000+08:00"
+    ) async throws -> LedgerEvent {
+        let event = try await writer.appendSelfNote(
+            op: "add", id: id, kind: kind, text: text,
+            sourceSeqs: sourceSeqs, expireAt: expireAt, source: .assistant, turn: "t_user"
+        )
+        try projector.apply(event)
+        return event
+    }
+
+    private func scheduleSelfNoteWake(
+        _ noteID: String, at: String? = nil, after: String? = nil,
+        onReady: String? = nil, callSeq: Int64
+    ) async throws -> String {
+        var args: [String: JSONValue] = [
+            "self_note_id": .string(noteID),
+            "because": .string("想问他昨晚说的方案"),
+            "check": .string("看要不要说"),
+        ]
+        if let at { args["at"] = .string(at) }
+        if let after { args["after"] = .string(after) }
+        if let onReady { args["on_ready"] = .string(onReady) }
+        let result = await scheduler.scheduleWake(
+            arguments: .object(args), callID: "call_\(callSeq)", callSeq: callSeq,
+            turn: "t_user", approved: false, approvalID: nil, approvalSeq: nil
+        )
+        guard case .done(let content, _, _) = result else {
+            XCTFail("scheduleSelfNoteWake 失败：\(result)")
+            throw NSError(domain: "WakeSchedulerTests", code: 1)
+        }
+        let json = try JSONDecoder().decode(JSONValue.self, from: Data(content.utf8))
+        return try XCTUnwrap(json["id"]?.stringValue)
+    }
+
     // MARK: - self_scheduled：开口（门 3 + 工具证据 + 投影收口）
 
     func testSelfScheduledSpeaksWithEvidenceAndWritesProactiveDone() async throws {
@@ -1858,5 +1897,190 @@ final class WakeSchedulerTests: XCTestCase {
         )
         XCTAssertEqual(deferred.decision, .deferred)
         XCTAssertEqual(deferred.why, "gate.budget")
+    }
+
+    // MARK: - P11.2 自记自唤醒：10–11–12 硬验收
+
+    func testSelfNoteTenElevenTwelveWakesAndCancelByWakeManage() async throws {
+        await wire()
+        clock.set(date(2026, 12, 21, 9, 0))
+        let user = try await appendUser("昨晚聊的那个方案你觉得咋样")
+        let created = try await executor.execute(
+            callID: "call_sn", tool: "self_note",
+            arguments: .object([
+                "action": .string("add"),
+                "kind": .string("say"),
+                "text": .string("想问他昨晚说的方案后来咋样了"),
+            ]),
+            turn: "t_user"
+        )
+        XCTAssertEqual(created.status, .ok, created.message ?? "")
+        let noteID = try XCTUnwrap(try projector.selfNotes().last?.id)
+        let createdNote = try XCTUnwrap(try projector.selfNote(id: noteID))
+        XCTAssertEqual(createdNote.sourceSeqs, [user.seq], "缺省由头 = 本轮用户消息 seq")
+
+        let w1 = try await scheduleSelfNoteWake(noteID, at: "10:00", callSeq: 1)
+        let w2 = try await scheduleSelfNoteWake(noteID, at: "11:00", callSeq: 2)
+        let w3 = try await scheduleSelfNoteWake(noteID, at: "12:00", callSeq: 3)
+        let armed = try projector.armedWakes()
+        XCTAssertEqual(armed.map(\.id), [w1, w2, w3])
+        XCTAssertTrue(armed.allSatisfy { $0.ownerKind == "self_note" && $0.selfNoteID == noteID })
+        let usedBefore = await meter.used("self_wake")
+        XCTAssertEqual(usedBefore, 3)
+
+        model.setHandler { _, index in
+            if index == 0 {
+                return ModelResponse(
+                    text: "", finishReason: "tool_calls",
+                    usage: TokenUsage(prompt: 10, completion: 5),
+                    toolCalls: [
+                        Self.toolCall("c_m1", "wake_manage", .object([
+                            "action": .string("cancel"), "wake_id": .string(w2),
+                        ])),
+                        Self.toolCall("c_m2", "wake_manage", .object([
+                            "action": .string("cancel"), "wake_id": .string(w3),
+                        ])),
+                    ]
+                )
+            }
+            return ModelResponse(
+                text: "就说一句：昨晚那个方案我觉得靠谱。",
+                usage: TokenUsage(prompt: 12, completion: 6)
+            )
+        }
+
+        clock.set(date(2026, 12, 21, 10, 0))
+        await scheduler.tick()
+
+        let firstDynamic = try XCTUnwrap(model.requests.first?.messages.last?.content)
+        XCTAssertTrue(firstDynamic.contains("【你为什么醒】self_scheduled · 自记 \(noteID) [say] · 账本 seq "))
+        XCTAssertTrue(firstDynamic.contains("【来自你的自记】想问他昨晚说的方案后来咋样了（由头 seq \(user.seq)）"))
+        XCTAssertTrue(firstDynamic.contains("【接下来已约的自唤醒】（今日已受理 3 / 5 · 用 wake_manage 可改/可取消）"))
+        XCTAssertTrue(firstDynamic.contains(
+            "- \(w2)  11:00 自记 \(noteID)「想问他昨晚说的方案后来咋样了」· 因为想问他昨晚说的方案"
+        ), firstDynamic)
+        XCTAssertTrue(firstDynamic.contains("- \(w3)  12:00 自记 \(noteID)"), firstDynamic)
+
+        let all = try events()
+        let cancels = all.filter { $0.type == .wake && WakePayload(json: $0.payload).op == "cancel" }
+        XCTAssertEqual(cancels.count, 2)
+        for cancel in cancels {
+            let payload = WakePayload(json: cancel.payload)
+            XCTAssertEqual(payload.reason, "self_pruned")
+            XCTAssertEqual(payload.source, "wake_manage")
+            XCTAssertEqual(payload.ownerKind, "self_note")
+            XCTAssertEqual(payload.selfNoteID, noteID)
+        }
+        let rows = try wakes()
+        XCTAssertEqual(rows.map(\.status), ["done", "cancelled", "cancelled"])
+        let assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 1)
+        XCTAssertEqual(AssistantMessagePayload(json: assistants[0].payload).kind, "proactive")
+        let note = try XCTUnwrap(try projector.selfNote(id: noteID))
+        XCTAssertEqual(note.status, "closed")
+        XCTAssertEqual(note.closeReason, "spoken")
+        let usedAfter = await meter.used("self_wake")
+        XCTAssertEqual(usedAfter, 3, "取消不退已消耗次数")
+
+        // 11:00 / 12:00 不再触发、不写 assistant_message
+        for hour in [11, 12] {
+            clock.set(date(2026, 12, 21, hour, 0))
+            await scheduler.tick()
+        }
+        XCTAssertEqual(try assistantEvents().count, 1)
+        XCTAssertEqual(
+            try events().filter { $0.type == .wake && WakePayload(json: $0.payload).op == "fire" }.count, 1
+        )
+    }
+
+    func testSelfNoteQuietKeepsOpenAndSpeakClosesWithAutoCancel() async throws {
+        await wire()
+        clock.set(date(2026, 12, 21, 9, 0))
+        let user = try await appendUser("你帮我留意下那个方案")
+        try await appendSelfNote(id: "sn_q", sourceSeqs: [user.seq])
+        let w1 = try await scheduleSelfNoteWake("sn_q", at: "10:00", onReady: "quiet", callSeq: 1)
+        let w2 = try await scheduleSelfNoteWake("sn_q", at: "11:00", callSeq: 2)
+        let w3 = try await scheduleSelfNoteWake("sn_q", at: "12:00", callSeq: 3)
+
+        model.setHandler { _, _ in
+            ModelResponse(text: "查了一下，没啥要说的。", usage: TokenUsage(prompt: 10, completion: 5))
+        }
+        clock.set(date(2026, 12, 21, 10, 0))
+        await scheduler.tick()
+
+        XCTAssertTrue(try assistantEvents().isEmpty, "on_ready quiet 只读检查不开口")
+        var note = try XCTUnwrap(try projector.selfNote(id: "sn_q"))
+        XCTAssertEqual(note.status, "open", "quiet 后自记保持 open")
+        var rows = try wakes()
+        XCTAssertEqual(rows.first { $0.id == w1 }?.status, "done")
+        XCTAssertEqual(rows.first { $0.id == w2 }?.status, "armed")
+        XCTAssertEqual(rows.first { $0.id == w3 }?.status, "armed")
+        let quietResult = try XCTUnwrap(try events().last {
+            $0.type == .wake && WakePayload(json: $0.payload).op == "result"
+                && WakePayload(json: $0.payload).id == w1
+        })
+        XCTAssertEqual(WakePayload(json: quietResult.payload).result, "查了一下，没啥要说的。")
+
+        model.setHandler { _, _ in
+            ModelResponse(text: "昨晚那个方案挺好，你可以再问问。", usage: TokenUsage(prompt: 10, completion: 5))
+        }
+        clock.set(date(2026, 12, 21, 11, 0))
+        await scheduler.tick()
+
+        let assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 1)
+        note = try XCTUnwrap(try projector.selfNote(id: "sn_q"))
+        XCTAssertEqual(note.status, "closed")
+        XCTAssertEqual(note.closeReason, "spoken")
+        rows = try wakes()
+        XCTAssertEqual(rows.first { $0.id == w2 }?.status, "done")
+        XCTAssertEqual(rows.first { $0.id == w3 }?.status, "cancelled")
+        let autoCancel = try XCTUnwrap(try events().last {
+            $0.type == .wake && WakePayload(json: $0.payload).op == "cancel"
+                && WakePayload(json: $0.payload).id == w3
+        })
+        XCTAssertEqual(WakePayload(json: autoCancel.payload).reason, "self_note_spoken")
+    }
+
+    func testSelfNoteWakeCancelsWhenClosedOrExpired() async throws {
+        await wire()
+        clock.set(date(2026, 12, 21, 9, 0))
+        let user = try await appendUser("先记着")
+        try await appendSelfNote(id: "sn_closed", sourceSeqs: [user.seq])
+        let w1 = try await scheduleSelfNoteWake("sn_closed", at: "10:00", callSeq: 1)
+        let closeEvent = try await writer.appendSelfNote(
+            op: "close", id: "sn_closed", reason: "dropped", source: .assistant, turn: "t_user"
+        )
+        try projector.apply(closeEvent)
+
+        try await appendSelfNote(
+            id: "sn_exp", sourceSeqs: [user.seq],
+            expireAt: "2026-12-21T10:05:00.000+08:00"
+        )
+        let w2 = try await scheduleSelfNoteWake("sn_exp", at: "10:10", callSeq: 2)
+
+        clock.set(date(2026, 12, 21, 10, 0))
+        await scheduler.tick()
+        clock.set(date(2026, 12, 21, 10, 10))
+        await scheduler.tick()
+
+        let rows = try wakes()
+        XCTAssertEqual(rows.first { $0.id == w1 }?.status, "cancelled")
+        XCTAssertEqual(rows.first { $0.id == w2 }?.status, "cancelled")
+        let cancels = try events().filter { $0.type == .wake && WakePayload(json: $0.payload).op == "cancel" }
+        XCTAssertEqual(WakePayload(json: cancels[0].payload).reason, "self_note_closed")
+        XCTAssertEqual(WakePayload(json: cancels[1].payload).reason, "self_note_expired")
+        XCTAssertEqual(
+            try events().filter { $0.type == .wake && WakePayload(json: $0.payload).op == "fire" }.count, 0,
+            "自记不合法 / 过期时不触发醒来回合"
+        )
+        XCTAssertTrue(try assistantEvents().isEmpty)
+        let closedNote = try XCTUnwrap(try projector.selfNote(id: "sn_closed"))
+        XCTAssertEqual(closedNote.status, "closed")
+        let expiredNote = try XCTUnwrap(try projector.selfNote(id: "sn_exp"))
+        XCTAssertEqual(expiredNote.status, "open", "过期不改表状态（读模型判失效）")
+        let tickReasons = scheduler.ticks.read().filter { $0.kind == .selfScheduled }.compactMap(\.why)
+        XCTAssertTrue(tickReasons.contains("self_note_closed"))
+        XCTAssertTrue(tickReasons.contains("self_note_expired"))
     }
 }

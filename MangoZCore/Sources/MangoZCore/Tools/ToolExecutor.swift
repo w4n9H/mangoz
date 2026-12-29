@@ -400,7 +400,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
 
     // MARK: - 醒来回合只读闸（P4.5）
 
-    /// 醒来回合里除 `read` 档、`wake_schedule`、`self_note` 外的调用：不执行，仍落 `tool_call` + `tool_result(error)`。
+    /// 醒来回合里除 `read` 档、`wake_schedule`、`self_note`、`wake_manage` 外的调用：不执行，仍落 `tool_call` + `tool_result(error)`。
     public func rejectWakeTool(
         callID: String,
         tool: String,
@@ -415,7 +415,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             effect: plan?.effect ?? .write, gate: plan?.gate ?? .confirm, turn: turn
         )
         try projector.apply(call)
-        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具、wake_schedule 和 self_note"
+        let message = "醒来回合只读：\(tool) 不能在这里调用，只允许 read 档工具、wake_schedule、self_note 和 wake_manage"
         return try await record(
             callID: callID, tool: tool, callSeq: call.seq, turn: turn, started: started,
             outcome: ToolOutcome(status: .error, errorKind: .toolFailed, message: message)
@@ -675,6 +675,8 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 args: args, projector: projector, writer: writer,
                 clock: clock, idGen: idGen, turn: turn
             )
+        case "wake_manage":
+            return await performWakeManage(args, callSeq: callSeq, turn: turn)
         case "connector_list":
             return await performConnectorList()
         case "connector_call":
@@ -758,6 +760,33 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return await requestApproval(
                 callID: callID, callSeq: callSeq, tool: "wake_schedule",
                 args: args, preview: preview
+            )
+        }
+    }
+
+    // MARK: - 自唤醒管理 wake_manage（P11.2）
+
+    private func performWakeManage(
+        _ args: JSONValue, callSeq: Int64, turn: String?
+    ) async -> ToolOutcome {
+        guard let wakeScheduler else {
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "唤醒调度器还没接入，管不了自唤醒"
+            )
+        }
+        let result = await wakeScheduler.manageWakes(
+            arguments: args, callSeq: callSeq, turn: turn
+        )
+        switch result {
+        case .done(let content, let summary, let meta):
+            return ToolOutcome(status: .ok, content: content, summary: summary, meta: meta)
+        case .failed(let status, let kind, let message):
+            return ToolOutcome(status: status, errorKind: kind, message: message)
+        case .pendingApproval:
+            return ToolOutcome(
+                status: .error, errorKind: .toolFailed,
+                message: "wake_manage 不出确认卡"
             )
         }
     }

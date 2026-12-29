@@ -10,7 +10,7 @@ final class ToolRegistryTests: XCTestCase {
         "web_search", "web_fetch",
         "ask",
         "narrative_read", "pointer",
-        "wake_schedule", "self_note",
+        "wake_schedule", "wake_manage", "self_note",
         "generate_image",
     ]
 
@@ -20,7 +20,7 @@ final class ToolRegistryTests: XCTestCase {
         "shell_run", "job",
         "ask",
         "narrative_read", "pointer",
-        "wake_schedule", "self_note",
+        "wake_schedule", "wake_manage", "self_note",
         "generate_image",
     ]
 
@@ -63,13 +63,13 @@ final class ToolRegistryTests: XCTestCase {
 
     func testCatalogCounts() {
         let all = ToolRegistry.catalog
-        XCTAssertEqual(all.count, 32, "P7.6 瘦身 24 + P8.2 工作台 7 + P11.1 自记 1 = 32")
-        XCTAssertEqual(all.filter(\.resident).count, 17, "常驻 16 可调 + approve 卡机制 1")
+        XCTAssertEqual(all.count, 33, "P7.6 瘦身 24 + P8.2 工作台 7 + P11.1 自记 1 + P11.2 自唤醒管理 1 = 33")
+        XCTAssertEqual(all.filter(\.resident).count, 18, "常驻 17 可调 + approve 卡机制 1")
         XCTAssertEqual(all.filter { !$0.resident }.count, 15, "按需 15（连接器 2 + 修订 6 + 工作台 7）")
-        XCTAssertEqual(Set(all.map(\.spec.name)).count, 32, "名字必须唯一")
+        XCTAssertEqual(Set(all.map(\.spec.name)).count, 33, "名字必须唯一")
 
         let byAvailability = Dictionary(grouping: all, by: \.availability)
-        XCTAssertEqual(byAvailability[.enabled]?.count, 31, "常驻可调 16 + 修订 6 + 连接器 2 + 工作台 7")
+        XCTAssertEqual(byAvailability[.enabled]?.count, 32, "常驻可调 17 + 修订 6 + 连接器 2 + 工作台 7")
         XCTAssertEqual(byAvailability[.mechanism]?.count, 1)
         XCTAssertEqual(all.filter { $0.availability.isPlanned }.count, 0, "P7.6：screen_capture / screen_act 已从目录删除")
         for name in removedNames {
@@ -79,7 +79,7 @@ final class ToolRegistryTests: XCTestCase {
 
     func testRequestSpecsAreEnabledResidentToolsOnly() {
         XCTAssertEqual(ToolRegistry.requestNames(webEnabled: true), expectedRequestNames)
-        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: true).count, 16)
+        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: true).count, 17)
         XCTAssertTrue(ToolRegistry.requestSpecs(webEnabled: true).allSatisfy { $0.schema.lint().isEmpty })
         XCTAssertEqual(ToolRegistry.onDemandNames, expectedOnDemandNames)
         XCTAssertEqual(ToolRegistry.enabledOnDemandNames, expectedEnabledOnDemandNames, "按需 15（连接器 2 + 修订 6 + 工作台 7）")
@@ -89,11 +89,11 @@ final class ToolRegistryTests: XCTestCase {
 
         let steady = ToolRegistry.userTurnSpecs(webEnabled: true)
         XCTAssertEqual(steady.map(\.name), expectedRequestNames + expectedEnabledOnDemandNames)
-        XCTAssertEqual(steady.count, 31)
+        XCTAssertEqual(steady.count, 32)
         XCTAssertTrue(steady.allSatisfy { $0.schema.lint().isEmpty })
         let steadyOff = ToolRegistry.userTurnSpecs(webEnabled: false)
         XCTAssertEqual(steadyOff.map(\.name), expectedFixedFifteen + expectedEnabledOnDemandNames)
-        XCTAssertEqual(steadyOff.count, 29)
+        XCTAssertEqual(steadyOff.count, 30)
     }
 
     func testCapabilityProfileFiltersOnDemandTools() {
@@ -106,8 +106,8 @@ final class ToolRegistryTests: XCTestCase {
 
         XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: w1).map(\.name), expectedRequestNames + expectedWorkNames)
         XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: w1).map(\.name), expectedFixedFifteen + expectedWorkNames)
-        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: w1).count, 23)
-        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: w1).count, 21)
+        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: w1).count, 24)
+        XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: w1).count, 22)
         XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: w1), expectedWorkNames)
 
         for profile in [w2, w3] {
@@ -119,13 +119,13 @@ final class ToolRegistryTests: XCTestCase {
                 ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).map(\.name),
                 expectedFixedFifteen + expectedConnectorNames + expectedWorkNames
             )
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 25)
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 23)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 26)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 24)
             XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: profile), expectedConnectorNames + expectedWorkNames)
         }
         for profile in [w4, steady] {
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 31)
-            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 29)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: true, capabilities: profile).count, 32)
+            XCTAssertEqual(ToolRegistry.userTurnSpecs(webEnabled: false, capabilities: profile).count, 30)
             XCTAssertEqual(ToolRegistry.enabledOnDemandNames(capabilities: profile), expectedEnabledOnDemandNames)
         }
 
@@ -157,7 +157,7 @@ final class ToolRegistryTests: XCTestCase {
 
     func testWebToolsAreConditionalOnDeepSeekKey() {
         XCTAssertEqual(ToolRegistry.requestNames(webEnabled: false), expectedFixedFifteen)
-        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: false).count, 14)
+        XCTAssertEqual(ToolRegistry.requestSpecs(webEnabled: false).count, 15)
         XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web_search"))
         XCTAssertFalse(ToolRegistry.requestNames(webEnabled: false).contains("web_fetch"))
         // 目录里 web 2 项仍登记为 enabled（按条件启用，不是 planned）

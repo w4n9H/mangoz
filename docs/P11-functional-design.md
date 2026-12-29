@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P11（自主性：自记 + 自唤醒时间表 + 随口说）
 
-> 状态：设计草案 v1 · 2026-12-29 · P11.1 ✅ 已落地（其余步待开工）
+> 状态：设计草案 v1 · 2026-12-29 · P11.1 ✅ · P11.2 ✅ 已落地（其余步待开工）
 > 前置：`docs/P4-functional-design.md`（七路唤醒 / 三道门 / `wakes` 投影 / schema v4 / 醒来只读）、`docs/P6-functional-design.md`（关系初始主动档位安静 1 / 适度 3 / 积极 5）、`docs/P7-functional-design.md`（连接器 / W1–W4 / 无系统通知）、`docs/P8-functional-design.md`（工作台 `work_*`）、`docs/P10-functional-design.md`（设置 4 类、叙事 4 页签、schema v4、预算降级）。
 > 需求原文（2026-12-29）：
 > 1. 给 mangoz 加一个「自记」的概念，以什么形式还要讨论；
@@ -448,7 +448,7 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
 | 步 | 内容 | 状态 |
 |---|---|---|
 | P11.1 | 自记对象（Q1=A）：`self_note` 事件 / `SelfNotePayload` / schema v5 `self_notes` 表 / `Projector` / `self_note` 工具（add/close/list）/ `ContextAssembler` open 自记注入 / `SelfNoteTests` + `ProjectionTests` 扩展 | ✅ 2026-12-29（`Narrative/SelfNotePayloads.swift`、`Tools/SelfNoteTools.swift`、`ToolRegistry` 常驻 17 / 目录 32、`Schema` v5 含 `self_notes` + `wakes.owner_kind/self_note_id` 两列、`Projector` `ProjectedSelfNote` / `selfNotes()` / `openSelfNotes(now:)`、`ContextAssembler` 每轮层末尾【你留着的自记】≤5、`AgentRuntime` 三处 build 传 open 自记 + 醒来回合放行 `self_note`；`SelfNoteTests` 15 例 + 既有断言同步，全量 1175 例 0 失败，`GATE GREEN`；注：schema v5 一次带齐 `wakes` owner 两列，P11.2 直接使用） |
-| P11.2 | 自唤醒 owner 扩展：`wakes.owner_kind/self_note_id`；`wake_schedule(self_note_id)`；同自记 ≤3 armed + 间隔 + 退避口径；`wake_manage`（list/cancel）；醒来回合放行 `self_note`/`wake_manage`；`WakeInjection` 已约清单；`WakeScheduler` self-note owner 全链路（触发/收尾/自动取消）；`WakeToolTests` / `WakeSchedulerTests` 新增（含 10–11–12 场景） | ⏳ 未开工 |
+| P11.2 | 自唤醒 owner 扩展：`wakes.owner_kind/self_note_id`；`wake_schedule(self_note_id)`；同自记 ≤3 armed + 间隔 + 退避口径；`wake_manage`（list/cancel）；醒来回合放行 `self_note`/`wake_manage`；`WakeInjection` 已约清单；`WakeScheduler` self-note owner 全链路（触发/收尾/自动取消）；`WakeToolTests` / `WakeSchedulerTests` 新增（含 10–11–12 场景） | ✅ 2026-12-29（`WakeTypes.WakeOwnerKind`；`WakeTurn` `UpcomingWake` + 自记身份/内容/约束/【接下来已约的自唤醒】；`WakeScheduler` `handleSelfNoteScheduled` / `finishSelfNoteScheduled` / `cancelRemainingSelfNoteWakes` + `manageWakes`（list / cancel：wake_id / self_note_id / all）+ `scheduleWake` 自记链（同自记 armed ≤3、间隔 ≥30min、同 due 替换、退避只对 fire 过的链生效、醒来回合只沿用本次前瞻）；`ToolRegistry` 新增常驻 `wake_manage`（目录 33 / 常驻 18 / 可调 17）、`wake_schedule` 加 `self_note_id`；`ToolExecutor` + `AgentRuntime` 醒来回合放行 `wake_manage` 且只许取消自记；`WakeRunOutcome.selfNoteID`；`WakeToolTests` +4、`WakeSchedulerTests` +3、`ContextAssemblerTests` +1 + 计数断言同步，全量 1185 例 0 失败，`GATE GREEN`） |
 | P11.3 | 随口说：`WakeGate.matter` ownerKind；`canSpeak(isShare:)` + `share` 预算；`assistant_message(kind:"share")`；心跳候选加未排期 `say/followup` 自记；`budgetSnapshot` 拆 `brief/weekly/work`；`WakeTurn` 注入口径；`ShareGateTests` / `WakeGateTests` / `WakeSchedulerTests` | ⏳ 未开工 |
 | P11.4 | 设置 → 记忆与成长「自唤醒」块（列表 / 计数 / 取消）；`AppModel.armedWakes` + 取消入口；`LookbackActions` 按 wakeID/selfNoteID 取消；`LookbackFeed` 文案；App 手测 | ⏳ 未开工 |
 | P11.5 | 文案与口径收尾：`OnboardingProactive` 说明文案、工具约定行、P0 / P4 / README / CHANGELOG（发版另定）；实机手测清单 | ⏳ 未开工 |

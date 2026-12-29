@@ -56,6 +56,12 @@ public enum WakePath: String, CaseIterable, Equatable, Sendable {
     }
 }
 
+/// 自唤醒归属（P11 §5.1）：`prospect` 承诺（旧行缺省）/ `self_note` 自记。
+public enum WakeOwnerKind: String, Equatable, Sendable {
+    case prospect
+    case selfNote = "self_note"
+}
+
 /// 硬约束常量表（P4 §5.4）：她不能自己调，改只能改代码 / 发版。
 public enum WakeLimits {
     /// 心跳格起点：本地 08:00。

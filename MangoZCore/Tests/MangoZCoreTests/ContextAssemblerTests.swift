@@ -414,4 +414,61 @@ final class ContextAssemblerTests: XCTestCase {
         )
         XCTAssertTrue(quietCtx.dynamic.contains("【门禁】静默时段只读检查，不写消息"))
     }
+
+    func testWakeInjectionRendersSelfNoteAndUpcomingWakes() throws {
+        let injection = WakeInjection(
+            path: .selfScheduled, wakeID: "wk_1", originSeq: 128, fireSeq: 140,
+            because: "想问他方案", check: "", evidenceSeqs: [127],
+            ownerKind: .selfNote, selfNoteID: "sn_abc", selfNoteKind: "say",
+            selfNoteText: "想问他昨晚说的方案后来咋样了",
+            upcoming: [
+                UpcomingWake(
+                    id: "wk_2", timeLabel: "11:00", ownerKind: .selfNote, ownerRef: "sn_abc",
+                    ownerText: "想问他昨晚说的方案后来咋样了", because: "想问他方案", dueAt: Date()
+                ),
+                UpcomingWake(
+                    id: "wk_3", timeLabel: "12:00", ownerKind: .selfNote, ownerRef: "sn_abc",
+                    ownerText: "想问他昨晚说的方案后来咋样了", because: "想问他方案", dueAt: Date()
+                ),
+            ],
+            selfWakeUsedToday: 3
+        )
+        XCTAssertEqual(injection.rendered, """
+        【你为什么醒】self_scheduled · 自记 sn_abc [say] · 账本 seq 128：想问他方案
+        【这次要做的】按自记的内容看要不要说；说出处；不想说就 silent
+        【来自你的自记】想问他昨晚说的方案后来咋样了（由头 seq 127）
+        【约束】只读检查；可写 self_note / 取消自己的自唤醒（wake_manage）；有由头才说，说得出处；觉得后面约得太频繁就 wake_manage 取消；不想说 silent
+        【门禁】可开口；有结果且说得出处才说
+        【接下来已约的自唤醒】（今日已受理 3 / 5 · 用 wake_manage 可改/可取消）
+        - wk_2  11:00 自记 sn_abc「想问他昨晚说的方案后来咋样了」· 因为想问他方案
+        - wk_3  12:00 自记 sn_abc「想问他昨晚说的方案后来咋样了」· 因为想问他方案
+        """)
+
+        let look = WakeInjection(
+            path: .selfScheduled, wakeID: "wk_9", originSeq: 128, fireSeq: 141,
+            because: "", check: "", evidenceSeqs: [127],
+            ownerKind: .selfNote, selfNoteID: "sn_look", selfNoteKind: "look",
+            selfNoteText: "查一下他周三要讲的 topic"
+        )
+        XCTAssertTrue(look.rendered.contains("【这次要做的】按自记内容去查（只读）；查到有结论才说，说不出就 silent 或再约"))
+        XCTAssertTrue(look.rendered.contains(
+            "【约束】只读检查（可用 read / web_search / web_fetch）；查到了带出处说，查不到 silent 或再约；不写工作区"
+        ))
+        XCTAssertFalse(look.rendered.contains("【接下来已约的自唤醒】"), "没有已约的不输出空段")
+
+        let prospectUpcoming = WakeInjection(
+            path: .prospectiveDue, wakeID: "wk_p", originSeq: 10, because: "看 CI",
+            evidenceSeqs: [3],
+            upcoming: [
+                UpcomingWake(
+                    id: "wk_p2", timeLabel: "明天 09:00", ownerKind: .prospect, ownerRef: "p_ci",
+                    ownerText: "看 CI", because: "盯着 CI", dueAt: Date()
+                )
+            ],
+            selfWakeUsedToday: 1
+        )
+        XCTAssertTrue(prospectUpcoming.rendered.contains(
+            "- wk_p2  明天 09:00 承诺 p_ci「看 CI」· 因为盯着 CI"
+        ))
+    }
 }
