@@ -2,6 +2,29 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [0.3.1] - 2026-12-29
+
+本版主线 = **P11 自主性：自记 + 自唤醒时间表 + 随口说**（并放宽相关限额）。全量冒烟 Core 单测 **1205 例**（2 例既有 skip、0 失败；门禁摘要 1203 cases）+ `xcodebuild` BUILD SUCCEEDED 零 warning。
+
+### Added
+
+- **自记（P11.1）**：新增她的私人念头对象 `self_note`（事件 + `self_notes` 表，schema v5）与常驻工具 `self_note`（`add` / `close` / `list`，kind = say / followup / look，正文 ≤300 字，带账本出处 `source_seqs`）；每轮上下文追加「你留着的自记」（最多 5 条，按过期近优先）；自记不承诺、不进承诺板 / 清晨清单 / 心跳到期候选；过期 / 收起后保留终态。`self_note` 在**用户层面静默**：提示词写明这是她自己的记录，不必告知用户、回复里不提「自记」或 `sn_` 编号（工具 summary / 常驻约定 / 上下文自记块 / 醒来约束四处）。
+- **自唤醒时间表与取消（P11.2 / P11.4）**：`wake_schedule` 支持挂到自记（`self_note_id`，可多条 armed）；新增常驻工具 `wake_manage`（`list` 看已约、`cancel` 按 `wake_id` / `self_note_id` / `all`）；醒来注入带「【接下来已约的自唤醒】」；设置 → 记忆与成长新增「自唤醒」块（今日已受理 X / 10、按时间列出、可取消，写 `wake(cancel, reason:user_cancelled)`，不关闭自记）；`LookbackFeed` 对自记 owner 用「自唤醒」、`share` 用「随口说 · …」。
+- **随口说 `share`（P11.3）**：自记驱动的主动开口写 `assistant_message(kind:"share")`（独立日额度按主动档位：安静 2 / 适度 4 / 积极 8，暂停 0；不占事务开口额度）；心跳候选加入未排期 `say` / `followup` 自记（刚记 <10 分钟、`look`、7 天内同来源已说过去重）。
+- **叙事层「自记」页签（P11.4b）**：叙事层四页签改为 今天 / 承诺 / 用户模型 / 自记；新增只读「自记」页（**留着的** open 自记 · **自唤醒**时间表 · **最近收起**终态，最多 10 条）；原独立「习惯」页签并入用户模型第 4 段（关于你 / 你认识的人 / 情景记忆 / 习惯）。
+- **额度告知（P11.4d）**：醒来 / 心跳注入固定输出 `【今日额度】自唤醒 X / 10 · 随口说 X / Y · 自记新记 X / 12`（没有已约自唤醒也显示）；常驻约定新增「随口说（share）」口径（独立额度、档位、不占事务开口）。
+- **限额放宽（2026-12-29 拍板）**：自记新建 4 → 12/天、同时 open 10 → 20；自唤醒 5 → 10/天（第 11 次起出审批卡，卡片标题 / 说明随常量生成）；随口说 share 1/2/4 → 2/4/8；同一自记多条 armed 最小间隔 30 → 5 分钟；同一自记同时 armed ≤3、同自记自醒链 ≤3、退避 1×/3×/6×、TTL（say 24h / followup·look 72h）不变。
+
+### Changed
+
+- **预算口径拆分（P11.3）**：`brief` / `weekly` / `work` 不再计入事务开口额度；`share` 单独计数并与事务开口互不挤占；`budgetSnapshot` 与 App `hydrateUsageMeter` 重启回填同步新口径。
+- **叙事层结构与文案（P11.4b）**：页签从「今天 / 承诺 / 用户模型 / 习惯」改为「今天 / 承诺 / 用户模型 / 自记」（低档隐藏承诺时剩 3 个且默认落今天；旧 DEBUG 钩子 `people` / `procedures` 别名到 `user_model`，`episodes/states/work/scorecard` 别名到 `today`）。
+
+### Verification
+
+- 门禁：`./scripts/gate.sh` → `GATE GREEN`，Core 单测 `1205` 例执行（2 例既有 skip、0 失败；门禁摘要 1203 cases）、App 构建 warnings=0；产物 `CFBundleShortVersionString = 0.3.1`。
+- 发布：tag `v0.3.1` 触发 GitHub Actions `Release` workflow（复跑门禁 → 未签名 arm64 `.app` → 安装脚本模拟 → GitHub Release）。
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

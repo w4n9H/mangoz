@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P11（自主性：自记 + 自唤醒时间表 + 随口说）
 
-> 状态：设计草案 v1 · 2026-12-29 · P11.1 ✅ · P11.2 ✅ · P11.3 ✅ · P11.4 ✅ · P11.4b ✅ · P11.4c ✅ 已落地（P11.5 待开工）
+> 状态：设计草案 v1 · 2026-12-29 · P11.1 ✅ · P11.2 ✅ · P11.3 ✅ · P11.4 ✅ · P11.4b ✅ · P11.4c ✅ · P11.4d ✅ · P11.4e ✅ · P11.4f ✅ 已落地（随 v0.3.1 发布；P11.5 待开工）
 > 前置：`docs/P4-functional-design.md`（七路唤醒 / 三道门 / `wakes` 投影 / schema v4 / 醒来只读）、`docs/P6-functional-design.md`（关系初始主动档位安静 1 / 适度 3 / 积极 5）、`docs/P7-functional-design.md`（连接器 / W1–W4 / 无系统通知）、`docs/P8-functional-design.md`（工作台 `work_*`）、`docs/P10-functional-design.md`（设置 4 类、叙事 4 页签、schema v4、预算降级）。
 > 需求原文（2026-12-29）：
 > 1. 给 mangoz 加一个「自记」的概念，以什么形式还要讨论；
