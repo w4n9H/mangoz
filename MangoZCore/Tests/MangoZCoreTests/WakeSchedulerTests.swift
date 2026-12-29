@@ -1975,7 +1975,7 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(rows.map(\.status), ["done", "cancelled", "cancelled"])
         let assistants = try assistantEvents()
         XCTAssertEqual(assistants.count, 1)
-        XCTAssertEqual(AssistantMessagePayload(json: assistants[0].payload).kind, "proactive")
+        XCTAssertEqual(AssistantMessagePayload(json: assistants[0].payload).kind, "share")
         let note = try XCTUnwrap(try projector.selfNote(id: noteID))
         XCTAssertEqual(note.status, "closed")
         XCTAssertEqual(note.closeReason, "spoken")
@@ -2082,5 +2082,208 @@ final class WakeSchedulerTests: XCTestCase {
         let tickReasons = scheduler.ticks.read().filter { $0.kind == .selfScheduled }.compactMap(\.why)
         XCTAssertTrue(tickReasons.contains("self_note_closed"))
         XCTAssertTrue(tickReasons.contains("self_note_expired"))
+    }
+
+    // MARK: - P11.3 随口说（share）：kind / 独立额度 / 心跳捞未排期自记
+
+    func testSelfNoteSpeechIsShareKindWithOwnBudgetAndIndependentProactive() async throws {
+        await wire()
+        clock.set(date(2026, 12, 21, 9, 0))
+        let user = try await appendUser("昨晚聊的那个方案挺好")
+        for (index, id) in ["sn_a", "sn_b", "sn_c"].enumerated() {
+            try await appendSelfNote(
+                id: id, text: "想跟他说第 \(index + 1) 件小事", sourceSeqs: [user.seq],
+                expireAt: "2026-12-21T20:00:00.000+08:00"
+            )
+        }
+        _ = try await scheduleSelfNoteWake("sn_a", at: "10:00", callSeq: 1)
+        _ = try await scheduleSelfNoteWake("sn_b", at: "11:00", callSeq: 2)
+        _ = try await scheduleSelfNoteWake("sn_c", at: "12:00", callSeq: 3)
+        model.setHandler { _, _ in
+            ModelResponse(text: "随口一句：昨晚那个方案挺好。", usage: TokenUsage(prompt: 10, completion: 5))
+        }
+
+        // 第 1 条 share：kind = share，evidence 含自记由头，计 share 不计事务开口
+        clock.set(date(2026, 12, 21, 10, 0))
+        await scheduler.tick()
+        var assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 1)
+        let first = AssistantMessagePayload(json: assistants[0].payload)
+        XCTAssertEqual(first.kind, "share")
+        XCTAssertTrue(
+            first.grounding["evidence_seqs"]?.arrayValue?.contains(.int(user.seq)) ?? false,
+            "share 的 evidence 来自自记 source_seqs"
+        )
+        let shareAfterFirst = await meter.used("share")
+        let proactiveAfterFirst = await meter.used("proactive_speak")
+        XCTAssertEqual(shareAfterFirst, 1)
+        XCTAssertEqual(proactiveAfterFirst, 0, "share 不占事务开口计数")
+        XCTAssertEqual(try projector.selfNote(id: "sn_a")?.status, "closed")
+
+        // 第 2 条 share：适度档 share 2 次/天，第 2 条仍可开口
+        clock.set(date(2026, 12, 21, 11, 0))
+        await scheduler.tick()
+        assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 2)
+        XCTAssertEqual(AssistantMessagePayload(json: assistants[1].payload).kind, "share")
+        let shareAfterSecond = await meter.used("share")
+        XCTAssertEqual(shareAfterSecond, 2)
+
+        // 第 3 条：share 额度用完 → 门 2 延后（不写消息、自记保持 open）
+        clock.set(date(2026, 12, 21, 12, 0))
+        await scheduler.tick()
+        XCTAssertEqual(try assistantEvents().count, 2, "share 超限被门 2 延后")
+        let deferred = try XCTUnwrap(scheduler.ticks.read().last {
+            $0.kind == .selfScheduled && $0.wakeID != nil && $0.decision == .deferred
+        })
+        XCTAssertEqual(deferred.why, "gate.budget")
+        XCTAssertEqual(try projector.selfNote(id: "sn_c")?.status, "open")
+
+        // share 用完不挡事务开口：13:00 到期承诺照常 proactive
+        try await appendProspect(
+            id: "p_due", title: "交房租",
+            dueAt: "2026-12-21T13:00:00.000+08:00",
+            expireAt: "2026-12-21T23:00:00.000+08:00",
+            originSeq: user.seq
+        )
+        clock.set(date(2026, 12, 21, 13, 0))
+        await scheduler.tick()
+        assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 3, "share 满不挡事务开口")
+        XCTAssertEqual(
+            assistants.filter { AssistantMessagePayload(json: $0.payload).kind == "proactive" }.count, 1
+        )
+    }
+
+    func testMorningBriefWeeklyWorkDoNotConsumeProactiveBudget() async throws {
+        await wire()
+        await scheduler.attachJudge(ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) }))
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        let onboarding = try await writer.appendOnboarding(
+            OnboardingAnswers(
+                proactive: .quiet,
+                skipped: ["name", "focus", "avoid", "ritual", "quiet_start", "quiet_end"]
+            )
+        )
+        try projector.apply(onboarding)
+        clock.set(date(2026, 12, 21, 6, 0))
+        let user = try await appendUser("今天提醒我交房租")
+        try await appendProspect(
+            id: "p_today", title: "交房租",
+            dueAt: "2026-12-21T10:00:00.000+08:00",
+            expireAt: "2026-12-21T23:00:00.000+08:00",
+            originSeq: user.seq
+        )
+        model.setHandler { _, _ in ModelResponse(text: "到点了。") }
+
+        clock.set(date(2026, 12, 21, 8, 0))
+        await scheduler.tick()
+        var assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 1)
+        XCTAssertEqual(AssistantMessagePayload(json: assistants[0].payload).kind, "brief")
+
+        // 当日另有 weekly / work 消息（节律通道）也不占事务开口额度
+        for kind in ["weekly", "work"] {
+            let event = try await writer.appendAssistantMessage(
+                text: "节律 \(kind)", ctxHash: "", usage: nil, turn: "t_seed", kind: kind
+            )
+            try projector.apply(event)
+        }
+
+        // 安静档 1 次/天：brief + weekly + work 都不算，10:00 的承诺仍可 proactive 开口
+        clock.set(date(2026, 12, 21, 10, 0))
+        await scheduler.tick()
+        assistants = try assistantEvents()
+        let kinds = assistants.map { AssistantMessagePayload(json: $0.payload).kind }
+        XCTAssertEqual(kinds.filter { $0 == "brief" }.count, 1)
+        XCTAssertEqual(kinds.filter { $0 == "proactive" }.count, 1, "节律消息不再挤占事务开口额度")
+        XCTAssertFalse(scheduler.ticks.read().contains { $0.why == "gate.budget" })
+    }
+
+    func testHeartbeatCandidatesIncludeUnscheduledSayFollowupOnly() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        clock.set(date(2026, 12, 21, 9, 0))
+        let user = try await appendUser("先记着")
+        let followup = try await appendSelfNote(
+            id: "sn_follow", kind: "followup", text: "晚点问问他那个方案",
+            sourceSeqs: [user.seq], expireAt: "2026-12-23T20:00:00.000+08:00"
+        )
+        try await appendSelfNote(
+            id: "sn_look", kind: "look", text: "查一下他周三要讲的 topic",
+            sourceSeqs: [user.seq], expireAt: "2026-12-23T20:00:00.000+08:00"
+        )
+        try await appendSelfNote(
+            id: "sn_armed", kind: "say", text: "已经约了时间的话",
+            sourceSeqs: [user.seq], expireAt: "2026-12-21T22:00:00.000+08:00"
+        )
+        _ = try await scheduleSelfNoteWake("sn_armed", at: "15:00", callSeq: 1)
+        clock.set(date(2026, 12, 21, 10, 25))
+        try await appendSelfNote(
+            id: "sn_fresh", kind: "say", text: "刚记下来的念头",
+            sourceSeqs: [user.seq], expireAt: "2026-12-21T22:00:00.000+08:00"
+        )
+
+        clock.set(date(2026, 12, 21, 10, 30))
+        await scheduler.tick()
+        XCTAssertEqual(judge.heartbeatCalls.count, 1)
+        let candidates = try XCTUnwrap(judge.heartbeatCalls.first)
+        let noteCandidates = candidates.filter { $0.kind == "self_note" }
+        XCTAssertEqual(
+            noteCandidates.map(\.refSeq), [followup.seq],
+            "只捞未排期 say/followup：look 不捞、已 armed 不捞、刚记的（<10min）不捞"
+        )
+        XCTAssertTrue(noteCandidates[0].summary.hasPrefix("自记：晚点问问他那个方案"))
+    }
+
+    func testHeartbeatSelfNoteSpeaksAsShareAndClosesNote() async throws {
+        await wire()
+        let judge = ScriptedJudge(heartbeat: { _ in HeartbeatVerdict(matter: false) })
+        await scheduler.attachJudge(judge)
+        await scheduler.attachNightly(FakeNightly(status: .notDue))
+        clock.set(date(2026, 12, 21, 9, 0))
+        let user = try await appendUser("昨晚那个方案你觉得咋样")
+        try await appendSelfNote(
+            id: "sn_hb", kind: "say", text: "忽然想问问他昨晚那个方案",
+            sourceSeqs: [user.seq], expireAt: "2026-12-21T22:00:00.000+08:00"
+        )
+        judge.setHeartbeat { candidates in
+            guard let candidate = candidates.first(where: { $0.kind == "self_note" }) else {
+                return HeartbeatVerdict(matter: false)
+            }
+            return HeartbeatVerdict(
+                matter: true,
+                items: [HeartbeatItem(refSeq: candidate.refSeq, why: "有念头想随口说")]
+            )
+        }
+        model.setHandler { _, _ in
+            ModelResponse(text: "突然想到：昨晚那个方案其实挺靠谱。", usage: TokenUsage(prompt: 12, completion: 6))
+        }
+
+        // 10:05：距 09:00 用户消息已过 1h 冷却；自记触发心跳按 share 开口
+        clock.set(date(2026, 12, 21, 10, 5))
+        await scheduler.tick()
+
+        let assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, 1)
+        let payload = AssistantMessagePayload(json: try XCTUnwrap(assistants.first).payload)
+        XCTAssertEqual(payload.kind, "share")
+        XCTAssertEqual(payload.text, "突然想到：昨晚那个方案其实挺靠谱。")
+        XCTAssertTrue(payload.grounding["evidence_seqs"]?.arrayValue?.contains(.int(user.seq)) ?? false)
+        let shareUsed = await meter.used("share")
+        let proactiveUsed = await meter.used("proactive_speak")
+        XCTAssertEqual(shareUsed, 1)
+        XCTAssertEqual(proactiveUsed, 0, "心跳捞自记说出口计 share 不计事务开口")
+        let closed = try XCTUnwrap(try projector.selfNote(id: "sn_hb"))
+        XCTAssertEqual(closed.status, "closed")
+        XCTAssertEqual(closed.closeReason, "spoken")
+        let beatTick = try XCTUnwrap(scheduler.ticks.read().last { $0.kind == .heartbeat })
+        XCTAssertEqual(beatTick.decision, .acted)
+        XCTAssertEqual(beatTick.why, "gate.all_pass")
+        let dynamic = try XCTUnwrap(model.requests.first?.messages.last?.content)
+        XCTAssertTrue(dynamic.contains("【你为什么醒】heartbeat · 自记 sn_hb [say]"), dynamic)
+        XCTAssertTrue(dynamic.contains("【来自你的自记】忽然想问问他昨晚那个方案"), dynamic)
     }
 }

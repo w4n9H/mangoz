@@ -1047,6 +1047,8 @@ public actor AgentRuntime: WakeRunning {
         try Task.checkCancellation()
         let events = (try? reader.readAll()) ?? []
         let existing = Set(events.map(\.seq))
+        // P11.3：自记驱动的开口写 `assistant_message(kind:"share")`（随口说，不占事务开口额度）
+        let messageKind = request.injection.ownerKind == .selfNote ? "share" : request.kind
         // 只把成功的 tool_result 当证据（被拒 / 出错的不算「查到了」）
         let okTools = Set(events.filter {
             $0.type == .toolResult && ToolResultPayload(json: $0.payload).status == .ok
@@ -1093,7 +1095,7 @@ public actor AgentRuntime: WakeRunning {
         if !request.injection.quietOnly && !request.shadow {
             let event = try await writer.appendAssistantMessage(
                 text: reply, ctxHash: ctxHash, usage: usage, turn: turn,
-                originSeq: request.wakeSeq, kind: request.kind, grounding: grounding
+                originSeq: request.wakeSeq, kind: messageKind, grounding: grounding
             )
             try projector.apply(event)
             await usageMeter.recordTokens(usage)
@@ -1109,7 +1111,7 @@ public actor AgentRuntime: WakeRunning {
         let wake = WakeRunOutcome(
             turn: turn, snapshotSeq: snapshotSeq, ctxHash: ctxHash,
             reply: reply, assistantSeq: assistantSeq,
-            kind: assistantSeq == nil ? nil : request.kind,
+            kind: assistantSeq == nil ? nil : messageKind,
             resultText: reply, evidenceSeqs: evidence, toolSeqs: toolSeqs, usage: usage,
             selfNoteID: request.injection.selfNoteID
         )

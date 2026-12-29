@@ -154,9 +154,9 @@ public struct WakeInjection: Equatable, Sendable {
     private var constraint: String {
         if ownerKind == .selfNote {
             if selfNoteKind == "look" {
-                return "只读检查（可用 read / web_search / web_fetch）；查到了带出处说，查不到 silent 或再约；不写工作区"
+                return "只读检查（read / web_search / web_fetch）；真查到值得说的才说，带链接或出处；查不到就 silent 或再约；不写工作区"
             }
-            return "只读检查；可写 self_note / 取消自己的自唤醒（wake_manage）；有由头才说，说得出处；觉得后面约得太频繁就 wake_manage 取消；不想说 silent"
+            return "只读检查；有由头才说（用自记的出处）；像随口说一句，不写汇报、不列点、不编；不想说/没意思就 silent；觉得后面约得太频繁可用 wake_manage 取消"
         }
         return Self.constraint(path)
     }

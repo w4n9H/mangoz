@@ -430,27 +430,18 @@ final class WorkWakeTests: XCTestCase {
         XCTAssertEqual(after[1].text, "`wt_c` 失败（模型出错），已保留 worktree 与改动。")
     }
 
-    func testWorkBubblesCountTowardProactiveDailyBudgetAndDeferOverflow() async throws {
+    func testWorkBubblesDoNotConsumeProactiveDailyBudget() async throws {
         await scheduler.attachRunner(runtime)
         for id in ["wt_1", "wt_2", "wt_3", "wt_4"] {
             try await seedTask(id: id, filesChanged: 0)
         }
-        // 默认主动预算 3 次/天
-        for id in ["wt_1", "wt_2", "wt_3"] {
+        // P11.3：工作台通知（work）事件驱动，不再占事务开口额度（默认 3 次/天不被挤占）
+        for id in ["wt_1", "wt_2", "wt_3", "wt_4"] {
             await scheduler.enqueueWorkerEvent(taskID: id, kind: "needs_review")
         }
-        XCTAssertEqual(try workMessages().count, 3, "前 3 条用完主动预算")
-        await scheduler.enqueueWorkerEvent(taskID: "wt_4", kind: "needs_review")
-        XCTAssertEqual(try workMessages().count, 3, "第 4 条被门 2 预算挡住，留待顺延")
+        XCTAssertEqual(try workMessages().count, 4, "4 条 work 通知同日均交付，不占事务开口额度")
         let used = await meter.used("proactive_speak")
-        XCTAssertEqual(used, 3)
-
-        // 次日预算重置，tick 把顺延的 pending 交付（单条模板气泡）
-        clock.set(date(2026, 12, 22, 8, 5))
-        await scheduler.tick()
-        let messages = try workMessages()
-        XCTAssertEqual(messages.count, 4)
-        XCTAssertEqual(messages.last?.text, "`wt_4` 跑完了，没有产出文件改动。")
+        XCTAssertEqual(used, 4)
     }
 
     // MARK: - 模板与 grounding 纯函数

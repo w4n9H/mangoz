@@ -722,8 +722,11 @@ public struct EvalRunner: Sendable {
             let evidence = gate?["evidence_seqs"]?.arrayValue?.compactMap { $0.intValue } ?? []
             let existing = Set(gate?["existing_seqs"]?.arrayValue?.compactMap { $0.intValue } ?? [])
             let merely = gate?.bool("merely_wants_to_talk") ?? false
+            let ownerKind = WakeOwnerKind(rawValue: gate?.optionalString("owner_kind") ?? "prospect")
+                ?? .prospect
             result = WakeGate.matter(
-                evidenceSeqs: evidence, existingSeqs: existing, merelyWantsToTalk: merely
+                evidenceSeqs: evidence, existingSeqs: existing,
+                merelyWantsToTalk: merely, ownerKind: ownerKind
             )
         case "evidence":
             let evidence = gate?["evidence_seqs"]?.arrayValue?.compactMap { $0.intValue } ?? []
@@ -731,13 +734,17 @@ public struct EvalRunner: Sendable {
             result = WakeGate.evidence(evidenceSeqs: evidence, allowedSeqs: allowed)
         default:
             let budgetJSON = gate?["budget"]
+            let budgetProactiveLimit = budgetJSON?.optionalInt("proactive_limit")
+                ?? WakeLimits.proactiveSpeakDailyLimit
             let budget = WakeBudgetSnapshot(
                 proactiveSpeakUsed: budgetJSON?.optionalInt("proactive_speak_used") ?? 0,
                 morningBriefUsed: budgetJSON?.optionalInt("morning_brief_used") ?? 0,
                 urgentReminderUsed: budgetJSON?.optionalInt("urgent_reminder_used") ?? 0,
                 selfWakeUsed: budgetJSON?.optionalInt("self_wake_used") ?? 0,
-                proactiveLimit: budgetJSON?.optionalInt("proactive_limit")
-                    ?? WakeLimits.proactiveSpeakDailyLimit
+                proactiveLimit: budgetProactiveLimit,
+                shareUsed: budgetJSON?.optionalInt("share_used") ?? 0,
+                shareLimit: budgetJSON?.optionalInt("share_limit")
+                    ?? WakeLimits.shareDailyLimit(forProactiveLimit: budgetProactiveLimit)
             )
             result = WakeGate.canSpeak(
                 now: now, timeZone: timeZone,
@@ -745,7 +752,9 @@ public struct EvalRunner: Sendable {
                 budget: budget,
                 userBusy: gate?.bool("user_busy") ?? false,
                 isMorningBrief: gate?.bool("is_morning_brief") ?? false,
-                preferences: .default
+                preferences: .default,
+                recentChatExempt: gate?.bool("recent_chat_exempt") ?? false,
+                isShare: gate?.bool("is_share") ?? false
             )
         }
         obs.wakeDecision = result.passed ? "speak" : "silent"

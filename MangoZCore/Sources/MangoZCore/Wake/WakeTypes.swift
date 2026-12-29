@@ -94,6 +94,16 @@ public enum WakeLimits {
     public static let morningBriefDailyLimit = 1
     /// 静默时段紧急到期例外：1 条 / 天。
     public static let urgentReminderDailyLimit = 1
+
+    /// 随口说（share）日额度（P11 §8.2）：按主动档位派生——安静 1 / 适度 2 / 积极 4；
+    /// 暂停（上限 0）→ 0。与事务开口额度互不挤占。
+    public static func shareDailyLimit(forProactiveLimit limit: Int) -> Int {
+        if limit <= 0 { return 0 }
+        if limit <= 1 { return 1 }
+        if limit <= 3 { return 2 }
+        return 4
+    }
+
     // MARK: P11 自记限额（写死，她不能自己调）
 
     /// 同一自记同时 armed 上限（支持 10 / 11 / 12 三条）。
@@ -122,19 +132,28 @@ public struct WakeBudgetSnapshot: Equatable, Sendable {
     public let selfWakeUsed: Int
     /// 每日主动开口上限（P6：由 onboarding 主动档位派生，缺省 3 = P4 常量）。
     public let proactiveLimit: Int
+    /// 当日随口说已用 / 当日额度（P11.3 §8.2：按主动档位派生，缺省适度档 2）。
+    public let shareUsed: Int
+    public let shareLimit: Int
 
     public init(
         proactiveSpeakUsed: Int = 0,
         morningBriefUsed: Int = 0,
         urgentReminderUsed: Int = 0,
         selfWakeUsed: Int = 0,
-        proactiveLimit: Int = WakeLimits.proactiveSpeakDailyLimit
+        proactiveLimit: Int = WakeLimits.proactiveSpeakDailyLimit,
+        shareUsed: Int = 0,
+        shareLimit: Int = WakeLimits.shareDailyLimit(
+            forProactiveLimit: WakeLimits.proactiveSpeakDailyLimit
+        )
     ) {
         self.proactiveSpeakUsed = proactiveSpeakUsed
         self.morningBriefUsed = morningBriefUsed
         self.urgentReminderUsed = urgentReminderUsed
         self.selfWakeUsed = selfWakeUsed
         self.proactiveLimit = proactiveLimit
+        self.shareUsed = shareUsed
+        self.shareLimit = shareLimit
     }
 
     public static let empty = WakeBudgetSnapshot()
@@ -153,6 +172,10 @@ public struct WakeBudgetSnapshot: Equatable, Sendable {
 
     public var selfWakeRemaining: Int {
         max(0, WakeLimits.selfWakeDailyLimit - selfWakeUsed)
+    }
+
+    public var shareRemaining: Int {
+        max(0, shareLimit - shareUsed)
     }
 }
 

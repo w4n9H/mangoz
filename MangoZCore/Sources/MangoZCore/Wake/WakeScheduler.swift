@@ -836,7 +836,65 @@ public actor WakeScheduler: WakeScheduling {
                 refSeq: event.seq, kind: "growth", summary: "昨夜提案：\(payload.tool)"
             ))
         }
+        // P11.3 §5.6：未排期（无 armed）的 open 自记（仅 say / followup；look 必须显式排期）
+        result.append(contentsOf: unscheduledSelfNoteCandidates(now: now))
         return result
+    }
+
+    /// 心跳候选里的未排期自记：open 未过期、kind ∈ {say, followup}、无 armed wake、
+    /// 创建足 10 分钟（太新的念头不急着同一格捞）；7 天内同 source_seqs 已 spoken 过的去重。
+    private func unscheduledSelfNoteCandidates(now: Date) -> [HeartbeatCandidate] {
+        let open = (try? projector.openSelfNotes(now: now)) ?? []
+        guard !open.isEmpty else { return [] }
+        let allNotes = (try? projector.selfNotes()) ?? []
+        let createdEvents = (try? projector.events(seqs: allNotes.map(\.createdSeq))) ?? [:]
+        func createdDate(_ note: ProjectedSelfNote) -> Date? {
+            createdEvents[note.createdSeq].flatMap { Timestamp.parse($0.ts) }
+        }
+        let armedNoteIDs = Set(((try? projector.armedWakes()) ?? []).compactMap {
+            $0.ownerKind == WakeOwnerKind.selfNote.rawValue ? $0.selfNoteID : nil
+        })
+        let spokenRecent: [(sources: Set<Int64>, spokenAt: Date)] = allNotes.compactMap { other in
+            guard other.closeReason == "spoken", let date = createdDate(other) else { return nil }
+            return (Set(other.sourceSeqs), date)
+        }
+        var result: [HeartbeatCandidate] = []
+        for note in open {
+            guard note.kind == "say" || note.kind == "followup" else { continue }
+            guard !armedNoteIDs.contains(note.id) else { continue }
+            let created = createdDate(note)
+            if let created, now.timeIntervalSince(created) < 600 { continue }
+            let sources = Set(note.sourceSeqs)
+            if !sources.isEmpty {
+                let repeat7d = spokenRecent.contains { spoken in
+                    guard spoken.sources == sources,
+                          now.timeIntervalSince(spoken.spokenAt) < 7 * 86_400
+                    else { return false }
+                    guard let created else { return true }
+                    return created > spoken.spokenAt
+                }
+                if repeat7d { continue }
+            }
+            result.append(HeartbeatCandidate(
+                refSeq: note.createdSeq, kind: "self_note",
+                summary: "自记：\(String(note.text.prefix(40)))"
+            ))
+        }
+        return result
+    }
+
+    /// 心跳判定挑中的自记（`items` 里 ref_seq 命中 self_note 候选）——本回合按 share 收尾。
+    private func heartbeatPickedSelfNote(
+        verdict: HeartbeatVerdict, candidates: [HeartbeatCandidate], now: Date
+    ) -> ProjectedSelfNote? {
+        let noteRefs = Set(candidates.filter { $0.kind == "self_note" }.map(\.refSeq))
+        let picked = verdict.items.map(\.refSeq).filter { noteRefs.contains($0) }
+        guard !picked.isEmpty else { return nil }
+        let notes = (try? projector.openSelfNotes(now: now)) ?? []
+        for ref in picked {
+            if let note = notes.first(where: { $0.createdSeq == ref }) { return note }
+        }
+        return nil
     }
 
     private func handleHeartbeat(_ item: PendingWake, now: Date) async {
@@ -927,12 +985,14 @@ public actor WakeScheduler: WakeScheduling {
             return
         }
 
-        // 有事 → 门 2
+        // 有事 → 门 2；P11.3：判定挑中未排期自记 → 本回合按随口说（share 额度）走
+        let pickedNote = heartbeatPickedSelfNote(verdict: verdict, candidates: candidates, now: now)
+        let isShare = pickedNote != nil
         let budget = await budgetSnapshot(now: now)
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: await gatedPreferences(now: now)
+            preferences: await gatedPreferences(now: now), isShare: isShare
         )
         switch gate2 {
         case .pass:
@@ -977,7 +1037,12 @@ public actor WakeScheduler: WakeScheduling {
                 return
             }
             let candidateRefs = Set(candidates.map(\.refSeq))
-            let evidence = verdict.items.map(\.refSeq).filter { $0 > 0 && candidateRefs.contains($0) }
+            var evidence = verdict.items.map(\.refSeq).filter { $0 > 0 && candidateRefs.contains($0) }
+            if let pickedNote {
+                for seq in pickedNote.sourceSeqs where seq > 0 && !evidence.contains(seq) {
+                    evidence.append(seq)
+                }
+            }
             let whyText = verdict.items.map(\.why).filter { !$0.isEmpty }.joined(separator: "；")
             let summary = candidates.map(\.summary).joined(separator: "；")
             let injection = WakeInjection(
@@ -985,6 +1050,9 @@ public actor WakeScheduler: WakeScheduling {
                 because: whyText.isEmpty ? "心跳巡查" : whyText, check: "",
                 evidenceSeqs: evidence, quietOnly: false,
                 detail: summary,
+                ownerKind: isShare ? .selfNote : .prospect,
+                selfNoteID: pickedNote?.id, selfNoteKind: pickedNote?.kind,
+                selfNoteText: pickedNote?.text,
                 upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
             )
             let request = WakeRunRequest(
@@ -1036,7 +1104,12 @@ public actor WakeScheduler: WakeScheduling {
         }
 
         let candidateRefs = Set(candidates.map(\.refSeq))
-        let evidence = verdict.items.map(\.refSeq).filter { $0 > 0 && candidateRefs.contains($0) }
+        var evidence = verdict.items.map(\.refSeq).filter { $0 > 0 && candidateRefs.contains($0) }
+        if let pickedNote {
+            for seq in pickedNote.sourceSeqs where seq > 0 && !evidence.contains(seq) {
+                evidence.append(seq)
+            }
+        }
         let whyText = verdict.items.map(\.why).filter { !$0.isEmpty }.joined(separator: "；")
         let summary = candidates.map(\.summary).joined(separator: "；")
         let injection = WakeInjection(
@@ -1044,6 +1117,9 @@ public actor WakeScheduler: WakeScheduling {
             because: whyText.isEmpty ? "心跳巡查" : whyText, check: "",
             evidenceSeqs: evidence, quietOnly: false,
             detail: summary,
+            ownerKind: isShare ? .selfNote : .prospect,
+            selfNoteID: pickedNote?.id, selfNoteKind: pickedNote?.kind,
+            selfNoteText: pickedNote?.text,
             upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
         )
         let request = WakeRunRequest(
@@ -1076,15 +1152,32 @@ public actor WakeScheduler: WakeScheduling {
             return
         }
         if let assistantSeq = outcome.assistantSeq {
-            await usageMeter.record("proactive_speak")
+            if let pickedNote {
+                // P11.3：自记驱动的开口 = share；说出即关自记 + 取消其剩余 armed
+                await usageMeter.record("share")
+                if let close = try? await writer.appendSelfNote(
+                    op: "close", id: pickedNote.id, reason: "spoken",
+                    source: .heartbeat, turn: turn, originSeq: fireSeq
+                ) {
+                    try? projector.apply(close)
+                }
+                await cancelRemainingSelfNoteWakes(
+                    noteID: pickedNote.id, excluding: nil, reason: "self_note_spoken",
+                    turn: turn, originSeq: fireSeq, source: .heartbeat
+                )
+            } else {
+                await usageMeter.record("proactive_speak")
+            }
             consecutiveSilentHeartbeats = 0
-            // 开口后把对应到期前瞻标已交付（prospect(remind)）
-            for prospect in openProspects() where prospect.remindCount == 0 {
-                guard !managedProspectIDs().contains(prospect.id),
-                      let raw = prospect.dueAt,
-                      let due = Timestamp.parse(raw), due <= now
-                else { continue }
-                await appendProspectRemind(prospect.id, source: .heartbeat, turn: turn, originSeq: fireSeq)
+            // 开口后把对应到期前瞻标已交付（prospect(remind)）；随口说不动用户承诺的交付状态
+            if pickedNote == nil {
+                for prospect in openProspects() where prospect.remindCount == 0 {
+                    guard !managedProspectIDs().contains(prospect.id),
+                          let raw = prospect.dueAt,
+                          let due = Timestamp.parse(raw), due <= now
+                    else { continue }
+                    await appendProspectRemind(prospect.id, source: .heartbeat, turn: turn, originSeq: fireSeq)
+                }
             }
             _ = await appendWakeEvent(
                 op: "done", id: wakeID, producer: .heartbeat, payloadSource: "heartbeat",
@@ -1637,22 +1730,26 @@ public actor WakeScheduler: WakeScheduling {
         let messages = (try? projector.messages(from: dayStart, to: dayEnd)) ?? []
         var proactive = 0
         var brief = 0
+        var share = 0
         for message in messages where message.role == "assistant" {
-            guard message.kind == "proactive" || message.kind == "brief"
-                || message.kind == "weekly" || message.kind == "work" else {
-                continue
+            switch message.kind {
+            case "proactive": proactive += 1
+            case "brief": brief += 1
+            case "share": share += 1
+            default: continue
             }
-            proactive += 1
-            if message.kind == "brief" { brief += 1 }
         }
         let selfWakeUsed = await usageMeter.used("self_wake")
         let urgentUsed = await usageMeter.used("urgent_reminder")
+        let prefs = relationPreferences()
         return WakeBudgetSnapshot(
             proactiveSpeakUsed: proactive,
             morningBriefUsed: brief,
             urgentReminderUsed: urgentUsed,
             selfWakeUsed: selfWakeUsed,
-            proactiveLimit: relationPreferences().proactiveDailyLimit
+            proactiveLimit: prefs.proactiveDailyLimit,
+            shareUsed: share,
+            shareLimit: WakeLimits.shareDailyLimit(forProactiveLimit: prefs.proactiveDailyLimit)
         )
     }
 
@@ -1907,12 +2004,26 @@ public actor WakeScheduler: WakeScheduling {
             return
         }
 
-        // 门 2：静默时段允许只读检查（不开口）；刚聊过豁免（她约好的时间）；预算 → 延后
+        // 门 1（P11 §6.3）：自记本身即由头（创建时已校验 source 在账；读时兜底）
+        let existingSeqs = Set(((try? projector.events(seqs: note.sourceSeqs)) ?? [:]).keys)
+        let gate1 = WakeGate.matter(
+            evidenceSeqs: note.sourceSeqs, existingSeqs: existingSeqs, ownerKind: .selfNote
+        )
+        guard gate1.passed else {
+            ticks.append(
+                kind: .selfScheduled, slot: slot, decision: .silent,
+                why: "gate.no_thing", ms: elapsedMS(since: started), wakeID: wake.id
+            )
+            return
+        }
+
+        // 门 2：静默时段允许只读检查（不开口）；刚聊过豁免（她约好的时间）；随口说按 share 额度
         let budget = await budgetSnapshot(now: now)
         let gate2 = WakeGate.canSpeak(
             now: now, timeZone: timeZone, lastChatAt: lastChatAt(),
             budget: budget, userBusy: userBusy, isMorningBrief: false,
-            preferences: await gatedPreferences(now: now), recentChatExempt: true
+            preferences: await gatedPreferences(now: now),
+            recentChatExempt: true, isShare: true
         )
         var gateQuiet = false
         switch gate2 {
@@ -2105,8 +2216,8 @@ public actor WakeScheduler: WakeScheduling {
             return
         }
 
-        // speak：runtime 已过门 3 并写 assistant_message（P11.3 起 kind = share）
-        await usageMeter.record("proactive_speak")
+        // speak：runtime 已过门 3 并按自记归属写 assistant_message(kind:"share")（P11.3）
+        await usageMeter.record("share")
         if let done = try? await writer.appendWake(
             WakePayload(
                 op: "done", id: wake.id, prospectiveID: wake.prospectiveID,

@@ -37,6 +37,41 @@ final class WakeGateTests: XCTestCase {
         XCTAssertEqual(WakeGate.matter(evidenceSeqs: [10], existingSeqs: []), .silent(.noThing))
     }
 
+    // MARK: - P11.3 门 1 自记归属
+
+    func testMatterSelfNoteOwnerUsesSourceSeqsAsReason() {
+        let existing: Set<Int64> = [10, 11]
+        XCTAssertEqual(
+            WakeGate.matter(evidenceSeqs: [10], existingSeqs: existing, ownerKind: .selfNote),
+            .pass
+        )
+        XCTAssertEqual(
+            WakeGate.matter(
+                evidenceSeqs: [10, 11], existingSeqs: existing,
+                merelyWantsToTalk: true, ownerKind: .selfNote
+            ),
+            .pass,
+            "自记即由头；merelyWantsToTalk 只对非自记路径生效"
+        )
+        XCTAssertEqual(
+            WakeGate.matter(evidenceSeqs: [], existingSeqs: existing, ownerKind: .selfNote),
+            .silent(.noThing)
+        )
+        XCTAssertEqual(
+            WakeGate.matter(evidenceSeqs: [10, 99], existingSeqs: existing, ownerKind: .selfNote),
+            .silent(.noThing),
+            "有一条出处不在账上就不过"
+        )
+        XCTAssertEqual(
+            WakeGate.matter(
+                evidenceSeqs: [10], existingSeqs: existing,
+                merelyWantsToTalk: true, ownerKind: .prospect
+            ),
+            .silent(.noThing),
+            "prospect 口径不变"
+        )
+    }
+
     // MARK: - 门 2 · 能说吗
 
     func testSpeakAllowedDaytimeAwayFromRecentChat() {

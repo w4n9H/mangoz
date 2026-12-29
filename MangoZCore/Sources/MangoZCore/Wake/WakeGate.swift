@@ -5,11 +5,20 @@ public enum WakeGate {
     // MARK: - 门 1 · 有事吗
 
     /// 证据必须非空且全部在账上；「只是想说两句」不算有事。
+    /// `ownerKind == .selfNote`（P11 §6.3）：自记本身就是由头（创建时已校验 source 在账），
+    /// 只要求 evidence 非空且全部在账；`merelyWantsToTalk` 只对非自记路径生效。
     public static func matter(
         evidenceSeqs: [Int64],
         existingSeqs: Set<Int64>,
-        merelyWantsToTalk: Bool = false
+        merelyWantsToTalk: Bool = false,
+        ownerKind: WakeOwnerKind = .prospect
     ) -> WakeGateResult {
+        if ownerKind == .selfNote {
+            guard !evidenceSeqs.isEmpty,
+                  evidenceSeqs.allSatisfy({ $0 > 0 && existingSeqs.contains($0) })
+            else { return .silent(.noThing) }
+            return .pass
+        }
         guard !merelyWantsToTalk else { return .silent(.noThing) }
         guard !evidenceSeqs.isEmpty else { return .silent(.noThing) }
         guard evidenceSeqs.allSatisfy({ $0 > 0 && existingSeqs.contains($0) }) else {
@@ -33,7 +42,8 @@ public enum WakeGate {
         userBusy: Bool = false,
         isMorningBrief: Bool = false,
         preferences: RelationPreferences = .default,
-        recentChatExempt: Bool = false
+        recentChatExempt: Bool = false,
+        isShare: Bool = false
     ) -> WakeGateResult {
         if userBusy { return .deferred(.userBusy, until: nil) }
 
@@ -45,6 +55,16 @@ public enum WakeGate {
 
         if !recentChatExempt, let lastChatAt, now.timeIntervalSince(lastChatAt) < WakeLimits.chatCooldown {
             return .deferred(.recentChat, until: lastChatAt.addingTimeInterval(WakeLimits.chatCooldown))
+        }
+
+        // P11.3 随口说：独立 share 额度（不与事务开口互挤）；暂停档（主动上限 0）一并停
+        if isShare {
+            if preferences.proactiveDailyLimit <= 0 || budget.shareUsed >= budget.shareLimit {
+                return .deferred(
+                    .budget, until: WakeSchedule.nextMorning(after: now, timeZone: timeZone, preferences: preferences)
+                )
+            }
+            return .pass
         }
 
         if isMorningBrief, budget.morningBriefUsed >= WakeLimits.morningBriefDailyLimit {
