@@ -125,6 +125,23 @@ final class LookbackActionsTests: XCTestCase {
         )
     }
 
+    private func procedure(
+        _ seq: Int64, name: String, whenToUse: String = "查日志时",
+        steps: [String] = ["先看时间", "再看级别"]
+    ) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: day(10, 0), type: .growth, source: .nightly,
+            payload: GrowthPayload(
+                op: "apply", tool: "procedural_learn", proposalID: "gp_\(seq)",
+                args: .object([
+                    "name": .string(name),
+                    "when_to_use": .string(whenToUse),
+                    "steps": .array(steps.map { .string($0) }),
+                ])
+            ).json
+        )
+    }
+
     private func ledgerEventCount(_ log: EventLog) throws -> Int {
         try LedgerReader(log: log).readAll().count
     }
@@ -569,6 +586,101 @@ final class LookbackActionsTests: XCTestCase {
             try box.rows("SELECT toks FROM recall_fts WHERE ref_id = ?;", [.text("ep_2")])
         }
         XCTAssertTrue(fts.isEmpty, "delete 删该情景的 FTS 行")
+    }
+
+    func testEditProcedureUpdatesFieldsMovesToTopAndReindexes() async throws {
+        let stack = try makeStack(seed: [
+            procedure(2, name: "查日志三步", whenToUse: "线上报警时", steps: ["看时间", "看级别", "看节点"]),
+            procedure(4, name: "发版流程", whenToUse: "发版前", steps: ["跑门禁"]),
+        ])
+        XCTAssertEqual(
+            try ProceduresBoard.build(projector: stack.projector).procedures.map(\.id),
+            ["pr_4", "pr_2"], "按 updated_seq 降序"
+        )
+        let beforeFTS = try stack.projector.readLocked { box in
+            try box.rows("SELECT toks FROM recall_fts WHERE kind = 'procedure' AND ref_id = ?;", [.text("pr_2")])
+        }
+        XCTAssertEqual(beforeFTS.count, 1)
+
+        let outcome = try await stack.actions.editProcedure(
+            id: "pr_2",
+            name: " 查日志四步 ",
+            whenToUse: " 线上报警或 RT 抖动时 ",
+            steps: [" 看时间 ", "", " 看级别", "看节点", "看依赖"]
+        )
+        XCTAssertTrue(outcome.refresh)
+        XCTAssertEqual(outcome.events.map(\.type), [.growth])
+        let event = outcome.events[0]
+        XCTAssertEqual(event.source, .user)
+        let payload = GrowthPayload(json: event.payload)
+        XCTAssertEqual(payload.op, "apply")
+        XCTAssertEqual(payload.tool, "procedural_edit")
+        XCTAssertEqual(payload.args.string("procedure_id"), "pr_2")
+        XCTAssertEqual(payload.args.string("name"), "查日志四步")
+
+        let board = try ProceduresBoard.build(projector: stack.projector)
+        XCTAssertEqual(board.procedures.map(\.id), ["pr_2", "pr_4"], "改后 updated_seq 变大、排到最前")
+        let edited = try XCTUnwrap(board.procedures.first)
+        XCTAssertEqual(edited.name, "查日志四步")
+        XCTAssertEqual(edited.whenToUse, "线上报警或 RT 抖动时")
+        XCTAssertEqual(edited.steps, ["看时间", "看级别", "看节点", "看依赖"], "首尾去空白、空行丢掉")
+        XCTAssertEqual(edited.updatedSeq, event.seq)
+        XCTAssertEqual(edited.id, "pr_2", "原地改，不新建 id")
+        XCTAssertEqual(board.procedures.count, 2, "不产生重复习惯")
+
+        let afterFTS = try stack.projector.readLocked { box in
+            try box.rows("SELECT toks FROM recall_fts WHERE kind = 'procedure' AND ref_id = ?;", [.text("pr_2")])
+        }
+        XCTAssertEqual(afterFTS.count, 1, "同一 ref 只有一行 FTS（替换不叠加）")
+        XCTAssertNotEqual(
+            afterFTS.first?[0].stringValue, beforeFTS.first?[0].stringValue, "FTS 词已按新内容重建"
+        )
+    }
+
+    func testEditProcedureRejectsMissingOrEmptyNameWithoutWriting() async throws {
+        let stack = try makeStack(seed: [
+            procedure(2, name: "查日志三步", whenToUse: "线上报警时", steps: ["看时间", "看级别"]),
+        ])
+        let beforeCount = try ledgerEventCount(stack.log)
+        do {
+            _ = try await stack.actions.editProcedure(
+                id: "pr_404", name: "改个名", whenToUse: "", steps: []
+            )
+            XCTFail("缺习惯应报错")
+        } catch {
+            XCTAssertEqual(error as? LookbackActionError, .procedureNotFound("pr_404"))
+        }
+        do {
+            _ = try await stack.actions.editProcedure(
+                id: "pr_2", name: "   ", whenToUse: "x", steps: ["y"]
+            )
+            XCTFail("空名应报错")
+        } catch {
+            XCTAssertEqual(error as? LookbackActionError, .emptyProcedureName)
+        }
+        XCTAssertEqual(try ledgerEventCount(stack.log), beforeCount, "非法不写事件")
+        XCTAssertEqual(try ProceduresBoard.build(projector: stack.projector).procedures.count, 1)
+    }
+
+    func testDeleteProcedureRemovesFromBoardAndFTS() async throws {
+        let stack = try makeStack(seed: [
+            procedure(2, name: "查日志三步", whenToUse: "线上报警时", steps: ["看时间"]),
+        ])
+        let outcome = try await stack.actions.delete(id: "pr_2")
+        XCTAssertEqual(outcome.events.map(\.type), [.forget])
+        XCTAssertEqual(outcome.events[0].source, .user)
+        XCTAssertEqual(ForgetPayload(json: outcome.events[0].payload).op, "delete")
+        XCTAssertTrue(try ProceduresBoard.build(projector: stack.projector).isEmpty, "移除后看板为空")
+        let fts = try stack.projector.readLocked { box in
+            try box.rows("SELECT toks FROM recall_fts WHERE ref_id = ?;", [.text("pr_2")])
+        }
+        XCTAssertTrue(fts.isEmpty, "delete 删该习惯的 FTS 行")
+        do {
+            _ = try await stack.actions.editProcedure(id: "pr_2", name: "改个名", whenToUse: "", steps: [])
+            XCTFail("已删除的习惯不能再改")
+        } catch {
+            XCTAssertEqual(error as? LookbackActionError, .procedureNotFound("pr_2"))
+        }
     }
 
     // MARK: - 偏好写入

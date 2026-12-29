@@ -23,6 +23,8 @@ public enum LookbackActionError: Error, Equatable, CustomStringConvertible {
     case emptyStatement
     case wakeNotFound(String)
     case selfNoteNotFound(String)
+    case procedureNotFound(String)
+    case emptyProcedureName
 
     public var description: String {
         switch self {
@@ -46,6 +48,10 @@ public enum LookbackActionError: Error, Equatable, CustomStringConvertible {
             return "找不到这条自唤醒（\(id)）"
         case .selfNoteNotFound(let id):
             return "找不到这条自记（\(id)）"
+        case .procedureNotFound(let id):
+            return "找不到这条习惯（\(id)）"
+        case .emptyProcedureName:
+            return "习惯名不能为空"
         }
     }
 }
@@ -143,6 +149,34 @@ public actor LookbackActions {
             throw LookbackActionError.memoryTargetNotFound(id)
         }
         let event = try await writer.appendForget(op: "delete", ids: [id], source: .user)
+        try projector.apply(event)
+        return LookbackActionOutcome(events: [event])
+    }
+
+    /// 用户改一条习惯（2026-12-29）：名称 / 何时用 / 步骤只改 active 行；缺失或空名 → 报错零写入。
+    /// 复用 `growth(apply, tool: procedural_edit, source: user)`：不新增事件类型 / schema，
+    /// 不写 `growth_proposals`（无 propose 行，不进待审修订）；原文仍是账本里那条可回滚记录。
+    public func editProcedure(
+        id: String, name: String, whenToUse: String, steps: [String]
+    ) async throws -> LookbackActionOutcome {
+        guard try projector.procedures().contains(where: { $0.id == id }) else {
+            throw LookbackActionError.procedureNotFound(id)
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { throw LookbackActionError.emptyProcedureName }
+        let trimmedWhen = whenToUse.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedSteps = steps
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let args: JSONValue = .object([
+            "procedure_id": .string(id),
+            "name": .string(trimmedName),
+            "when_to_use": .string(trimmedWhen),
+            "steps": .array(cleanedSteps.map { .string($0) }),
+        ])
+        let event = try await writer.appendGrowth(
+            op: "apply", tool: "procedural_edit", args: args, source: .user
+        )
         try projector.apply(event)
         return LookbackActionOutcome(events: [event])
     }

@@ -95,6 +95,7 @@ public struct RevisionBoard: Equatable, Sendable {
         return switch tool {
         case "style_note": "风格"
         case "procedural_learn": "习惯"
+        case "procedural_edit": "习惯"
         case "prospective_add": "承诺"
         case "relationship_propose": "关系"
         case "user_model_propose": "用户模型"
@@ -110,6 +111,8 @@ public struct RevisionBoard: Equatable, Sendable {
             return "记下一条默契：\(trait)"
         case "procedural_learn":
             return "学到一个做法：\(args.string("name"))"
+        case "procedural_edit":
+            return "改了一个习惯：\(args.string("name"))"
         case "prospective_add":
             return "记住承诺：\(args.string("title"))"
         case "relationship_propose":

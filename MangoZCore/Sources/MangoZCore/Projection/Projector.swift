@@ -1768,6 +1768,29 @@ public final class Projector: @unchecked Sendable {
                 kind: "procedure", refID: id, seq: sourceSeq ?? event.seq, ts: event.ts,
                 toks: Bigram.index(name + "\n" + when)
             )
+        case "procedural_edit":
+            // 2026-12-29：用户改一条习惯（名称 / 何时用 / 步骤），只动 active 行；无 active 行忽略（不建孤儿 FTS）。
+            let id = args.string("procedure_id")
+            guard !id.isEmpty else { return }
+            let activeCount = try box.scalar(
+                "SELECT COUNT(*) FROM procedures WHERE id = ? AND status = 'active';",
+                [.text(id)]
+            ).intValue ?? 0
+            guard activeCount > 0 else { return }
+            let name = args.string("name")
+            let when = args.string("when_to_use")
+            let stepsText = try LedgerCodec.encodePayloadText(args["steps"] ?? .array([]))
+            try box.run("""
+                UPDATE procedures
+                SET name = ?, when_to_use = ?, steps = ?, updated_seq = ?
+                WHERE id = ? AND status = 'active';
+                """, [
+                .text(name), .text(when), .text(stepsText), .int(event.seq), .text(id),
+            ])
+            try replaceFTS(
+                kind: "procedure", refID: id, seq: sourceSeq ?? event.seq, ts: event.ts,
+                toks: Bigram.index(name + "\n" + when)
+            )
         case "prospective_add":
             let id = "p_\(event.seq)"
             let rawKind = args.string("kind")

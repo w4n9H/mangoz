@@ -35,6 +35,11 @@ struct NarrativeLayerView: View {
     @State private var rescheduleText = ""
     @State private var correctFactID: String?
     @State private var correctText = ""
+    /// 习惯段：正在改的那条（点「修改」进入内联编辑；三份草稿）
+    @State private var editingProcedureID: String?
+    @State private var procedureNameDraft = ""
+    @State private var procedureWhenDraft = ""
+    @State private var procedureStepsDraft = ""
     @State private var confirmDialog: ZConfirmDialog?
     /// 「今天」默认只看最近 1 小时；点「更早 1 小时」递增
     @State private var todayWindowHours = 1
@@ -155,6 +160,7 @@ struct NarrativeLayerView: View {
         selectedCommitments = []
         rescheduleID = nil
         correctFactID = nil
+        editingProcedureID = nil
         todayWindowHours = 1
         userModelSegment = .aboutYou
         onboardingDetailExpanded = false
@@ -1362,6 +1368,7 @@ struct NarrativeLayerView: View {
                             selectedPersonID = nil
                             expandedEpisodeID = nil
                             correctFactID = nil
+                            editingProcedureID = nil
                         } label: {
                             Text(segmentLabel(seg))
                                 .font(ZTheme.sans(11, selected ? .semibold : .regular))
@@ -2109,8 +2116,11 @@ struct NarrativeLayerView: View {
         sectionFooter(ProceduresBoard.footer)
     }
 
+    /// 习惯卡（2026-12-29 加用户操作）：底部「修改」进入内联编辑（名称 / 何时用 / 步骤一行一条），
+    /// 「移除」二次确认后写 `forget(delete)`（软删，原文仍在账本）。
     private func procedureCard(_ card: ProcedureCard) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let editing = editingProcedureID == card.id
+        return VStack(alignment: .leading, spacing: 5) {
             Text(card.name)
                 .font(ZTheme.sans(11.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
@@ -2138,6 +2148,37 @@ struct NarrativeLayerView: View {
                     .font(ZTheme.mono(8.5))
                     .foregroundStyle(ZTheme.muted)
             }
+            HStack(spacing: 6) {
+                Button {
+                    beginProcedureEdit(card)
+                } label: {
+                    ghostButton("修改")
+                }
+                .buttonStyle(.plain)
+                .help("改名 / 改什么时候用 / 改步骤（写一条 procedural_edit）")
+                .accessibilityLabel("修改习惯：\(card.name)")
+                Button {
+                    confirmDialog = ZConfirmDialog(
+                        title: "移除这个习惯？",
+                        message: "移除后她不再按这套步骤做事；原文仍在账本。",
+                        confirmTitle: "移除",
+                        action: {
+                            confirmDialog = nil
+                            editingProcedureID = nil
+                            model.deleteMemory(card.id)
+                        }
+                    )
+                } label: {
+                    ghostButton("移除")
+                }
+                .buttonStyle(.plain)
+                .help("软删这条习惯（写一条 forget(delete)）")
+                .accessibilityLabel("移除习惯：\(card.name)")
+                Spacer(minLength: 0)
+            }
+            if editing {
+                procedureEditor(card)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2148,6 +2189,86 @@ struct NarrativeLayerView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(ZTheme.line, lineWidth: 1)
         )
+    }
+
+    private func beginProcedureEdit(_ card: ProcedureCard) {
+        editingProcedureID = card.id
+        procedureNameDraft = card.name
+        procedureWhenDraft = card.whenToUse
+        procedureStepsDraft = card.steps.joined(separator: "\n")
+    }
+
+    private func procedureEditor(_ card: ProcedureCard) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            procedureField("习惯名", text: $procedureNameDraft)
+            procedureField("什么时候用", text: $procedureWhenDraft)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("步骤（一行一步）")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+                TextEditor(text: $procedureStepsDraft)
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 3)
+                    .frame(height: 72)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(ZTheme.line, lineWidth: 1)
+                    )
+            }
+            HStack(spacing: 6) {
+                let trimmedName = procedureNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                Button {
+                    let name = trimmedName
+                    guard !name.isEmpty else { return }
+                    let steps = procedureStepsDraft
+                        .split(whereSeparator: \.isNewline)
+                        .map { String($0).trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty }
+                    let when = procedureWhenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    editingProcedureID = nil
+                    model.updateProcedure(id: card.id, name: name, whenToUse: when, steps: steps)
+                } label: {
+                    primaryButton("保存")
+                }
+                .buttonStyle(.plain)
+                .disabled(trimmedName.isEmpty)
+                .help(trimmedName.isEmpty ? "习惯名不能为空" : "保存修改（写一条 procedural_edit）")
+                .accessibilityLabel("保存习惯修改")
+                Button {
+                    editingProcedureID = nil
+                } label: {
+                    ghostButton("取消")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消修改习惯")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ZTheme.lineSoft.opacity(0.45))
+        )
+    }
+
+    private func procedureField(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(ZTheme.sans(10.5))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ZTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 1)
+            )
     }
 
     // MARK: - 自记（P11：她的自记 + 自唤醒；只读，自唤醒可取消）

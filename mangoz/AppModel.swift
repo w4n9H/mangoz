@@ -2501,6 +2501,13 @@ final class AppModel: ObservableObject {
         performLookback { try await $0.delete(id: id) }
     }
 
+    /// 2026-12-29：用户改一条习惯（名称 / 何时用 / 步骤）——写 `growth(apply, tool: procedural_edit)`。
+    func updateProcedure(id: String, name: String, whenToUse: String, steps: [String]) {
+        performLookback {
+            try await $0.editProcedure(id: id, name: name, whenToUse: whenToUse, steps: steps)
+        }
+    }
+
     // MARK: 叙事层配置（settings + 关系页签）
 
     private func saveLookback(_ config: LookbackConfig) {

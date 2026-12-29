@@ -1,6 +1,6 @@
 # MangoZ 功能设计文档 · P11（自主性：自记 + 自唤醒时间表 + 随口说）
 
-> 状态：设计草案 v1 · 2026-12-29 · P11.1 ✅ · P11.2 ✅ · P11.3 ✅ · P11.4 ✅ · P11.4b ✅ · P11.4c ✅ · P11.4d ✅ · P11.4e ✅ · P11.4f ✅ 已落地（随 v0.3.1 发布；P11.5 待开工）
+> 状态：设计草案 v1 · 2026-12-29 · P11.1 ✅ · P11.2 ✅ · P11.3 ✅ · P11.4 ✅ · P11.4b ✅ · P11.4c ✅ · P11.4d ✅ · P11.4e ✅ · P11.4f ✅ 已落地（随 v0.3.1 发布）· P11.4g ✅（0.3.1 后补）· P11.5 待开工
 > 前置：`docs/P4-functional-design.md`（七路唤醒 / 三道门 / `wakes` 投影 / schema v4 / 醒来只读）、`docs/P6-functional-design.md`（关系初始主动档位安静 1 / 适度 3 / 积极 5）、`docs/P7-functional-design.md`（连接器 / W1–W4 / 无系统通知）、`docs/P8-functional-design.md`（工作台 `work_*`）、`docs/P10-functional-design.md`（设置 4 类、叙事 4 页签、schema v4、预算降级）。
 > 需求原文（2026-12-29）：
 > 1. 给 mangoz 加一个「自记」的概念，以什么形式还要讨论；
@@ -458,7 +458,15 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
 | P11.4d | 额度告知（2026-12-29 追加）：随口说口径进约定行；醒来 / 心跳注入实时今日额度 | ✅ 2026-12-29（`ToolRegistry.conventions` 增「随口说（share）」行：独立日额度按主动档位安静 2 / 适度 4 / 积极 8、暂停 0，不占事务开口，动态用量看【今日额度】；`WakeTurn.WakeInjection` 增 `shareUsedToday / shareLimitToday / selfNoteCreatedToday / selfNoteDailyLimit`，`rendered` 在门禁后固定输出 `【今日额度】自唤醒 X / 10 · 随口说 X / Y · 自记新记 X / 12`（没有已约自唤醒也输出）；`upcomingBlock` 头部去计数改为「（用 wake_manage 可改/可取消）」；`WakeScheduler.todayQuota(now:)` 统一从当天 `assistant_message(kind:"share")` 计数 + `WakeLimits.shareDailyLimit`（按主动档位）+ `SelfNoteTools.createdTodayCount`（改 internal）供 8 处 `WakeInjection` 构造点；`ContextAssemblerTests` / `WakeSchedulerTests` / `WakeToolTests` 断言更新（含 `随口说 1 / 4`、`自记新记 1 / 12` 实测）；全量 1205 例（2 skip）0 失败、`GATE GREEN`、warnings=0） |
 | P11.4e | 自记自唤醒最小间隔放宽（2026-12-29 追加）：同一自记多条 armed 最小间隔 30min → 5min | ✅ 2026-12-29（`WakeLimits.selfNoteArmedMinGap` 30×60→5×60；错误串与 `wake_schedule` schema / 约定行同步为「间隔 ≥5 分钟」；`WakeTableTests` 增常量断言、`WakeToolTests` 改 15:00→15:04 拒 / 15:05 通过；其余（同自记同时 ≤3、自醒链 ≤3、退避、10/天）不变；全量 1205 例（2 skip）0 失败、`GATE GREEN`） |
 | P11.4f | 自记静默（2026-12-29 追加）：自记是她的私人记录、用户层面静默，写进提示词 | ✅ 2026-12-29（`ToolRegistry` self_note summary / 约定行加「自记在用户层面是静默的：记下、收起、看都不用告诉用户，也别在回复里提自记或 sn_ 编号；要说直接说内容」；`ContextAssembler.selfNotesHeader` 加「你自己的记录，不用向用户提起」；`WakeTurn` 自记醒来 constraint（say/followup 与 look）加「自记是你自己的，不用向用户提起」；`ContextAssemblerTests` / `SelfNoteTests` 断言同步；全量 1205 例（2 skip）0 失败、`GATE GREEN`） |
+| P11.4g | 用户模型「习惯」段加用户操作（2026-12-29 后补）：修改（名称 / 何时用 / 步骤）/ 移除 | ✅ 2026-12-29（`NarrativeLayerView.procedureCard` 底部「修改」内联编辑 +「移除」二次确认；`AppModel.updateProcedure`；`LookbackActions.editProcedure` 写 `growth(apply, tool: procedural_edit, source: user)`，`Projector.applyGrowthEffect` 新增 `procedural_edit` 分支（只改 active 行 + 重建 FTS），`RevisionBoard` 标签 / 摘要；移除复用 `deleteMemory` → `forget(delete)`；不新增事件类型 / schema；`LookbackActionsTests` +3） |
 | P11.5 | 文案与口径收尾：`OnboardingProactive` 说明文案、工具约定行、P0 / P4 / README / CHANGELOG（发版另定）；实机手测清单 | ⏳ 未开工 |
+
+> 2026-12-29 后补 P11.4g「用户模型 → 习惯」用户操作（boss 需求：给习惯加用户能操作的选项，比如移除或修改某个习惯）：
+> - 界面（`mangoz/NarrativeLayerView.swift` `procedureCard`）：卡片底部「修改」/「移除」；修改 = 内联编辑（习惯名 / 什么时候用 / 步骤一行一步）→ 保存 / 取消；名称空禁保存；移除走 `ZConfirmDialog` 二次确认（「移除后她不再按这套步骤做事；原文仍在账本」）。切段 / 切页签收起编辑态。
+> - Core（`LookbackActions.editProcedure(id:name:whenToUse:steps:)`）：校验 active 习惯存在（否则 `.procedureNotFound`）、名称非空（否则 `.emptyProcedureName`）→ 写 `growth(apply, tool: procedural_edit, source: user)`；`Projector.applyGrowthEffect` 新增 `procedural_edit` 分支 UPDATE active 行（name / when_to_use / steps / updated_seq）并重建该 ref 的 FTS；不新增事件类型 / schema，不写 `growth_proposals`（不进待审修订）。移除复用 `deleteMemory` → `forget(delete)`（`memoryTargetExists` 原本就覆盖 procedures）。
+> - 文案：`RevisionBoard.label/summary` 增 `procedural_edit` → 「习惯」/「改了一个习惯：name」；`AppModel.updateProcedure` 接 `performLookback`。
+> - 测试：`LookbackActionsTests` +3（改后字段 / 排序 / FTS 替换 / 不重复；缺习惯与空名零写入；删后看板空 + FTS 删 + 不能改）。
+
 
 **工期粗估**：P11.1 2–3 人日；P11.2 3–4；P11.3 2–3；P11.4 1–2；P11.5 1；合计约 **9–13 人日**（不含反馈学习二期）。测试先红后绿，每步 `./scripts/gate.sh` → `GATE GREEN`。
 
