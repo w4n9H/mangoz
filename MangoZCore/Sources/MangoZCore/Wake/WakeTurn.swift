@@ -51,9 +51,15 @@ public struct WakeInjection: Equatable, Sendable {
     public let selfNoteID: String?
     public let selfNoteKind: String?
     public let selfNoteText: String?
-    /// 接下来已约的自唤醒 + 今日已受理次数（渲染「【接下来已约的自唤醒】」）。
+    /// 接下来已约的自唤醒 + 今日各额度用量（渲染「【接下来已约的自唤醒】」/「【今日额度】」）。
     public let upcoming: [UpcomingWake]
     public let selfWakeUsedToday: Int
+    /// 今日随口说（share）已用 / 当日额度（按主动档位派生）。
+    public let shareUsedToday: Int
+    public let shareLimitToday: Int
+    /// 今日新建自记数 / 每日新建上限。
+    public let selfNoteCreatedToday: Int
+    public let selfNoteDailyLimit: Int
 
     public init(
         path: WakePath,
@@ -70,7 +76,13 @@ public struct WakeInjection: Equatable, Sendable {
         selfNoteKind: String? = nil,
         selfNoteText: String? = nil,
         upcoming: [UpcomingWake] = [],
-        selfWakeUsedToday: Int = 0
+        selfWakeUsedToday: Int = 0,
+        shareUsedToday: Int = 0,
+        shareLimitToday: Int = WakeLimits.shareDailyLimit(
+            forProactiveLimit: WakeLimits.proactiveSpeakDailyLimit
+        ),
+        selfNoteCreatedToday: Int = 0,
+        selfNoteDailyLimit: Int = WakeLimits.selfNoteDailyCreateLimit
     ) {
         self.path = path
         self.wakeID = wakeID
@@ -87,6 +99,10 @@ public struct WakeInjection: Equatable, Sendable {
         self.selfNoteText = selfNoteText
         self.upcoming = upcoming
         self.selfWakeUsedToday = selfWakeUsedToday
+        self.shareUsedToday = shareUsedToday
+        self.shareLimitToday = shareLimitToday
+        self.selfNoteCreatedToday = selfNoteCreatedToday
+        self.selfNoteDailyLimit = selfNoteDailyLimit
     }
 
     /// 注入 `current` 块的三～四行（设计 §6 的醒来模板）；自记 / 已约清单按需追加。
@@ -125,17 +141,25 @@ public struct WakeInjection: Equatable, Sendable {
         lines.append(quietOnly
             ? "【门禁】静默时段只读检查，不写消息"
             : "【门禁】可开口；有结果且说得出处才说")
+        lines.append(quotaLine)
         if !upcoming.isEmpty {
             lines.append(upcomingBlock)
         }
         return lines.joined(separator: "\n")
     }
 
+    /// 今日额度一行（无论有没有已约自唤醒都渲染）。
+    public var quotaLine: String {
+        "【今日额度】自唤醒 \(selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit)"
+            + " · 随口说 \(shareUsedToday) / \(shareLimitToday)"
+            + " · 自记新记 \(selfNoteCreatedToday) / \(selfNoteDailyLimit)"
+    }
+
     /// 接下来已约的自唤醒（无则空串）。
     public var upcomingBlock: String {
         guard !upcoming.isEmpty else { return "" }
         var lines = [
-            "【接下来已约的自唤醒】（今日已受理 \(selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit) · 用 wake_manage 可改/可取消）"
+            "【接下来已约的自唤醒】（用 wake_manage 可改/可取消）"
         ]
         for item in upcoming {
             let owner = item.ownerKind == .selfNote ? "自记" : "承诺"
@@ -154,9 +178,9 @@ public struct WakeInjection: Equatable, Sendable {
     private var constraint: String {
         if ownerKind == .selfNote {
             if selfNoteKind == "look" {
-                return "只读检查（read / web_search / web_fetch）；真查到值得说的才说，带链接或出处；查不到就 silent 或再约；不写工作区"
+                return "只读检查（read / web_search / web_fetch）；真查到值得说的才说，带链接或出处；查不到就 silent 或再约；不写工作区；自记是你自己的，不用向用户提起"
             }
-            return "只读检查；有由头才说（用自记的出处）；像随口说一句，不写汇报、不列点、不编；不想说/没意思就 silent；觉得后面约得太频繁可用 wake_manage 取消"
+            return "只读检查；有由头才说（用自记的出处）；像随口说一句，不写汇报、不列点、不编；不想说/没意思就 silent；觉得后面约得太频繁可用 wake_manage 取消；自记是你自己的，不用向用户提起"
         }
         return Self.constraint(path)
     }

@@ -101,6 +101,7 @@ final class SelfNoteTests: XCTestCase {
         XCTAssertTrue(ToolRegistry.requestNames(webEnabled: true).contains("self_note"))
         XCTAssertTrue(ToolRegistry.wakeSpecNames(webEnabled: false).contains("self_note"))
         XCTAssertTrue(ToolRegistry.conventions(webEnabled: true).contains("自记 self_note"))
+        XCTAssertTrue(ToolRegistry.conventions(webEnabled: true).contains("自记在用户层面是静默的"))
     }
 
     // MARK: - payload
@@ -275,15 +276,15 @@ final class SelfNoteTests: XCTestCase {
             )
             XCTAssertEqual(execution.status, .ok, execution.message ?? "")
         }
-        let fifth = try await executor.execute(
+        let over = try await executor.execute(
             callID: "c_over", tool: "self_note",
             arguments: .object([
-                "action": .string("add"), "kind": .string("say"), "text": .string("第五条"),
+                "action": .string("add"), "kind": .string("say"), "text": .string("超限一条"),
             ]), turn: "t_1"
         )
-        XCTAssertEqual(fifth.status, .error)
-        XCTAssertEqual(fifth.errorKind, .toolInvalidArgs)
-        XCTAssertTrue(fifth.message?.contains("self_note_limit_exceeded") ?? false, fifth.message ?? "")
+        XCTAssertEqual(over.status, .error)
+        XCTAssertEqual(over.errorKind, .toolInvalidArgs)
+        XCTAssertTrue(over.message?.contains("self_note_limit_exceeded") ?? false, over.message ?? "")
         XCTAssertEqual(try projector.selfNotes().count, WakeLimits.selfNoteDailyCreateLimit)
     }
 
@@ -301,31 +302,27 @@ final class SelfNoteTests: XCTestCase {
                 ]), turn: "t_1"
             )
         }
-        // day 0：4 条（daily 上限 4）
-        for _ in 0..<4 {
+        let daily = WakeLimits.selfNoteDailyCreateLimit
+        let maxOpen = WakeLimits.selfNoteMaxOpen
+        // day 0：daily 条（每天新建上限）
+        for _ in 0..<daily {
             let execution = try await add()
             XCTAssertEqual(execution.status, .ok, execution.message ?? "")
         }
-        // day 1：再 4 条（day 0 的 TTL 72h 未到，仍 open）→ 8 条 open
+        XCTAssertEqual(try projector.openSelfNotes(now: clock.now()).count, daily)
+        // day 1：再 maxOpen - daily 条（day 0 的 TTL 72h 未到，仍 open）→ open 满
         clock.advance(24 * 3600)
-        for _ in 0..<4 {
+        for _ in 0..<(maxOpen - daily) {
             let execution = try await add()
             XCTAssertEqual(execution.status, .ok, execution.message ?? "")
         }
-        XCTAssertEqual(try projector.openSelfNotes(now: clock.now()).count, 8)
-        // day 2：2 条 → 10 条 open（每日新建 2 < 4）
-        clock.advance(24 * 3600)
-        for _ in 0..<2 {
-            let execution = try await add()
-            XCTAssertEqual(execution.status, .ok, execution.message ?? "")
-        }
-        XCTAssertEqual(try projector.openSelfNotes(now: clock.now()).count, WakeLimits.selfNoteMaxOpen)
-        // day 2 第三条：daily 还没到 4，但 open 满 10 → 拒
+        XCTAssertEqual(try projector.openSelfNotes(now: clock.now()).count, maxOpen)
+        // day 1 再来一条：daily 还没到上限，但 open 已满 → 拒
         let over = try await add()
         XCTAssertEqual(over.status, .error)
         XCTAssertEqual(over.errorKind, .toolInvalidArgs)
         XCTAssertTrue(over.message?.contains("self_note_limit_exceeded") ?? false, over.message ?? "")
-        XCTAssertEqual(try projector.openSelfNotes(now: clock.now()).count, WakeLimits.selfNoteMaxOpen)
+        XCTAssertEqual(try projector.openSelfNotes(now: clock.now()).count, maxOpen)
     }
 
     // MARK: - 工具 close / list
@@ -510,7 +507,7 @@ final class SelfNoteTests: XCTestCase {
             input: "早", channel: "s", history: [], profile: profile, now: now, selfNotes: notes
         )
         let expectedBlock = """
-        【你留着的自记】（只读；要关就 self_note close）
+        【你留着的自记】（只读；要关就 self_note close；你自己的记录，不用向用户提起）
         - sn_0 [say] 念头 0（出处 100）
         - sn_1 [look] 念头 1（出处 101）
         - sn_2 [say] 念头 2（出处 102）

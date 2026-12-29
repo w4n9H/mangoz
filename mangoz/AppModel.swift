@@ -99,24 +99,25 @@ private final class ReasoningCoalescer: @unchecked Sendable {
     }
 }
 
-/// P10.2 叙事层硬性四页签（M 的第二层，不新开窗）：今天 / 承诺 / 用户模型 / 习惯。
-/// 顺序即展示顺序；默认打开「今天」；关系并入用户模型页内第二段。
+/// P10.2 叙事层硬性页签（M 的第二层，不新开窗）：今天 / 承诺 / 用户模型 / 自记。
+/// 顺序即展示顺序；默认打开「今天」；关系并入用户模型页内第二段；习惯（原 P10.2 页签）
+/// 2026-12-29 并入用户模型页内第四段（属于用户的习惯），空出页签给「自记」。
 enum NarrativeTab: String, CaseIterable, Equatable {
     case today
     case commitments
     case userModel = "user_model"
-    case procedures
+    case selfNotes = "self_notes"
 
     var title: String {
         switch self {
         case .today: return "今天"
         case .commitments: return "承诺"
         case .userModel: return "用户模型"
-        case .procedures: return "习惯"
+        case .selfNotes: return "自记"
         }
     }
 
-    /// 按狗粮档隐藏页签（承诺 < W3 隐藏；其余三个常显）。
+    /// 按狗粮档隐藏页签（承诺 < W3 隐藏；其余常显）。
     static func visible(stage: DogfoodProfile) -> [NarrativeTab] {
         let caps = CapabilityProfile(stage: stage)
         return allCases.filter { tab in
@@ -132,12 +133,12 @@ enum NarrativeTab: String, CaseIterable, Equatable {
         visible(stage: stage).first ?? .today
     }
 
-    /// DEBUG 钩子 `MANGOZ_NARRATIVE_TAB` 旧值兼容映射：`people` → `user_model`；
+    /// DEBUG 钩子 `MANGOZ_NARRATIVE_TAB` 旧值兼容映射：`people` / `procedures` → `user_model`；
     /// 已移除的页签（episodes / states / work / scorecard）→ `today`。
     static func fromDebugRaw(_ raw: String) -> NarrativeTab? {
         if let tab = NarrativeTab(rawValue: raw) { return tab }
         switch raw {
-        case "people": return .userModel
+        case "people", "procedures": return .userModel
         case "episodes", "states", "work", "scorecard": return .today
         default: return nil
         }
@@ -272,6 +273,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var narrativeEvents: [LedgerEvent] = []
     /// 承诺墙三组卡（从投影现读）
     @Published private(set) var commitmentBoard = CommitmentBoard()
+    /// P11.4：仍 armed 的自唤醒时间表（`projector.armedWakes()`，按 due_at 升序；设置「自唤醒」块用）
+    @Published private(set) var armedWakes: [ProjectedWake] = []
+    /// P11.4：今日已受理的自唤醒次数（当日 `wake(schedule)` 事件数，含已触发 / 已取消；与 `UsageMeter self_wake` 同口径）
+    @Published private(set) var selfWakeUsedToday = 0
     /// 人际关系（从投影 + 配置现读）
     @Published private(set) var peopleBoard = PeopleBoard()
     /// 情景记忆（`episodes` 表 active 行；用户模型页第三段，P10.2 补丁加回）
@@ -280,8 +285,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var lookbackConfig = LookbackConfig.default
     /// P5.8 用户模型（`facts(about: "self")` active 行）
     @Published private(set) var userModelBoard = UserModelBoard()
-    /// P5.8/P10.2 习惯（原「程序」；`procedures` active 行）
+    /// P5.8/P10.2 习惯（原「程序」；`procedures` active 行；2026-12-29 起在叙事「用户模型」页第 4 段）
     @Published private(set) var proceduresBoard = ProceduresBoard()
+    /// P11：叙事「自记」页读模型（open 自记 + 最近收起；只读）
+    @Published private(set) var selfNotesBoard = SelfNotesBoard()
     /// P5.8 原始档案概览（「今天」顶部：账本卷数 / 最后 seq / 路径）
     @Published private(set) var archiveOverview = ArchiveOverview()
     /// P9.3 今日一页（信任面读模型；纯函数从账本 + 投影算，不调模型）
@@ -1089,6 +1096,7 @@ final class AppModel: ObservableObject {
         var selfWake = 0
         var proactive = 0
         var brief = 0
+        var share = 0
         var ask = 0
         var autoRevision = 0
         var todayPrompt = 0
@@ -1106,13 +1114,13 @@ final class AppModel: ObservableObject {
                         todayCompletion += max(0, tokens.completion)
                     }
                     let kind = payload.kind
+                    // P11.3 口径：brief / share 独立计数，weekly / work 不再占事务开口额度
                     if kind == "proactive" {
                         proactive += 1
                     } else if kind == "brief" {
-                        proactive += 1
                         brief += 1
-                    } else if kind == "weekly" || kind == "work" {
-                        proactive += 1
+                    } else if kind == "share" {
+                        share += 1
                     }
                 } else if event.type == .nightly {
                     let usage = NightlyPayload(json: event.payload).usage
@@ -1135,6 +1143,7 @@ final class AppModel: ObservableObject {
         if selfWake > 0 { await meter.hydrate(kind: "self_wake", used: selfWake) }
         if proactive > 0 { await meter.hydrate(kind: "proactive_speak", used: proactive) }
         if brief > 0 { await meter.hydrate(kind: "morning_brief", used: brief) }
+        if share > 0 { await meter.hydrate(kind: "share", used: share) }
         if ask > 0 { await meter.hydrate(kind: "ask", used: ask) }
         if autoRevision > 0 {
             await meter.hydrate(kind: UsageMeter.autoRevisionKind, used: autoRevision)
@@ -1790,6 +1799,8 @@ final class AppModel: ObservableObject {
         workTasks = (try? session.projector.workState().sortedTasks) ?? []
         routes = ModelRoutes.load(projector: session.projector)
         approvals = (try? session.projector.approvals()) ?? []
+        armedWakes = (try? session.projector.armedWakes()) ?? []
+        selfWakeUsedToday = todaySelfWakeScheduleCount(projector: session.projector)
         if ledgerChanged {
             let onboarding: (needed: Bool, answers: OnboardingAnswers?, dayOne: String?)
             do {
@@ -2205,6 +2216,9 @@ final class AppModel: ObservableObject {
             projector: session.projector, timeZone: .current
         )) ?? UserModelBoard()
         proceduresBoard = (try? ProceduresBoard.build(projector: session.projector)) ?? ProceduresBoard()
+        selfNotesBoard = (try? SelfNotesBoard.build(
+            projector: session.projector, now: now, timeZone: .current
+        )) ?? SelfNotesBoard()
         onboardingAnswers = OnboardingStore.answers(events: events)
         onboardingDayOne = OnboardingStore.dayOne(events: events, timeZone: .current)
         revisionBoard = RevisionBoard.build(
@@ -2421,6 +2435,28 @@ final class AppModel: ObservableObject {
 
     func completeCommitment(_ id: String) {
         performLookback { try await $0.complete(prospectID: id) }
+    }
+
+    /// P11.4：取消设置里的一条自唤醒（写 `wake(cancel, user_cancelled)`，成功后刷新 `armedWakes`）。
+    func cancelArmedWake(id: String) {
+        performLookback { try await $0.cancelArmedWake(id: id) }
+    }
+
+    /// P11.4：自唤醒行 hover 全文用——归属自记的正文（无 / 找不到 → nil）。
+    func selfNoteText(id: String?) -> String? {
+        guard let session, let id, !id.isEmpty else { return nil }
+        return (try? session.projector.selfNote(id: id))?.text
+    }
+
+    /// P11.4：今日已受理的自唤醒次数（当日 `wake(schedule)` 事件数；含已触发 / 已取消）。
+    private func todaySelfWakeScheduleCount(projector: Projector) -> Int {
+        let now = clock?.now() ?? Date()
+        let dayKey = Timestamp.dayString(from: now, timeZone: .current)
+        guard let dayStart = Timestamp.startOfDay(dayKey, timeZone: .current) else { return 0 }
+        let events = (try? projector.events(
+            from: dayStart, to: dayStart.addingTimeInterval(86_400), types: [.wake]
+        )) ?? []
+        return events.filter { WakePayload(json: $0.payload).op == "schedule" }.count
     }
 
     func dropCommitment(_ id: String, note: String? = nil) {

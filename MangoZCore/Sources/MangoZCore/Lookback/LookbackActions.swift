@@ -21,6 +21,8 @@ public enum LookbackActionError: Error, Equatable, CustomStringConvertible {
     case invalidExpireAt(String)
     case dueNotBeforeExpire(dueAt: String, expireAt: String)
     case emptyStatement
+    case wakeNotFound(String)
+    case selfNoteNotFound(String)
 
     public var description: String {
         switch self {
@@ -40,6 +42,10 @@ public enum LookbackActionError: Error, Equatable, CustomStringConvertible {
             return "到期必须早于失效（\(dueAt) / \(expireAt)）"
         case .emptyStatement:
             return "纠正内容不能为空"
+        case .wakeNotFound(let id):
+            return "找不到这条自唤醒（\(id)）"
+        case .selfNoteNotFound(let id):
+            return "找不到这条自记（\(id)）"
         }
     }
 }
@@ -258,6 +264,42 @@ public actor LookbackActions {
         return LookbackActionOutcome(events: events)
     }
 
+    // MARK: - 自唤醒（设置 → 记忆与成长的时间表，P11.4 §7.1）
+
+    /// 取消单条 armed 自唤醒：写 `wake(cancel, reason: "user_cancelled")`（`source: .user`），
+    /// 不动自记 / 承诺；找不到 → 报错零写入；已非 armed → 幂等零写入（`refresh: false`）。
+    public func cancelArmedWake(id: String) async throws -> LookbackActionOutcome {
+        guard let wake = try projector.wakes().first(where: { $0.id == id }) else {
+            throw LookbackActionError.wakeNotFound(id)
+        }
+        guard wake.status == "armed" else {
+            return LookbackActionOutcome(events: [], refresh: false)
+        }
+        let turn = await writer.newTurnID()
+        let event = try await appendWakeCancel(wake, reason: "user_cancelled", turn: turn)
+        return LookbackActionOutcome(events: [event])
+    }
+
+    /// 取消某条自记名下全部 armed 自唤醒（按 `selfNoteID`）：自记不存在 → 报错零写入；
+    /// 没有 armed → 幂等零写入（`refresh: false`）；不关闭自记。
+    public func cancelArmedWakes(selfNoteID: String) async throws -> LookbackActionOutcome {
+        guard try projector.selfNote(id: selfNoteID) != nil else {
+            throw LookbackActionError.selfNoteNotFound(selfNoteID)
+        }
+        let targets = try projector.armedWakes().filter {
+            $0.ownerKind == WakeOwnerKind.selfNote.rawValue && $0.selfNoteID == selfNoteID
+        }
+        guard !targets.isEmpty else {
+            return LookbackActionOutcome(events: [], refresh: false)
+        }
+        let turn = await writer.newTurnID()
+        var events: [LedgerEvent] = []
+        for wake in targets {
+            events.append(try await appendWakeCancel(wake, reason: "user_cancelled", turn: turn))
+        }
+        return LookbackActionOutcome(events: events)
+    }
+
     // MARK: - 偏好
 
     /// 写 `system(config, key:"lookback")`：同值不写；异值一条并折 `meta.lookback`。
@@ -269,6 +311,23 @@ public actor LookbackActions {
 
     private func findProspect(_ id: String) throws -> ProjectedProspect? {
         try projector.prospects().first { $0.id == id }
+    }
+
+    private func appendWakeCancel(
+        _ wake: ProjectedWake, reason: String, turn: String
+    ) async throws -> LedgerEvent {
+        let isSelfNote = wake.ownerKind == WakeOwnerKind.selfNote.rawValue
+        let event = try await writer.append(
+            type: .wake, source: .user, turn: turn,
+            payload: WakePayload(
+                op: "cancel", id: wake.id, prospectiveID: wake.prospectiveID,
+                reason: reason,
+                ownerKind: isSelfNote ? wake.ownerKind : nil,
+                selfNoteID: isSelfNote ? wake.selfNoteID : nil
+            ).json
+        )
+        try projector.apply(event)
+        return event
     }
 
     private func cancelArmedWakes(

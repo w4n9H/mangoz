@@ -203,7 +203,7 @@ enum SelfNoteTools {
     }
 
     /// 当日（本地日历日）`self_note(add)` 已新建条数。
-    private static func createdTodayCount(projector: Projector, now: Date) throws -> Int {
+    static func createdTodayCount(projector: Projector, now: Date) throws -> Int {
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: now)
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? now

@@ -21,9 +21,9 @@ final class ShareGateTests: XCTestCase {
 
     func testShareLimitDerivedFromProactiveLevel() {
         XCTAssertEqual(WakeLimits.shareDailyLimit(forProactiveLimit: 0), 0, "暂停档 → 0")
-        XCTAssertEqual(WakeLimits.shareDailyLimit(forProactiveLimit: 1), 1, "安静档 1")
-        XCTAssertEqual(WakeLimits.shareDailyLimit(forProactiveLimit: 3), 2, "适度档 2")
-        XCTAssertEqual(WakeLimits.shareDailyLimit(forProactiveLimit: 5), 4, "积极档 4")
+        XCTAssertEqual(WakeLimits.shareDailyLimit(forProactiveLimit: 1), 2, "安静档 2")
+        XCTAssertEqual(WakeLimits.shareDailyLimit(forProactiveLimit: 3), 4, "适度档 4")
+        XCTAssertEqual(WakeLimits.shareDailyLimit(forProactiveLimit: 5), 8, "积极档 8")
     }
 
     func testShareBudgetIndependentOfProactive() {
@@ -33,7 +33,7 @@ final class ShareGateTests: XCTestCase {
         XCTAssertEqual(
             WakeGate.canSpeak(now: now, timeZone: tz, budget: shareBudget, isShare: true),
             .pass,
-            "适度档 share 2 次/天，第 2 次仍可开口"
+            "share 快照上限 2：第 2 次仍可开口"
         )
         XCTAssertEqual(
             WakeGate.canSpeak(
@@ -138,8 +138,8 @@ final class ShareGateTests: XCTestCase {
     }
 
     func testBudgetSnapshotShareRemainingAndDefaults() {
-        XCTAssertEqual(WakeBudgetSnapshot.empty.shareLimit, 2, "缺省适度档 share 2")
-        XCTAssertEqual(WakeBudgetSnapshot.empty.shareRemaining, 2)
+        XCTAssertEqual(WakeBudgetSnapshot.empty.shareLimit, 4, "缺省适度档 share 4")
+        XCTAssertEqual(WakeBudgetSnapshot.empty.shareRemaining, 4)
         XCTAssertEqual(
             WakeBudgetSnapshot(shareUsed: 3, shareLimit: 2).shareRemaining, 0, "剩余不为负"
         )
@@ -152,7 +152,7 @@ final class ShareGateTests: XCTestCase {
             urgentReminderUsed: 1, selfWakeUsed: 5
         )
         XCTAssertEqual(legacy.shareUsed, 0)
-        XCTAssertEqual(legacy.shareLimit, 2)
+        XCTAssertEqual(legacy.shareLimit, 4)
         XCTAssertEqual(legacy.proactiveSpeakRemaining, 1)
     }
 }

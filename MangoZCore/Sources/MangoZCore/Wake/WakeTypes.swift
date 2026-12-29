@@ -76,8 +76,8 @@ public enum WakeLimits {
     public static let quietEndMinute = 8 * 60
     /// 刚聊过冷却：1 小时。
     public static let chatCooldown: TimeInterval = 3600
-    /// 自定唤醒 / 天上限（第 6 次起出审批卡）。
-    public static let selfWakeDailyLimit = 5
+    /// 自定唤醒 / 天上限（第 11 次起出审批卡）。
+    public static let selfWakeDailyLimit = 10
     /// 单目标连续自唤醒上限。
     public static let targetMaxFires = 3
     /// 退避倍数：第 1 / 2 / 3 次分别至少 1× / 3× / 6× 基准。
@@ -95,25 +95,25 @@ public enum WakeLimits {
     /// 静默时段紧急到期例外：1 条 / 天。
     public static let urgentReminderDailyLimit = 1
 
-    /// 随口说（share）日额度（P11 §8.2）：按主动档位派生——安静 1 / 适度 2 / 积极 4；
+    /// 随口说（share）日额度（P11 §8.2）：按主动档位派生——安静 2 / 适度 4 / 积极 8；
     /// 暂停（上限 0）→ 0。与事务开口额度互不挤占。
     public static func shareDailyLimit(forProactiveLimit limit: Int) -> Int {
         if limit <= 0 { return 0 }
-        if limit <= 1 { return 1 }
-        if limit <= 3 { return 2 }
-        return 4
+        if limit <= 1 { return 2 }
+        if limit <= 3 { return 4 }
+        return 8
     }
 
     // MARK: P11 自记限额（写死，她不能自己调）
 
     /// 同一自记同时 armed 上限（支持 10 / 11 / 12 三条）。
     public static let selfNoteMaxArmed = 3
-    /// 同一自记 armed 最小间隔：30 分钟。
-    public static let selfNoteArmedMinGap: TimeInterval = 30 * 60
+    /// 同一自记 armed 最小间隔：5 分钟（2026-12-29 由 30 分钟放宽）。
+    public static let selfNoteArmedMinGap: TimeInterval = 5 * 60
     /// 每天新建自记上限。
-    public static let selfNoteDailyCreateLimit = 4
+    public static let selfNoteDailyCreateLimit = 12
     /// 同时 open 的自记上限。
-    public static let selfNoteMaxOpen = 10
+    public static let selfNoteMaxOpen = 20
     /// 自记正文上限（字）。
     public static let selfNoteTextMaxLength = 300
     /// `say` 默认 TTL：24h。
@@ -132,7 +132,7 @@ public struct WakeBudgetSnapshot: Equatable, Sendable {
     public let selfWakeUsed: Int
     /// 每日主动开口上限（P6：由 onboarding 主动档位派生，缺省 3 = P4 常量）。
     public let proactiveLimit: Int
-    /// 当日随口说已用 / 当日额度（P11.3 §8.2：按主动档位派生，缺省适度档 2）。
+    /// 当日随口说已用 / 当日额度（P11.3 §8.2：按主动档位派生，缺省适度档 4）。
     public let shareUsed: Int
     public let shareLimit: Int
 

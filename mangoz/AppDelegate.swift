@@ -104,8 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 手测 / 截图用：`MANGOZ_SHOW_S=1` 弹 S，`MANGOZ_SHOW_M=1` 展开 M。
         let env = ProcessInfo.processInfo.environment
         #if DEBUG
-        // P10.2：`MANGOZ_SHOW_NARRATIVE=1` 启动直开叙事层；`MANGOZ_NARRATIVE_TAB=today|commitments|user_model|procedures` 落某页
-        // 旧值兼容：people → user_model；episodes / states / work / scorecard → today
+        // P10.2：`MANGOZ_SHOW_NARRATIVE=1` 启动直开叙事层；`MANGOZ_NARRATIVE_TAB=today|commitments|user_model|self_notes` 落某页
+        // 旧值兼容：people / procedures → user_model；episodes / states / work / scorecard → today
         if env["MANGOZ_SHOW_NARRATIVE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 guard let self else { return }

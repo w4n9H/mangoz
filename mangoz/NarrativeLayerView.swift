@@ -2,19 +2,21 @@ import SwiftUI
 import AppKit
 import MangoZCore
 
-/// P10.2 叙事层（M 的第二层，不新开窗）：头部「她记得的你」+ 硬性四页签
-/// （今天 / 承诺 / 用户模型 / 习惯）；关系与情景记忆并入用户模型页内三段（关于你 / 你认识的人 / 情景记忆）。
-/// 只读为主：只有承诺操作 / 事实菜单 / 设置开关 / 命令行才让账本多行。
+/// P10.2 叙事层（M 的第二层，不新开窗）：头部「她记得的你」+ 硬性页签
+/// （今天 / 承诺 / 用户模型 / 自记）；关系与情景记忆、习惯（2026-12-29 并入）在用户模型页内分段。
+/// 只读为主：只有承诺操作 / 事实菜单 / 自唤醒取消 / 设置开关 / 命令行才让账本多行。
 enum UserModelSegment: String, CaseIterable, Hashable {
     case aboutYou
     case people
     case episodes
+    case procedures
 
     var title: String {
         switch self {
         case .aboutYou: return "关于你"
         case .people: return "你认识的人"
         case .episodes: return "情景记忆"
+        case .procedures: return "习惯"
         }
     }
 }
@@ -61,7 +63,7 @@ struct NarrativeLayerView: View {
                 case .today: todaySection
                 case .commitments: commitmentsSection
                 case .userModel: userModelSection
-                case .procedures: proceduresSection
+                case .selfNotes: selfNotesSection
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1318,13 +1320,31 @@ struct NarrativeLayerView: View {
         }
     }
 
-    // MARK: - 用户模型（她眼中的你 · 关于你 / 你认识的人 / 情景记忆 三段）
+    // MARK: - 用户模型（她眼中的你 · 关于你 / 你认识的人 / 情景记忆 / 习惯 四段）
 
-    /// 关系段随能力档隐藏；情景记忆属记忆，不随关系隐藏。
+    /// 关系段随能力档隐藏；情景记忆 / 习惯属记忆与用户习惯，不随关系隐藏。
     private var segmentTabs: [UserModelSegment] {
         model.evalCapabilities.friendDrawer
             ? UserModelSegment.allCases
-            : [.aboutYou, .episodes]
+            : [.aboutYou, .episodes, .procedures]
+    }
+
+    private func segmentLabel(_ seg: UserModelSegment) -> String {
+        switch seg {
+        case .aboutYou: return seg.title
+        case .people: return "\(seg.title) · \(model.peopleBoard.people.count)"
+        case .episodes: return "\(seg.title) · \(model.episodesBoard.episodes.count)"
+        case .procedures: return "\(seg.title) · \(model.proceduresBoard.procedures.count)"
+        }
+    }
+
+    private func segmentAccessibilityLabel(_ seg: UserModelSegment) -> String {
+        switch seg {
+        case .aboutYou: return seg.title
+        case .people: return "你认识的人，\(model.peopleBoard.people.count) 人"
+        case .episodes: return "情景记忆，\(model.episodesBoard.episodes.count) 条"
+        case .procedures: return "习惯，\(model.proceduresBoard.procedures.count) 条"
+        }
     }
 
     private var userModelSection: some View {
@@ -1337,20 +1357,13 @@ struct NarrativeLayerView: View {
                 HStack(spacing: 4) {
                     ForEach(segmentTabs, id: \.self) { seg in
                         let selected = userModelSegment == seg
-                        let label: String = {
-                            switch seg {
-                            case .aboutYou: return seg.title
-                            case .people: return "\(seg.title) · \(model.peopleBoard.people.count)"
-                            case .episodes: return "\(seg.title) · \(model.episodesBoard.episodes.count)"
-                            }
-                        }()
                         Button {
                             userModelSegment = seg
                             selectedPersonID = nil
                             expandedEpisodeID = nil
                             correctFactID = nil
                         } label: {
-                            Text(label)
+                            Text(segmentLabel(seg))
                                 .font(ZTheme.sans(11, selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? ZTheme.green : ZTheme.muted)
                                 .padding(.horizontal, 10)
@@ -1361,11 +1374,7 @@ struct NarrativeLayerView: View {
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(seg == .people
-                            ? "你认识的人，\(model.peopleBoard.people.count) 人"
-                            : seg == .episodes
-                                ? "情景记忆，\(model.episodesBoard.episodes.count) 条"
-                                : seg.title)
+                        .accessibilityLabel(segmentAccessibilityLabel(seg))
                     }
                     Spacer(minLength: 0)
                 }
@@ -1383,6 +1392,7 @@ struct NarrativeLayerView: View {
                     case .aboutYou: aboutYouContent
                     case .people: peopleContent
                     case .episodes: episodesContent
+                    case .procedures: proceduresContent
                     }
                 }
                 .padding(.horizontal, 12)
@@ -2084,27 +2094,19 @@ struct NarrativeLayerView: View {
         }
     }
 
-    // MARK: - 习惯（原「程序」）
+    // MARK: - 习惯（原「程序」；2026-12-29 起为「用户模型」页内第 4 段）
 
-    private var proceduresSection: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 9) {
-                sectionHeader(ProceduresBoard.heading, subtitle: ProceduresBoard.subtitle)
-                if model.proceduresBoard.isEmpty {
-                    emptyState(ProceduresBoard.emptyNotice)
-                } else {
-                    ForEach(model.proceduresBoard.procedures, id: \.id) { card in
-                        procedureCard(card)
-                    }
-                }
-                sectionFooter(ProceduresBoard.footer)
+    @ViewBuilder
+    private var proceduresContent: some View {
+        sectionHeader(ProceduresBoard.heading, subtitle: ProceduresBoard.subtitle)
+        if model.proceduresBoard.isEmpty {
+            emptyState(ProceduresBoard.emptyNotice)
+        } else {
+            ForEach(model.proceduresBoard.procedures, id: \.id) { card in
+                procedureCard(card)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .scrollContentBackground(.hidden)
-        .background(ZTheme.paper)
+        sectionFooter(ProceduresBoard.footer)
     }
 
     private func procedureCard(_ card: ProcedureCard) -> some View {
@@ -2146,6 +2148,171 @@ struct NarrativeLayerView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(ZTheme.line, lineWidth: 1)
         )
+    }
+
+    // MARK: - 自记（P11：她的自记 + 自唤醒；只读，自唤醒可取消）
+
+    private var selfNotesSection: some View {
+        let board = model.selfNotesBoard
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(SelfNotesBoard.heading, subtitle: SelfNotesBoard.subtitle)
+                if board.isEmpty {
+                    emptyState(SelfNotesBoard.emptyNotice)
+                } else {
+                    if board.open.isEmpty {
+                        emptyState(SelfNotesBoard.openEmpty)
+                    } else {
+                        groupHeader("\(SelfNotesBoard.openHeading) \(board.open.count)")
+                        ForEach(board.open, id: \.id) { card in
+                            selfNoteCard(card)
+                        }
+                    }
+                }
+
+                selfWakeSection
+
+                if !board.closed.isEmpty {
+                    groupHeader("\(SelfNotesBoard.closedHeading) \(board.closed.count)")
+                    ForEach(board.closed, id: \.id) { card in
+                        selfNoteCard(card)
+                    }
+                }
+                sectionFooter(SelfNotesBoard.footer)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollContentBackground(.hidden)
+        .background(ZTheme.paper)
+    }
+
+    private func selfNoteCard(_ card: SelfNoteCard) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                tag(card.kindLabel, color: card.isOpen ? ZTheme.green : ZTheme.ink2)
+                if let status = card.statusLabel {
+                    tag(status, color: ZTheme.muted)
+                }
+                Spacer(minLength: 4)
+                if let created = card.createdLabel, !created.isEmpty {
+                    Text(created)
+                        .font(ZTheme.mono(8.5))
+                        .foregroundStyle(ZTheme.muted)
+                }
+            }
+            Text(card.text)
+                .font(ZTheme.sans(11))
+                .foregroundStyle(ZTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if card.expireLabel != nil || card.sourceLabel != nil {
+                HStack(spacing: 8) {
+                    if let expire = card.expireLabel {
+                        Text(expire)
+                            .font(ZTheme.mono(8.5))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                    if let source = card.sourceLabel {
+                        Text(source)
+                            .font(ZTheme.mono(8.5))
+                            .foregroundStyle(ZTheme.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+    }
+
+    private var selfWakeSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            sectionHeader(
+                "自唤醒",
+                subtitle: "今日已受理 \(model.selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit) · 她自己定的醒来时间"
+            )
+            if model.armedWakes.isEmpty {
+                emptyState("还没有约下的自唤醒")
+            } else {
+                ForEach(model.armedWakes, id: \.id) { wake in
+                    selfWakeRow(wake)
+                }
+            }
+            sectionFooter("取消不影响自记；设置 → 记忆与成长里也能取消。")
+        }
+        .padding(.top, 2)
+    }
+
+    private func selfWakeRow(_ wake: ProjectedWake) -> some View {
+        let isSelfNote = wake.ownerKind == WakeOwnerKind.selfNote.rawValue
+        let because = wake.because.trimmingCharacters(in: .whitespacesAndNewlines)
+        let short = because.count > 18 ? String(because.prefix(18)) + "…" : because
+        var helpParts = [because.isEmpty ? "没写理由" : because]
+        let check = wake.check.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !check.isEmpty { helpParts.append("检查：\(check)") }
+        if let text = model.selfNoteText(id: wake.selfNoteID), !text.isEmpty {
+            helpParts.append("自记：\(text)")
+        }
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(Self.selfWakeTimeLabel(wake.dueAt))
+                    .font(ZTheme.mono(10, .semibold))
+                    .foregroundStyle(ZTheme.ink)
+                    .fixedSize()
+                tag(isSelfNote ? "自记" : "承诺", color: isSelfNote ? ZTheme.green : ZTheme.ink2)
+                Spacer(minLength: 4)
+                Button {
+                    model.cancelArmedWake(id: wake.id)
+                } label: {
+                    ghostButton("取消", color: ZTheme.ink2)
+                }
+                .buttonStyle(.plain)
+                .help(isSelfNote ? "取消这条自唤醒（不影响自记）" : "取消这条自唤醒")
+                .accessibilityLabel("取消自唤醒")
+            }
+            Text(short.isEmpty ? "没写理由" : short)
+                .font(ZTheme.sans(10.5))
+                .foregroundStyle(ZTheme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ZTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(ZTheme.line, lineWidth: 1)
+        )
+        .help(helpParts.joined(separator: "\n"))
+    }
+
+    /// 自唤醒时间（今日 `HH:mm`；明日 `明天 HH:mm`；更远 `MM-dd HH:mm`）。
+    private static func selfWakeTimeLabel(_ iso: String, now: Date = Date()) -> String {
+        guard let date = Timestamp.parse(iso) else { return iso }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "HH:mm"
+        let clock = formatter.string(from: date)
+        if calendar.isDate(date, inSameDayAs: now) { return clock }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+           calendar.isDate(date, inSameDayAs: tomorrow) {
+            return "明天 \(clock)"
+        }
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
     }
 
 }

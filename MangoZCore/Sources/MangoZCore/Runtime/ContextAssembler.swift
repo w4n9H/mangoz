@@ -280,7 +280,7 @@ public struct ContextAssembler: Sendable {
         return ([cardsHeader] + lines).joined(separator: "\n")
     }
 
-    public static let selfNotesHeader = "【你留着的自记】（只读；要关就 self_note close）"
+    public static let selfNotesHeader = "【你留着的自记】（只读；要关就 self_note close；你自己的记录，不用向用户提起）"
 
     /// open 自记摘要（P11 §4.5）：最多 5 条（按过期时间近的优先，传进来应已排好序）；0 条返回空串。
     public static func selfNotesBlock(_ notes: [ProjectedSelfNote]) -> String {

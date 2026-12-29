@@ -64,6 +64,32 @@ final class LookbackActionsTests: XCTestCase {
         )
     }
 
+    private func selfNoteAdd(
+        _ seq: Int64, id: String, text: String = "想问他中午吃啥", kind: String = "say"
+    ) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: day(9, 30), type: .selfNote, source: .assistant,
+            payload: SelfNotePayload(
+                op: "add", id: id, kind: kind, text: text,
+                sourceSeqs: [1], expireAt: day(23, 0)
+            ).json
+        )
+    }
+
+    private func selfWake(
+        _ seq: Int64, id: String, selfNoteID: String, dueAt: String,
+        because: String = "想问他中午吃啥"
+    ) -> LedgerEvent {
+        LedgerEvent(
+            seq: seq, ts: day(10, 0), type: .wake, source: .assistant,
+            payload: WakePayload(
+                op: "schedule", id: id, prospectiveID: "", source: "self_scheduled",
+                because: because, check: "看上下文", dueAt: dueAt,
+                ownerKind: WakeOwnerKind.selfNote.rawValue, selfNoteID: selfNoteID
+            ).json
+        )
+    }
+
     private func person(_ seq: Int64, name: String) -> LedgerEvent {
         LedgerEvent(
             seq: seq, ts: day(10, 0), type: .growth, source: .nightly,
@@ -667,6 +693,103 @@ final class LookbackActionsTests: XCTestCase {
         XCTAssertEqual(p.dueAt, day(14, 0), "只改 open 行")
         XCTAssertEqual(p.updatedSeq, 2, "已关闭行不被 reschedule 改")
         XCTAssertEqual(try projector.prospects().count, 1, "不出孤儿")
+    }
+
+    // MARK: - P11.4 自唤醒取消（按 wakeID / selfNoteID）
+
+    func testCancelArmedWakeByIDWritesUserCancelAndKeepsNoteOpen() async throws {
+        let stack = try makeStack(seed: [
+            selfNoteAdd(1, id: "sn_1"),
+            selfWake(2, id: "wk_a", selfNoteID: "sn_1", dueAt: day(11, 0)),
+            selfWake(3, id: "wk_b", selfNoteID: "sn_1", dueAt: day(12, 0)),
+            prospect(4, op: "add", id: "p_1", title: "交房租", dueAt: day(14, 0)),
+            wake(5, op: "schedule", id: "wk_p", prospectiveID: "p_1", dueAt: day(13, 0)),
+        ])
+        let outcome = try await stack.actions.cancelArmedWake(id: "wk_a")
+        XCTAssertTrue(outcome.refresh)
+        XCTAssertEqual(outcome.events.map(\.type), [.wake])
+        let cancel = outcome.events[0]
+        let payload = WakePayload(json: cancel.payload)
+        XCTAssertEqual(payload.op, "cancel")
+        XCTAssertEqual(payload.id, "wk_a")
+        XCTAssertEqual(payload.reason, "user_cancelled")
+        XCTAssertEqual(payload.ownerKind, WakeOwnerKind.selfNote.rawValue)
+        XCTAssertEqual(payload.selfNoteID, "sn_1")
+        XCTAssertEqual(cancel.source, .user)
+        XCTAssertNotNil(cancel.turn)
+
+        XCTAssertEqual(try stack.projector.wakes().first { $0.id == "wk_a" }?.status, "cancelled")
+        XCTAssertEqual(try stack.projector.wakes().first { $0.id == "wk_b" }?.status, "armed")
+        XCTAssertEqual(try stack.projector.wakes().first { $0.id == "wk_p" }?.status, "armed")
+        XCTAssertEqual(try stack.projector.selfNote(id: "sn_1")?.status, "open", "取消自唤醒不关自记")
+        XCTAssertEqual(try ledgerEventCount(stack.log), 6)
+
+        // 已取消 → 幂等零写入
+        let before = await stack.writer.nextSequence
+        let again = try await stack.actions.cancelArmedWake(id: "wk_a")
+        XCTAssertTrue(again.events.isEmpty)
+        XCTAssertFalse(again.refresh)
+        let after = await stack.writer.nextSequence
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(try ledgerEventCount(stack.log), 6)
+    }
+
+    func testCancelArmedWakesBySelfNoteCancelsOnlyThatNoteAndKeepsProspect() async throws {
+        let stack = try makeStack(seed: [
+            selfNoteAdd(1, id: "sn_1"),
+            selfNoteAdd(2, id: "sn_2", text: "想说昨天那个事"),
+            selfWake(3, id: "wk_a", selfNoteID: "sn_1", dueAt: day(11, 0)),
+            selfWake(4, id: "wk_b", selfNoteID: "sn_1", dueAt: day(12, 0)),
+            selfWake(5, id: "wk_c", selfNoteID: "sn_2", dueAt: day(13, 0)),
+            prospect(6, op: "add", id: "p_1", title: "交房租", dueAt: day(14, 0)),
+            wake(7, op: "schedule", id: "wk_p", prospectiveID: "p_1", dueAt: day(13, 30)),
+        ])
+        let outcome = try await stack.actions.cancelArmedWakes(selfNoteID: "sn_1")
+        XCTAssertTrue(outcome.refresh)
+        XCTAssertEqual(outcome.events.count, 2)
+        XCTAssertEqual(outcome.events.compactMap { WakePayload(json: $0.payload).id }, ["wk_a", "wk_b"])
+        for event in outcome.events {
+            let payload = WakePayload(json: event.payload)
+            XCTAssertEqual(payload.op, "cancel")
+            XCTAssertEqual(payload.reason, "user_cancelled")
+            XCTAssertEqual(payload.ownerKind, WakeOwnerKind.selfNote.rawValue)
+            XCTAssertEqual(payload.selfNoteID, "sn_1")
+            XCTAssertEqual(event.source, .user)
+        }
+        XCTAssertEqual(outcome.events[0].turn, outcome.events[1].turn, "一次操作同一 turn")
+
+        XCTAssertEqual(try stack.projector.wakes().first { $0.id == "wk_a" }?.status, "cancelled")
+        XCTAssertEqual(try stack.projector.wakes().first { $0.id == "wk_b" }?.status, "cancelled")
+        XCTAssertEqual(try stack.projector.wakes().first { $0.id == "wk_c" }?.status, "armed")
+        XCTAssertEqual(try stack.projector.wakes().first { $0.id == "wk_p" }?.status, "armed")
+        XCTAssertEqual(try stack.projector.selfNote(id: "sn_1")?.status, "open")
+
+        // 没有 armed 了 → 幂等零写入
+        let again = try await stack.actions.cancelArmedWakes(selfNoteID: "sn_1")
+        XCTAssertTrue(again.events.isEmpty)
+        XCTAssertFalse(again.refresh)
+    }
+
+    func testCancelArmedWakeRejectsMissingWithoutWriting() async throws {
+        let stack = try makeStack(seed: [selfNoteAdd(1, id: "sn_1")])
+        let beforeCount = try ledgerEventCount(stack.log)
+        let beforeSeq = await stack.writer.nextSequence
+
+        do {
+            _ = try await stack.actions.cancelArmedWake(id: "wk_missing")
+            XCTFail("缺自唤醒应报错")
+        } catch {
+            XCTAssertEqual(error as? LookbackActionError, .wakeNotFound("wk_missing"))
+        }
+        do {
+            _ = try await stack.actions.cancelArmedWakes(selfNoteID: "sn_missing")
+            XCTFail("缺自记应报错")
+        } catch {
+            XCTAssertEqual(error as? LookbackActionError, .selfNoteNotFound("sn_missing"))
+        }
+        let afterSeq = await stack.writer.nextSequence
+        XCTAssertEqual(afterSeq, beforeSeq, "失败不写半条")
+        XCTAssertEqual(try ledgerEventCount(stack.log), beforeCount)
     }
 
     private func normalized(_ dump: [String: [[SQLValue]]]) -> [String: [[SQLValue]]] {

@@ -740,7 +740,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return ToolOutcome(status: status, errorKind: kind, message: message)
         case .pendingApproval(let preview):
             if allowsElevatedAccess() {
-                // 完全访问 / 有效期内时间盒：每日 5 次预算溢出不弹卡，按已批准路径直接受理（计入溢出；预算不放开）
+                // 完全访问 / 有效期内时间盒：自唤醒日预算溢出不弹卡，按已批准路径直接受理（计入溢出；预算不放开）
                 let bypass = await wakeScheduler.scheduleWake(
                     arguments: args, callID: callID, callSeq: callSeq, turn: turn,
                     approved: true, approvalID: nil, approvalSeq: nil

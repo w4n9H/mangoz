@@ -2,7 +2,7 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// P4.4：`wake_schedule` 工具点亮（预算 / 单目标 3 / 退避 / expire / 第 6 次审批卡 / 批准幂等）。
+/// P4.4：`wake_schedule` 工具点亮（预算 / 单目标 3 / 退避 / expire / 超限审批卡 / 批准幂等）。
 final class WakeToolTests: XCTestCase {
     private let tz = TimeZone(secondsFromGMT: 8 * 3600)!
     private var root: URL!
@@ -213,8 +213,11 @@ final class WakeToolTests: XCTestCase {
         let conventions = ToolRegistry.conventions(webEnabled: true)
         XCTAssertTrue(conventions.contains("wake_schedule"))
         XCTAssertTrue(conventions.contains("wake_manage"))
-        XCTAssertTrue(conventions.contains("5 次/天"))
+        XCTAssertTrue(conventions.contains("10 次/天"))
         XCTAssertTrue(conventions.contains("1×→3×→6×"))
+        XCTAssertTrue(conventions.contains("随口说（share）"))
+        XCTAssertTrue(conventions.contains("安静 2 / 适度 4 / 积极 8"))
+        XCTAssertTrue(conventions.contains("【今日额度】"))
     }
 
     // MARK: - 用户回合 title 新建前瞻
@@ -557,35 +560,36 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(try receipt(next)["due_at"]?.stringValue, "2026-12-22T14:30:00.000+08:00")
     }
 
-    // MARK: - 每日 5 次 + 第 6 次审批卡 + 批准 / 拒绝 / 过期
+    // MARK: - 每日上限 + 超限审批卡 + 批准 / 拒绝 / 过期
 
     func testSixthScheduleUsesApprovalCardAndApprovedCreatesOnce() async throws {
         _ = try await appendUser("把这几件都盯着")
-        for index in 1...5 {
+        let limit = WakeLimits.selfWakeDailyLimit
+        for index in 1...limit {
             try await appendOpenProspect(id: "p_\(index)")
             let result = try await execute(args(prospectiveID: "p_\(index)"), callID: "f\(index)")
             XCTAssertEqual(result.status, .ok, "第 \(index) 次应受理：\(result.message ?? "")")
         }
-        let usedAfterFive = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterFive, 5)
-        XCTAssertEqual(try payloads(op: "schedule").count, 5)
+        let usedAfterLimit = await meter.used("self_wake")
+        XCTAssertEqual(usedAfterLimit, limit)
+        XCTAssertEqual(try payloads(op: "schedule").count, limit)
 
-        // 第 6 次：不直接受理，出审批卡
+        // 第 \(limit + 1) 次：不直接受理，出审批卡
         let args6 = args(title: "第六件事", because: "第六次", check: "看第六件")
         let sixth = try await execute(args6, callID: "f6")
         XCTAssertEqual(sixth.status, .pendingApproval)
         let approvalID = try XCTUnwrap(sixth.approvalID)
         XCTAssertTrue(approvalID.hasPrefix("appr_"))
-        XCTAssertEqual(try payloads(op: "schedule").count, 5, "出卡时不建 schedule")
+        XCTAssertEqual(try payloads(op: "schedule").count, limit, "出卡时不建 schedule")
         let usedAfterPending = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterPending, 5, "出卡不扣预算")
+        XCTAssertEqual(usedAfterPending, limit, "出卡不扣预算")
 
-        // 卡上的 preview：第 6 次确认卡
+        // 卡上的 preview：超限确认卡
         let approvalPayloads = try events().filter { $0.type == .approval }.map { ApprovalPayload(json: $0.payload) }
         let card = try XCTUnwrap(approvalPayloads.first { $0.id == approvalID })
         XCTAssertEqual(card.tool, "wake_schedule")
         XCTAssertEqual(card.status, .requested)
-        XCTAssertEqual(card.preview.title, "第 6 次自定唤醒")
+        XCTAssertEqual(card.preview.title, "第 \(limit + 1) 次自定唤醒")
         XCTAssertEqual(card.preview.lines.count, 3)
         XCTAssertTrue(card.preview.lines.contains { $0.contains("第六件事") || $0.contains("看第六件") || $0.contains("14:30") })
         let toolResult = try XCTUnwrap(try events().last { $0.type == .toolResult })
@@ -593,7 +597,7 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(resultPayload.status, .pendingApproval)
         XCTAssertEqual(resultPayload.approval, approvalID)
         let prospectsBeforeApproval = try projector.box.scalar("SELECT COUNT(*) FROM prospects;").intValue ?? 0
-        XCTAssertEqual(prospectsBeforeApproval, 5, "出卡不新建前瞻")
+        XCTAssertEqual(prospectsBeforeApproval, Int64(limit), "出卡不新建前瞻")
 
         // 批准 → 建一次（成对写 prospect(add) + wake(schedule, approved_overflow)）
         let approved = try await approvals.approve(approvalID)
@@ -607,12 +611,12 @@ final class WakeToolTests: XCTestCase {
         )
         XCTAssertEqual(approvedExecution.status, .ok, "\(approvedExecution.message ?? "")")
         let schedulesAfter = try payloads(op: "schedule")
-        XCTAssertEqual(schedulesAfter.count, 6)
+        XCTAssertEqual(schedulesAfter.count, limit + 1)
         let approvedWake = try XCTUnwrap(schedulesAfter.last)
         XCTAssertEqual(approvedWake.approvedOverflow, true)
         XCTAssertEqual(approvedWake.because, "第六次")
         let usedAfterApproval = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterApproval, 6, "批准后计入溢出")
+        XCTAssertEqual(usedAfterApproval, limit + 1, "批准后计入溢出")
         let prospectRow = try XCTUnwrap(projector.box.rows(
             "SELECT id, source_seq FROM prospects WHERE title = ?;", [.text("第六件事")]
         ).first)
@@ -631,21 +635,21 @@ final class WakeToolTests: XCTestCase {
             arguments: args6, turn: "t_0003", approvalSeq: approvalSeq
         )
         XCTAssertEqual(repeatExecution.status, .ok)
-        XCTAssertEqual(try payloads(op: "schedule").count, 6, "同一 approval 不重复建")
+        XCTAssertEqual(try payloads(op: "schedule").count, limit + 1, "同一 approval 不重复建")
         let prospectCount = try projector.box.scalar(
             "SELECT COUNT(*) FROM prospects WHERE title = '第六件事';"
         ).intValue
         XCTAssertEqual(prospectCount, 1)
         let usedAfterRepeat = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterRepeat, 6)
+        XCTAssertEqual(usedAfterRepeat, limit + 1)
 
-        // 第 7 次：仍出卡（仅这一次放宽，不永久放行）；拒绝 → 不建
+        // 下一次仍出卡（仅这一次放宽，不永久放行）；拒绝 → 不建
         let args7 = args(title: "第七件事", because: "第七次", check: "看第七件")
         let seventh = try await execute(args7, callID: "f7")
         XCTAssertEqual(seventh.status, .pendingApproval)
         let seventhID = try XCTUnwrap(seventh.approvalID)
         _ = try await approvals.reject(seventhID)
-        XCTAssertEqual(try payloads(op: "schedule").count, 6, "拒绝不建 schedule")
+        XCTAssertEqual(try payloads(op: "schedule").count, limit + 1, "拒绝不建 schedule")
         let prospectCountAfterReject = try projector.box.scalar(
             "SELECT COUNT(*) FROM prospects WHERE title = '第七件事';"
         ).intValue
@@ -658,7 +662,7 @@ final class WakeToolTests: XCTestCase {
         let eighthID = try XCTUnwrap(eighth.approvalID)
         let expired = try await approvals.expire(eighthID)
         XCTAssertEqual(expired?.status, ApprovalStatus.expired.rawValue)
-        XCTAssertEqual(try payloads(op: "schedule").count, 6, "过期不建 schedule")
+        XCTAssertEqual(try payloads(op: "schedule").count, limit + 1, "过期不建 schedule")
     }
 
     // MARK: - P11.2 自记归属：wake_schedule(self_note_id)
@@ -701,11 +705,11 @@ final class WakeToolTests: XCTestCase {
         XCTAssertNil(firstReceipt["prospective_id"]?.stringValue)
         XCTAssertEqual(firstReceipt["due_at"]?.stringValue, "2026-12-21T15:00:00.000+08:00")
 
-        // 最小间隔 30 分钟
-        let tooClose = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:20"), callID: "s6")
+        // 最小间隔 5 分钟
+        let tooClose = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:04"), callID: "s6")
         XCTAssertEqual(tooClose.status, .error)
         XCTAssertTrue(tooClose.message?.contains("self_note_gap_too_small") ?? false)
-        let okGap = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:30"), callID: "s7")
+        let okGap = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:05"), callID: "s7")
         XCTAssertEqual(okGap.status, .ok, okGap.message ?? "")
 
         let payload = try XCTUnwrap(try payloads(op: "schedule").last)

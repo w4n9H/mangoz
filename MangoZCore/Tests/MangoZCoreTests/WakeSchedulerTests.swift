@@ -934,7 +934,7 @@ final class WakeSchedulerTests: XCTestCase {
         )
     }
 
-    // MARK: - 醒来回合第 6 次 wake_schedule：出审批卡即停，不写半条
+    // MARK: - 醒来回合超限 wake_schedule：出审批卡即停，不写半条
 
     func testWakeTurnSixthScheduleStopsAtApprovalCard() async throws {
         await wire()
@@ -942,16 +942,16 @@ final class WakeSchedulerTests: XCTestCase {
         let user = try await appendUser("把这几件都盯着")
         clock.set(fixedNow)
         let due = "2026-12-21T16:00:00.000+08:00"
-        for index in 1...4 {
+        for index in 1...(WakeLimits.selfWakeDailyLimit - 1) {
             try await appendProspect(id: "p_other\(index)", dueAt: due, originSeq: user.seq)
             _ = try await scheduleWake("p_other\(index)", after: "2h", callSeq: Int64(index))
         }
         try await appendProspect(
             id: "p_sixth", dueAt: "2026-12-21T14:30:00.000+08:00", originSeq: user.seq
         )
-        _ = try await scheduleWake("p_sixth", after: "30m", callSeq: 5)
+        _ = try await scheduleWake("p_sixth", after: "30m", callSeq: Int64(WakeLimits.selfWakeDailyLimit))
         let usedBefore = await meter.used("self_wake")
-        XCTAssertEqual(usedBefore, 5)
+        XCTAssertEqual(usedBefore, WakeLimits.selfWakeDailyLimit)
 
         model.setHandler { _, _ in
             ModelResponse(
@@ -973,7 +973,7 @@ final class WakeSchedulerTests: XCTestCase {
         let approval = ApprovalPayload(json: approvalEvent.payload)
         XCTAssertEqual(approval.tool, "wake_schedule")
         XCTAssertEqual(approval.status, .requested)
-        XCTAssertEqual(approval.preview.title, "第 6 次自定唤醒")
+        XCTAssertEqual(approval.preview.title, "第 \(WakeLimits.selfWakeDailyLimit + 1) 次自定唤醒")
         XCTAssertTrue(try assistantEvents().isEmpty, "出卡即停，不写半条回复")
         XCTAssertEqual(model.requests.count, 1)
         let myWake = try XCTUnwrap(try wakes().first { $0.prospectiveID == "p_sixth" })
@@ -984,7 +984,7 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(tick.why, "approval_pending")
         XCTAssertEqual(try prospectStatus("p_sixth"), "open")
         let usedAfter = await meter.used("self_wake")
-        XCTAssertEqual(usedAfter, 5, "出卡不扣预算")
+        XCTAssertEqual(usedAfter, WakeLimits.selfWakeDailyLimit, "出卡不扣预算")
     }
 
     // MARK: - P4.6 辅助：判定器 / 夜间整理
@@ -1955,7 +1955,8 @@ final class WakeSchedulerTests: XCTestCase {
         let firstDynamic = try XCTUnwrap(model.requests.first?.messages.last?.content)
         XCTAssertTrue(firstDynamic.contains("【你为什么醒】self_scheduled · 自记 \(noteID) [say] · 账本 seq "))
         XCTAssertTrue(firstDynamic.contains("【来自你的自记】想问他昨晚说的方案后来咋样了（由头 seq \(user.seq)）"))
-        XCTAssertTrue(firstDynamic.contains("【接下来已约的自唤醒】（今日已受理 3 / 5 · 用 wake_manage 可改/可取消）"))
+        XCTAssertTrue(firstDynamic.contains("【今日额度】自唤醒 3 / 10 · 随口说 0 / 4 · 自记新记 1 / 12"))
+        XCTAssertTrue(firstDynamic.contains("【接下来已约的自唤醒】（用 wake_manage 可改/可取消）"))
         XCTAssertTrue(firstDynamic.contains(
             "- \(w2)  11:00 自记 \(noteID)「想问他昨晚说的方案后来咋样了」· 因为想问他昨晚说的方案"
         ), firstDynamic)
@@ -2090,54 +2091,55 @@ final class WakeSchedulerTests: XCTestCase {
         await wire()
         clock.set(date(2026, 12, 21, 9, 0))
         let user = try await appendUser("昨晚聊的那个方案挺好")
-        for (index, id) in ["sn_a", "sn_b", "sn_c"].enumerated() {
+        let shareLimit = WakeLimits.shareDailyLimit(forProactiveLimit: 3)
+        XCTAssertEqual(shareLimit, 4, "缺省适度档 share 4 次/天")
+        let ids = ["sn_a", "sn_b", "sn_c", "sn_d", "sn_e"]
+        let times = ["10:00", "10:30", "11:00", "11:30", "12:00"]
+        for (index, id) in ids.enumerated() {
             try await appendSelfNote(
                 id: id, text: "想跟他说第 \(index + 1) 件小事", sourceSeqs: [user.seq],
                 expireAt: "2026-12-21T20:00:00.000+08:00"
             )
+            _ = try await scheduleSelfNoteWake(id, at: times[index], callSeq: Int64(index + 1))
         }
-        _ = try await scheduleSelfNoteWake("sn_a", at: "10:00", callSeq: 1)
-        _ = try await scheduleSelfNoteWake("sn_b", at: "11:00", callSeq: 2)
-        _ = try await scheduleSelfNoteWake("sn_c", at: "12:00", callSeq: 3)
         model.setHandler { _, _ in
             ModelResponse(text: "随口一句：昨晚那个方案挺好。", usage: TokenUsage(prompt: 10, completion: 5))
         }
 
-        // 第 1 条 share：kind = share，evidence 含自记由头，计 share 不计事务开口
-        clock.set(date(2026, 12, 21, 10, 0))
-        await scheduler.tick()
-        var assistants = try assistantEvents()
-        XCTAssertEqual(assistants.count, 1)
-        let first = AssistantMessagePayload(json: assistants[0].payload)
-        XCTAssertEqual(first.kind, "share")
-        XCTAssertTrue(
-            first.grounding["evidence_seqs"]?.arrayValue?.contains(.int(user.seq)) ?? false,
-            "share 的 evidence 来自自记 source_seqs"
-        )
-        let shareAfterFirst = await meter.used("share")
-        let proactiveAfterFirst = await meter.used("proactive_speak")
-        XCTAssertEqual(shareAfterFirst, 1)
-        XCTAssertEqual(proactiveAfterFirst, 0, "share 不占事务开口计数")
-        XCTAssertEqual(try projector.selfNote(id: "sn_a")?.status, "closed")
+        // 前 shareLimit 条 share：kind = share，evidence 含自记由头，计 share 不计事务开口
+        for index in 0..<shareLimit {
+            let parts = times[index].split(separator: ":").map { Int($0)! }
+            clock.set(date(2026, 12, 21, parts[0], parts[1]))
+            await scheduler.tick()
+            let assistants = try assistantEvents()
+            XCTAssertEqual(assistants.count, index + 1)
+            let payload = AssistantMessagePayload(json: assistants[index].payload)
+            XCTAssertEqual(payload.kind, "share")
+            if index == 0 {
+                XCTAssertTrue(
+                    payload.grounding["evidence_seqs"]?.arrayValue?.contains(.int(user.seq)) ?? false,
+                    "share 的 evidence 来自自记 source_seqs"
+                )
+                XCTAssertEqual(try projector.selfNote(id: "sn_a")?.status, "closed")
+            }
+            let shareUsed = await meter.used("share")
+            XCTAssertEqual(shareUsed, index + 1)
+            if index == 1, let dyn = model.requests.last?.messages.last?.content {
+                XCTAssertTrue(dyn.contains("【今日额度】自唤醒 5 / 10 · 随口说 1 / 4 · 自记新记 5 / 12"), dyn)
+            }
+            let proactiveUsed = await meter.used("proactive_speak")
+            XCTAssertEqual(proactiveUsed, 0, "share 不占事务开口计数")
+        }
 
-        // 第 2 条 share：适度档 share 2 次/天，第 2 条仍可开口
-        clock.set(date(2026, 12, 21, 11, 0))
-        await scheduler.tick()
-        assistants = try assistantEvents()
-        XCTAssertEqual(assistants.count, 2)
-        XCTAssertEqual(AssistantMessagePayload(json: assistants[1].payload).kind, "share")
-        let shareAfterSecond = await meter.used("share")
-        XCTAssertEqual(shareAfterSecond, 2)
-
-        // 第 3 条：share 额度用完 → 门 2 延后（不写消息、自记保持 open）
+        // 第 shareLimit + 1 条：share 额度用完 → 门 2 延后（不写消息、自记保持 open）
         clock.set(date(2026, 12, 21, 12, 0))
         await scheduler.tick()
-        XCTAssertEqual(try assistantEvents().count, 2, "share 超限被门 2 延后")
+        XCTAssertEqual(try assistantEvents().count, shareLimit, "share 超限被门 2 延后")
         let deferred = try XCTUnwrap(scheduler.ticks.read().last {
             $0.kind == .selfScheduled && $0.wakeID != nil && $0.decision == .deferred
         })
         XCTAssertEqual(deferred.why, "gate.budget")
-        XCTAssertEqual(try projector.selfNote(id: "sn_c")?.status, "open")
+        XCTAssertEqual(try projector.selfNote(id: "sn_e")?.status, "open")
 
         // share 用完不挡事务开口：13:00 到期承诺照常 proactive
         try await appendProspect(
@@ -2148,8 +2150,8 @@ final class WakeSchedulerTests: XCTestCase {
         )
         clock.set(date(2026, 12, 21, 13, 0))
         await scheduler.tick()
-        assistants = try assistantEvents()
-        XCTAssertEqual(assistants.count, 3, "share 满不挡事务开口")
+        let assistants = try assistantEvents()
+        XCTAssertEqual(assistants.count, shareLimit + 1, "share 满不挡事务开口")
         XCTAssertEqual(
             assistants.filter { AssistantMessagePayload(json: $0.payload).kind == "proactive" }.count, 1
         )

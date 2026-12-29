@@ -228,7 +228,7 @@ final class WakeGateTests: XCTestCase {
     func testBudgetSnapshotRemainingAndReasons() {
         let budget = WakeBudgetSnapshot(
             proactiveSpeakUsed: 2, morningBriefUsed: 1,
-            urgentReminderUsed: 1, selfWakeUsed: 5
+            urgentReminderUsed: 1, selfWakeUsed: WakeLimits.selfWakeDailyLimit
         )
         XCTAssertEqual(budget.proactiveSpeakRemaining, 1)
         XCTAssertEqual(budget.morningBriefRemaining, 0)

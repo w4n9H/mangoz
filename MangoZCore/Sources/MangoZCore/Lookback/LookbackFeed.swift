@@ -541,6 +541,8 @@ public enum LookbackFeed {
                 return "\(pronoun)主动开口 · \(text)"
             case "brief":
                 return "清晨简报 · \(text)"
+            case "share":
+                return "随口说 · \(text)"
             default:
                 return "\(pronoun) · \(text)"
             }
@@ -567,22 +569,23 @@ public enum LookbackFeed {
             }
         case .wake:
             let payload = WakePayload(json: event.payload)
+            let noun = payload.ownerKind == WakeOwnerKind.selfNote.rawValue ? "自唤醒" : "自定唤醒"
             switch payload.op {
             case "schedule":
                 let because = summarized(payload.because ?? "")
-                return because.isEmpty ? "约了自定唤醒" : "约了自定唤醒 · \(because)"
+                return because.isEmpty ? "约了\(noun)" : "约了\(noun) · \(because)"
             case "fire":
-                return "自定唤醒触发"
+                return "\(noun)触发"
             case "result", "done":
                 let result = summarized(payload.result ?? "")
-                return result.isEmpty ? "自定唤醒结束" : "自定唤醒结束 · \(result)"
+                return result.isEmpty ? "\(noun)结束" : "\(noun)结束 · \(result)"
             case "expired":
-                return "自定唤醒过期"
+                return "\(noun)过期"
             case "cancel":
                 let reason = summarized(payload.reason ?? "")
-                return reason.isEmpty ? "自定唤醒取消" : "自定唤醒取消 · \(reason)"
+                return reason.isEmpty ? "\(noun)取消" : "\(noun)取消 · \(reason)"
             default:
-                return "自定唤醒 · \(payload.op)"
+                return "\(noun) · \(payload.op)"
             }
         case .growth:
             return growthHeadline(GrowthPayload(json: event.payload))

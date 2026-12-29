@@ -163,6 +163,8 @@ struct SettingsLayerView: View {
                     case .narrative:
                         selfSettingBlock
                         sectionDivider
+                        selfWakeBlock
+                        sectionDivider
                         reviewDataBlock
                     case .connectors:
                         ConnectorSettingsView(dialog: $confirmDialog)
@@ -1101,7 +1103,100 @@ struct SettingsLayerView: View {
         }
     }
 
-    // MARK: - 记忆页（关系初始与自我设定 + 回顾与数据）
+    // MARK: - 记忆页（关系初始与自我设定 + 自唤醒 + 回顾与数据）
+
+    // MARK: 自唤醒（P11.4 §7.1）
+
+    private var selfWakeBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                blockTitle("自唤醒")
+                Spacer(minLength: 6)
+                Text("今日已受理 \(model.selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit)")
+                    .font(ZTheme.mono(8.5))
+                    .foregroundStyle(ZTheme.muted)
+                    .help("今日约下的自唤醒次数（含已触发 / 已取消），每天最多 \(WakeLimits.selfWakeDailyLimit) 次")
+                    .accessibilityLabel("今日已受理 \(model.selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit) 次自唤醒")
+            }
+
+            if model.armedWakes.isEmpty {
+                compactCard {
+                    Text("还没有约下的自唤醒")
+                        .font(ZTheme.mono(9))
+                        .foregroundStyle(ZTheme.muted)
+                }
+                .padding(.top, 5)
+            } else {
+                groupedCard {
+                    ForEach(Array(model.armedWakes.enumerated()), id: \.element.id) { index, wake in
+                        if index > 0 { hairline() }
+                        selfWakeRow(wake)
+                    }
+                }
+                .padding(.top, 5)
+            }
+
+            noteText("这是\(model.selfProfile.pronoun)自己定的醒来时间；取消不影响\(model.selfProfile.pronoun)别的自记。")
+                .padding(.top, 5)
+        }
+    }
+
+    private func selfWakeRow(_ wake: ProjectedWake) -> some View {
+        let isSelfNote = wake.ownerKind == WakeOwnerKind.selfNote.rawValue
+        let because = wake.because.trimmingCharacters(in: .whitespacesAndNewlines)
+        let short = because.count > 18 ? String(because.prefix(18)) + "…" : because
+        var helpParts = [because.isEmpty ? "没写理由" : because]
+        let check = wake.check.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !check.isEmpty { helpParts.append("检查：\(check)") }
+        if let text = model.selfNoteText(id: wake.selfNoteID), !text.isEmpty {
+            helpParts.append("自记：\(text)")
+        }
+        return HStack(spacing: 6) {
+            Text(Self.selfWakeTimeLabel(wake.dueAt))
+                .font(ZTheme.mono(9.5))
+                .foregroundStyle(ZTheme.ink)
+                .fixedSize()
+            Text(isSelfNote ? "自记 ·" : "承诺 ·")
+                .font(ZTheme.sans(9))
+                .foregroundStyle(ZTheme.muted)
+                .fixedSize()
+            Text(short.isEmpty ? "—" : short)
+                .font(ZTheme.sans(9.5))
+                .foregroundStyle(ZTheme.ink2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            compactButton(
+                "取消", color: ZTheme.ink2,
+                help: isSelfNote ? "取消这条自唤醒（不影响自记）" : "取消这条自唤醒"
+            ) {
+                model.cancelArmedWake(id: wake.id)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(helpParts.joined(separator: "\n"))
+    }
+
+    /// 自唤醒时间（今日 `HH:mm`；明日 `明天 HH:mm`；更远 `MM-dd HH:mm`）。
+    private static func selfWakeTimeLabel(_ iso: String, now: Date = Date()) -> String {
+        guard let date = Timestamp.parse(iso) else { return iso }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "HH:mm"
+        let clock = formatter.string(from: date)
+        if calendar.isDate(date, inSameDayAs: now) { return clock }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+           calendar.isDate(date, inSameDayAs: tomorrow) {
+            return "明天 \(clock)"
+        }
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
 
     private var reviewDataBlock: some View {
         VStack(alignment: .leading, spacing: 0) {

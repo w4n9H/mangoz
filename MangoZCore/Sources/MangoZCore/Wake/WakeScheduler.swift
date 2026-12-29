@@ -684,12 +684,17 @@ public actor WakeScheduler: WakeScheduling {
                 )
                 return
             }
+            let quota = todayQuota(now: now)
             let injection = WakeInjection(
                 path: .connectorEvent, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
                 because: event.title, check: "",
                 evidenceSeqs: event.evidenceSeqs, quietOnly: false,
                 detail: event.summary.isEmpty ? "连接器事件：\(event.title)" : event.summary,
-                upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
+                upcoming: upcomingWakes(now: now),
+                selfWakeUsedToday: await usageMeter.used("self_wake"),
+                shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+                selfNoteCreatedToday: quota.selfNoteCreated
+
             )
             let request = WakeRunRequest(
                 turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
@@ -737,12 +742,18 @@ public actor WakeScheduler: WakeScheduling {
             return
         }
 
+        let quota = todayQuota(now: now)
+
         let injection = WakeInjection(
             path: .connectorEvent, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
             because: event.title, check: "",
             evidenceSeqs: event.evidenceSeqs, quietOnly: false,
             detail: event.summary.isEmpty ? "连接器事件：\(event.title)" : event.summary,
-            upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
+            upcoming: upcomingWakes(now: now),
+            selfWakeUsedToday: await usageMeter.used("self_wake"),
+            shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+            selfNoteCreatedToday: quota.selfNoteCreated
+
         )
         let request = WakeRunRequest(
             turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
@@ -1045,6 +1056,7 @@ public actor WakeScheduler: WakeScheduling {
             }
             let whyText = verdict.items.map(\.why).filter { !$0.isEmpty }.joined(separator: "；")
             let summary = candidates.map(\.summary).joined(separator: "；")
+            let quota = todayQuota(now: now)
             let injection = WakeInjection(
                 path: .heartbeat, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
                 because: whyText.isEmpty ? "心跳巡查" : whyText, check: "",
@@ -1053,7 +1065,11 @@ public actor WakeScheduler: WakeScheduling {
                 ownerKind: isShare ? .selfNote : .prospect,
                 selfNoteID: pickedNote?.id, selfNoteKind: pickedNote?.kind,
                 selfNoteText: pickedNote?.text,
-                upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
+                upcoming: upcomingWakes(now: now),
+                selfWakeUsedToday: await usageMeter.used("self_wake"),
+                shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+                selfNoteCreatedToday: quota.selfNoteCreated
+
             )
             let request = WakeRunRequest(
                 turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
@@ -1112,6 +1128,7 @@ public actor WakeScheduler: WakeScheduling {
         }
         let whyText = verdict.items.map(\.why).filter { !$0.isEmpty }.joined(separator: "；")
         let summary = candidates.map(\.summary).joined(separator: "；")
+        let quota = todayQuota(now: now)
         let injection = WakeInjection(
             path: .heartbeat, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
             because: whyText.isEmpty ? "心跳巡查" : whyText, check: "",
@@ -1120,7 +1137,11 @@ public actor WakeScheduler: WakeScheduling {
             ownerKind: isShare ? .selfNote : .prospect,
             selfNoteID: pickedNote?.id, selfNoteKind: pickedNote?.kind,
             selfNoteText: pickedNote?.text,
-            upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
+            upcoming: upcomingWakes(now: now),
+            selfWakeUsedToday: await usageMeter.used("self_wake"),
+            shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+            selfNoteCreatedToday: quota.selfNoteCreated
+
         )
         let request = WakeRunRequest(
             turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
@@ -1394,12 +1415,17 @@ public actor WakeScheduler: WakeScheduling {
         if let snapshot = await connectorHub?.morningSnapshot(now: now), !snapshot.isEmpty {
             detail = detail.isEmpty ? snapshot : detail + "\n" + snapshot
         }
+        let quota = todayQuota(now: now)
         let injection = WakeInjection(
             path: .dayRhythmMorning, wakeID: wakeID, originSeq: nil, fireSeq: fireSeq,
             because: "清晨简报", check: "",
             evidenceSeqs: evidence, quietOnly: false,
             detail: detail,
-            upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
+            upcoming: upcomingWakes(now: now),
+            selfWakeUsedToday: await usageMeter.used("self_wake"),
+            shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+            selfNoteCreatedToday: quota.selfNoteCreated
+
         )
         let request = WakeRunRequest(
             turn: turn, wakeID: wakeID, wakeSeq: fireSeq,
@@ -1753,6 +1779,22 @@ public actor WakeScheduler: WakeScheduling {
         )
     }
 
+    /// 今日随口说用量 / 档位额度 + 今日新建自记数（醒来注入【今日额度】用）。
+    private func todayQuota(now: Date) -> (shareUsed: Int, shareLimit: Int, selfNoteCreated: Int) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let dayStart = calendar.startOfDay(for: now)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
+            ?? dayStart.addingTimeInterval(86_400)
+        let messages = (try? projector.messages(from: dayStart, to: dayEnd)) ?? []
+        let shareUsed = messages.filter { $0.role == "assistant" && $0.kind == "share" }.count
+        let shareLimit = WakeLimits.shareDailyLimit(
+            forProactiveLimit: relationPreferences().proactiveDailyLimit
+        )
+        let created = (try? SelfNoteTools.createdTodayCount(projector: projector, now: now)) ?? 0
+        return (shareUsed, shareLimit, created)
+    }
+
     private func lastChatAt() -> Date? {
         let tail = (try? projector.messagesTail(limit: 16)) ?? []
         for message in tail.reversed()
@@ -1929,12 +1971,17 @@ public actor WakeScheduler: WakeScheduling {
         }
 
         let gateQuietHolder = gateQuiet
+        let quota = todayQuota(now: now)
         let injection = WakeInjection(
             path: .selfScheduled, wakeID: wake.id, originSeq: wake.createdSeq,
             fireSeq: fireEvent.seq, because: wake.because, check: wake.check,
             evidenceSeqs: prospect.sourceSeq > 0 ? [prospect.sourceSeq] : [],
             quietOnly: quietOnly,
-            upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
+            upcoming: upcomingWakes(now: now),
+            selfWakeUsedToday: await usageMeter.used("self_wake"),
+            shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+            selfNoteCreatedToday: quota.selfNoteCreated
+
         )
         let request = WakeRunRequest(
             turn: turn, wakeID: wake.id, wakeSeq: fireEvent.seq,
@@ -2081,6 +2128,8 @@ public actor WakeScheduler: WakeScheduling {
             return
         }
 
+        let quota = todayQuota(now: now)
+
         let injection = WakeInjection(
             path: .selfScheduled, wakeID: wake.id, originSeq: wake.createdSeq,
             fireSeq: fireEvent.seq, because: wake.because, check: wake.check,
@@ -2088,7 +2137,9 @@ public actor WakeScheduler: WakeScheduling {
             ownerKind: .selfNote, selfNoteID: note.id,
             selfNoteKind: note.kind, selfNoteText: note.text,
             upcoming: upcomingWakes(now: now),
-            selfWakeUsedToday: await usageMeter.used("self_wake")
+            selfWakeUsedToday: await usageMeter.used("self_wake"),
+            shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+            selfNoteCreatedToday: quota.selfNoteCreated
         )
         let request = WakeRunRequest(
             turn: turn, wakeID: wake.id, wakeSeq: fireEvent.seq,
@@ -2575,13 +2626,19 @@ public actor WakeScheduler: WakeScheduling {
             return
         }
 
+        let quota = todayQuota(now: now)
+
         let injection = WakeInjection(
             path: .prospectiveDue, wakeID: wakeID, originSeq: prospect.createdSeq,
             fireSeq: fireEvent.seq, because: prospect.title,
             check: "", evidenceSeqs: prospect.sourceSeq > 0 ? [prospect.sourceSeq] : [],
             quietOnly: quietOnly,
             detail: "到期前瞻：\(prospect.title)",
-            upcoming: upcomingWakes(now: now), selfWakeUsedToday: await usageMeter.used("self_wake")
+            upcoming: upcomingWakes(now: now),
+            selfWakeUsedToday: await usageMeter.used("self_wake"),
+            shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
+            selfNoteCreatedToday: quota.selfNoteCreated
+
         )
         let request = WakeRunRequest(
             turn: turn, wakeID: wakeID, wakeSeq: fireEvent.seq,
@@ -3009,7 +3066,7 @@ public actor WakeScheduler: WakeScheduling {
             }
         }
 
-        // 每日 5 次预算：第 6 次起不直接受理，出审批卡；批准后只建这一次（计入溢出）
+        // 每日上限预算：超出起不直接受理，出审批卡；批准后只建这一次（计入溢出）
         // 同 due 替换旧 armed（自记）不算新增，不扣预算
         let approvedOverflow = approved
         if !approved, sameDueArmedID == nil {
@@ -3384,14 +3441,14 @@ public actor WakeScheduler: WakeScheduling {
             ownerLine = "新建前瞻：\(title) · \(because)"
         }
         return ApprovalPreview(
-            title: "第 6 次自定唤醒",
+            title: "第 \(WakeLimits.selfWakeDailyLimit + 1) 次自定唤醒",
             lines: [
                 ownerLine,
                 "醒来时间：\(Timestamp.minuteString(from: dueAt, timeZone: timeZone))",
                 "检查：\(check)",
             ],
             effect: "write",
-            note: "每天第 6 次起需你点头；批准后只建这一次，30 分钟不点默认拒"
+            note: "每天第 \(WakeLimits.selfWakeDailyLimit + 1) 次起需你点头；批准后只建这一次，30 分钟不点默认拒"
         )
     }
 

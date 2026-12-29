@@ -601,4 +601,51 @@ final class LookbackFeedTests: XCTestCase {
         XCTAssertEqual(slice.totalGroups, 0)
         XCTAssertFalse(slice.usedMinimum)
     }
+
+    // MARK: - P11.4 share / 自记归属唤醒文案
+
+    func testShareKindAndSelfOwnedWakeHeadlines() {
+        let events = [
+            assistant(1, "2026-12-21T10:00:00+08:00", turn: "t_share", "忽然想问问他昨晚那个方案", kind: "share"),
+            event(2, "2026-12-21T11:00:00+08:00", .wake, source: .assistant,
+                  payload: WakePayload(
+                    op: "schedule", id: "w_a", prospectiveID: "",
+                    because: "想问他中午吃啥", dueAt: "2026-12-21T12:00:00+08:00",
+                    ownerKind: "self_note", selfNoteID: "sn_1"
+                  ).json),
+            event(3, "2026-12-21T12:00:00+08:00", .wake, source: .assistant,
+                  payload: WakePayload(
+                    op: "fire", id: "w_a", prospectiveID: "",
+                    ownerKind: "self_note", selfNoteID: "sn_1"
+                  ).json),
+            event(4, "2026-12-21T12:30:00+08:00", .wake, source: .user,
+                  payload: WakePayload(
+                    op: "cancel", id: "w_b", prospectiveID: "", reason: "user_cancelled",
+                    ownerKind: "self_note", selfNoteID: "sn_1"
+                  ).json),
+        ]
+        let days = LookbackFeed.build(
+            events: events, ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz
+        )
+        XCTAssertEqual(days.flatMap(\.groups).map(\.headline), [
+            "随口说 · 忽然想问问他昨晚那个方案",
+            "约了自唤醒 · 想问他中午吃啥",
+            "自唤醒触发",
+            "自唤醒取消 · user_cancelled",
+        ])
+    }
+
+    func testProspectOwnedWakeKeepsCustomWakeHeadline() {
+        let events = [
+            event(1, "2026-12-21T10:00:00+08:00", .wake, source: .assistant,
+                  payload: WakePayload(
+                    op: "schedule", id: "w_p", prospectiveID: "p_1",
+                    because: "盯着 CI", dueAt: "2026-12-21T13:00:00+08:00"
+                  ).json),
+        ]
+        let days = LookbackFeed.build(
+            events: events, ticks: [], now: date("2026-12-21T13:00:00+08:00"), timeZone: tz
+        )
+        XCTAssertEqual(days.flatMap(\.groups).map(\.headline), ["约了自定唤醒 · 盯着 CI"])
+    }
 }
