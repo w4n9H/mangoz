@@ -34,8 +34,19 @@ struct MView: View {
     @State private var workBarHovered = false
     /// 订阅额度刷新小圆圈悬停
     @State private var quotaHovered = false
+    /// 长回复折叠（2026-12-29）：展开态按 message.seq 记本地视图状态（不改账本，重开面板回到折叠态）
+    @State private var expandedBubbles: Set<Int64> = []
+    /// AI 气泡正文自然高度（折叠判断用，由 BubbleHeightPreferenceKey 回填）
+    @State private var bubbleNaturalHeights: [Int64: CGFloat] = [:]
 
     private static let maxBubbleWidth: CGFloat = ZLayout.mBubbleMaxWidth
+    /// 长回复折叠阈值：AI 气泡正文自然高超过 300pt 就折成折叠态（截到 240pt + 尾行「展开全文 · N 字」）；
+    /// 展开态封顶 300pt 在气泡内滚（不是把气泡拉到全文高度）。
+    private static let bubbleFoldThreshold: CGFloat = 300
+    private static let bubbleCollapsedHeight: CGFloat = 240
+    private static let bubbleExpandedMaxHeight: CGFloat = 300
+    /// 首次量高回填前的保护：字数明显超一屏的（≈15 行 × 24 字）先按折叠态画，避免首帧闪一下全高。
+    private static let bubbleFoldPresumedChars = 360
 
     private var speechBusy: Bool {
         switch speech.state {
@@ -490,6 +501,12 @@ struct MView: View {
             // 底色强制纸色：macOS 的 ScrollView 会自带中性白底，不压住会把暖纸底盖成冷白
             .scrollContentBackground(.hidden)
             .background(ZTheme.paper)
+            .onPreferenceChange(BubbleHeightPreferenceKey.self) { measured in
+                guard !measured.isEmpty else { return }
+                var next = bubbleNaturalHeights
+                for (seq, height) in measured { next[seq] = height }
+                if next != bubbleNaturalHeights { bubbleNaturalHeights = next }
+            }
             .modifier(InitialBottomAnchor())
             .onAppear {
                 if let id = model.focusCardID {
@@ -622,7 +639,7 @@ struct MView: View {
                         .padding(.top, 5)
                         .padding(.bottom, 6)
                     }
-                    aiBubbleContent(message)
+                    aiBubble(message)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -757,6 +774,65 @@ struct MView: View {
             }
             .help("账本第 \(message.seq) 行")
         }
+    }
+
+    /// 长回复气泡（2026-12-29）：自然高 ≤ 300pt 原样渲染；超过则折叠态截到 240pt + 尾行「展开全文 · N 字」，
+    /// 点开后封顶 300pt 在气泡内滚（不是把气泡拉到全文高度；复用审批卡 / 代码块的折叠口径）。
+    /// 展开态按 message.seq 记本地，不改账本；正文仍可选中复制。
+    @ViewBuilder
+    private func aiBubble(_ message: ProjectedMessage) -> some View {
+        let natural = bubbleNaturalHeights[message.seq] ?? 0
+        let folded = natural > Self.bubbleFoldThreshold
+            || (natural == 0 && message.text.count > Self.bubbleFoldPresumedChars)
+        let expanded = expandedBubbles.contains(message.seq)
+        if folded && !expanded {
+            measuredBubbleContent(message)
+                .frame(height: Self.bubbleCollapsedHeight, alignment: .top)
+                .clipped()
+            bubbleFoldTail(message, expanded: false)
+        } else if folded && expanded {
+            ScrollView(.vertical) {
+                measuredBubbleContent(message)
+            }
+            .frame(height: Self.bubbleExpandedMaxHeight)
+            .scrollIndicators(.visible)
+            bubbleFoldTail(message, expanded: true)
+        } else {
+            measuredBubbleContent(message)
+        }
+    }
+
+    /// 正文 + 自然高度回填。`fixedSize(vertical:)` 让正文在 240pt 截断框里仍按完整高度布局（量到的是自然高而非截断高）。
+    private func measuredBubbleContent(_ message: ProjectedMessage) -> some View {
+        aiBubbleContent(message)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: BubbleHeightPreferenceKey.self,
+                        value: [message.seq: proxy.size.height]
+                    )
+                }
+            )
+    }
+
+    private func bubbleFoldTail(_ message: ProjectedMessage, expanded: Bool) -> some View {
+        Button {
+            if expanded {
+                expandedBubbles.remove(message.seq)
+            } else {
+                expandedBubbles.insert(message.seq)
+            }
+        } label: {
+            Text(expanded ? "收起" : "展开全文 · \(message.text.count) 字")
+                .font(ZTheme.sans(10, .semibold))
+                .foregroundStyle(ZTheme.green)
+                .padding(.top, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(expanded ? "收起长回复" : "在气泡里看全文（框内可滚，可选中复制）")
+        .accessibilityLabel(expanded ? "收起长回复" : "展开全文")
     }
 
     private func inlineBubble(
@@ -1780,6 +1856,14 @@ private final class BottomScrollCoalescer {
         let item = DispatchWorkItem(block: action)
         pending = item
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+}
+
+/// AI 气泡正文自然高度回填（key = message.seq），折叠判断用。
+private struct BubbleHeightPreferenceKey: PreferenceKey {
+    static let defaultValue: [Int64: CGFloat] = [:]
+    static func reduce(value: inout [Int64: CGFloat], nextValue: () -> [Int64: CGFloat]) {
+        for (seq, height) in nextValue() { value[seq] = height }
     }
 }
 
