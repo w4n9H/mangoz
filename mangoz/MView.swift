@@ -609,13 +609,13 @@ struct MView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 5) {
                     if let blob = message.blob {
-                        if isOldImageMessage(message), !revealedImages.contains(message.seq) {
-                            collapsedImageRow(message)
+                        if isOldImageMessage(message) {
+                            imageCollapseBar(message)
+                            if revealedImages.contains(message.seq) {
+                                MessageBlobView(ref: blob, root: model.dataRoot)
+                            }
                         } else {
                             MessageBlobView(ref: blob, root: model.dataRoot)
-                            if isOldImageMessage(message) {
-                                imageCollapseToggle(message)
-                            }
                         }
                     }
                     if message.text.isEmpty, message.blob != nil {
@@ -645,17 +645,21 @@ struct MView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     aiName
                     if !images.isEmpty {
-                        if isOldImageMessage(message), !revealedImages.contains(message.seq) {
-                            collapsedImageRow(message)
-                                .padding(.top, 5)
-                                .padding(.bottom, 2)
+                        if isOldImageMessage(message) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                imageCollapseBar(message)
+                                if revealedImages.contains(message.seq) {
+                                    ForEach(Array(images.enumerated()), id: \.offset) { _, blob in
+                                        MessageBlobView(ref: blob, root: model.dataRoot)
+                                    }
+                                }
+                            }
+                            .padding(.top, 5)
+                            .padding(.bottom, 6)
                         } else {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(Array(images.enumerated()), id: \.offset) { _, blob in
                                     MessageBlobView(ref: blob, root: model.dataRoot)
-                                }
-                                if isOldImageMessage(message) {
-                                    imageCollapseToggle(message)
                                 }
                             }
                             .padding(.top, 5)
@@ -689,10 +693,15 @@ struct MView: View {
         return "\(Int(seconds / 86_400)) 天前"
     }
 
-    /// 折叠态老图：一行紧凑按钮（图标 + 「图片 · N 小时前」+「展开」），点开在原地显示图片。
-    private func collapsedImageRow(_ message: ProjectedMessage) -> some View {
-        Button {
-            revealedImages.insert(message.seq)
+    /// 老图折叠条：整行通栏（铺满气泡内容宽），收起态「图片 · N 小时前 · 展开」，展开态同一位置变「收起」。
+    private func imageCollapseBar(_ message: ProjectedMessage) -> some View {
+        let expanded = revealedImages.contains(message.seq)
+        return Button {
+            if expanded {
+                revealedImages.remove(message.seq)
+            } else {
+                revealedImages.insert(message.seq)
+            }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "photo")
@@ -701,12 +710,14 @@ struct MView: View {
                 Text("图片 · \(imageAgeText(message))")
                     .font(ZTheme.sans(10.5))
                     .foregroundStyle(ZTheme.ink2)
-                Text("展开")
+                Spacer(minLength: 6)
+                Text(expanded ? "收起" : "展开")
                     .font(ZTheme.sans(10, .semibold))
                     .foregroundStyle(ZTheme.green)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(ZTheme.lineSoft.opacity(0.35))
@@ -718,23 +729,12 @@ struct MView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("1 小时前的图片默认收起，点开展开")
-        .accessibilityLabel("图片，\(imageAgeText(message))，点开展开")
-    }
-
-    /// 展开后的老图底部「收起图片」。
-    private func imageCollapseToggle(_ message: ProjectedMessage) -> some View {
-        Button {
-            revealedImages.remove(message.seq)
-        } label: {
-            Text("收起图片")
-                .font(ZTheme.sans(10, .semibold))
-                .foregroundStyle(ZTheme.green)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("收起图片")
-        .accessibilityLabel("收起图片")
+        .help(expanded ? "收起图片" : "1 小时前的图片默认收起，点开展开")
+        .accessibilityLabel(
+            expanded
+                ? "图片，\(imageAgeText(message))，点按收起"
+                : "图片，\(imageAgeText(message))，点按展开"
+        )
     }
 
     /// P3.8：回复中的工作行——单行 `工作中...[思考 N 次][工具调用 M 次]`，点击开独立「工作账单」弹窗。
