@@ -2,6 +2,33 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [0.3.2] - 2026-12-30
+
+本版为 0.3.1 后的体验与记忆整理补丁：M 面板长回复气泡折叠、用户模型习惯卡可改 / 可删、输入框多行与焦点修复、记忆合并 `memory_merge` 与写入端去重。全量冒烟 Core 单测 **1211 例**（2 例既有 skip、0 失败）+ `xcodebuild` BUILD SUCCEEDED 零 warning。
+
+### Added
+
+- **记忆合并 `memory_merge`（A）**：自我修订组第 7 个按需工具（write / confirm）。模型可请求把关于用户的 1–20 条活跃事实（`f_…`）合并 / 改写成一条（`ids` / `topic` / `statement` / `evidence`，走既有证据门）；确认卡列出旧说法 → 新说法 + 证据、注明「旧的几条不再记得（原文仍在账本）」；批准后 `Projector.applyGrowthEffect` 把旧事实置 `superseded`（`superseded_by = apply seq`）并摘旧 FTS，新建 `f_<apply seq>`（任一旧条 `user_said` → `user_said` / 1.0，否则 `inference` / 旧最大 weight），回执带 `meta.fact_id`。目标 id 不存在 / 非 active / 非 `about=self` → `tool_invalid_args` 零写入。
+- **写入端去重（C）**：`user_model_propose`（同 topic 或同 statement）与 `style_note`（同 trait 或同 statement）在写 `growth(propose)` 前检查活跃事实；命中直接拒绝（零 growth、不出卡），文案带已有事实 id 并指向 `memory_merge`；完全访问自动生效路径同样过此门。工具约定补一条「同主题已有活跃事实别叠新的，用 `memory_merge`」。
+- **用户模型「习惯」卡支持用户修改 / 移除**：修改内联编辑名称 / 何时用 / 步骤（`growth(apply, tool: procedural_edit, source: user)`，只改 active 行 + 重建 FTS）；移除二次确认复用 `deleteMemory` → `forget(delete)`（原文仍在账本）；不改事件类型 / schema。
+- **M 面板长回复气泡限高折叠**：自然高 ≤300pt 原样显示；>300pt 折叠到 240pt 并显示「展开全文 · N 字」，点开在封顶 300pt 的框内滚动（首帧量高前按 360 字预估防闪全高）+「收起」；滚动区指示器可见。
+
+### Fixed
+
+- **输入框多行输入**：自动增高（28–112pt，`ComposerField` 新增 `contentHeight` 绑定）；Enter 发送、Shift / Option + Enter 换行；输入法组字中放行给输入法。
+- **输入框焦点**：面板为非激活面板时点击输入框先 `NSApp.activate()`（`mouseDown` / `textDidBeginEditing` / `applyFocusIfPossible`），插入点正常闪烁。
+
+### Changed
+
+- 工具目录 34 项：常驻 18（可调 17 + `approve` 机制）+ 按需 16（连接器 2 + 修订 7 + 工作台 7）；用户回合 `tools` steady / W4 = 33 / 31，W2 / W3 = 26 / 24，W1 = 24 / 22；`ToolRegistry.lint` 修订数 7（第 8 个报「第 8 个修订入口」）。
+- `RevisionBoard` / `ToolFeed` / `TrustFeed` / `Scrubber` / `WeeklyReport` / `ToolNames` 同步 `memory_merge`。
+
+### Verification
+
+- 门禁：`./scripts/gate.sh` → `GATE GREEN`，Core 单测 `1211` 例（2 例既有 skip、0 失败）、App 构建 warnings=0。
+- 测试：`RevisionToolsTests` +3（合并批准 / 全 inference + 非法 ids 零写入 / 去重拒绝转 `memory_merge`）；`GrowthGateTests` / `ToolRegistryTests` / `AgentRuntimeTests` / `ToolLoopTests` 同步；`LookbackActionsTests` +3（习惯修改 / 删除）。
+- 发布：tag `v0.3.2` 触发 GitHub Actions `Release` workflow（复跑门禁 → 未签名 arm64 `.app` → 安装脚本模拟 → GitHub Release）。
+
 ## [0.3.1] - 2026-12-29
 
 本版主线 = **P11 自主性：自记 + 自唤醒时间表 + 随口说**（并放宽相关限额）。全量冒烟 Core 单测 **1205 例**（2 例既有 skip、0 失败；门禁摘要 1203 cases）+ `xcodebuild` BUILD SUCCEEDED 零 warning。
