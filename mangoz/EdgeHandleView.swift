@@ -12,13 +12,7 @@ struct EdgeHandleView: View {
         Button(action: onOpen) {
             VStack(spacing: 7) {
                 ZStack(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(ZTheme.green)
-                        .frame(width: 28, height: 28)
-                    Text("Z")
-                        .font(ZTheme.serif(13, .bold))
-                        .foregroundStyle(Color(hex: 0xF7FBF9))
-                        .frame(width: 28, height: 28)
+                    ZAvatar(size: 28)
                     Circle()
                         .fill(ZTheme.dot)
                         .frame(width: 9, height: 9)

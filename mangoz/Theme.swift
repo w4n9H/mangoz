@@ -50,6 +50,12 @@ enum ZTheme {
     /// 投影色 = 原型 `--ink` `#14171E`（原型阴影就是 rgba(20,23,30,…)）。
     static let shadow = Color(hex: 0x14171E)
 
+    /// 她自己画的形象（`Resources/Avatar.png`，2026-12-30 换头像）；缺图回退绿圆「Z」。
+    static let avatarImage: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "Avatar", withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
+    }()
+
     static func serif(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
         .custom("Songti SC", size: size).weight(weight)
     }
@@ -60,6 +66,34 @@ enum ZTheme {
 
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .monospaced)
+    }
+}
+
+/// 圆形头像：她自己画的形象（`Resources/Avatar.png`），缺图回退绿圆「Z」。
+/// 状态点 / 角标由调用方叠在外部。
+struct ZAvatar: View {
+    var size: CGFloat
+
+    var body: some View {
+        Group {
+            if let avatar = ZTheme.avatarImage {
+                Image(nsImage: avatar)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(ZTheme.line, lineWidth: 0.5))
+            } else {
+                ZStack {
+                    Circle().fill(ZTheme.green).frame(width: size, height: size)
+                    Text("Z")
+                        .font(ZTheme.serif(size * 0.47, .bold))
+                        .foregroundStyle(Color(hex: 0xF7FBF9))
+                        .frame(width: size, height: size)
+                }
+            }
+        }
+        .frame(width: size, height: size)
     }
 }
 

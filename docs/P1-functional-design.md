@@ -128,9 +128,9 @@ user 输入 → Ledger.append(user_message)
 - **S 小窗**：顶部一行状态；中部「等你确认」槽位（P1 恒空，P3 起才放审批卡）；输入行（占位「跟她说一句…」+ ↑ 发送，Enter 发送）；底部「展开 M →」。**无左栏、无统计、无展开态**。
 - **M 贴边面板**（P1 时宽 360 × 高 500–660 pt（约 62% 可视高）；2026-12-21 先放宽到 400 × 560–740 嫌大，最终回调为宽 380 × 高 520–700 pt（约 66% 可视高，见 P3 §10「原型对齐」），贴屏幕右缘垂直居中，左侧阴影留白 44 pt；样式同原型）：
   - 打开：点 S 的「展开 M →」/ 点屏幕右缘窄标签；缩回：ESC / 点面板外 / 右上 › / 30 秒无操作自动缩回；可钉住（钉住后不自动缩回）。悬停 450 ms 滑出与动效放 P7；全屏应用下只保留菜单栏图标 + 热键，不做边缘悬停 `[U]`。
-  - 头部：日期（今天 / 昨天 / 12月17日 周四）+ 右上：layers（P5 起可切叙事层）、钉住、› 缩回。
+  - 头部：日期（今天 / 昨天 / 12月17日 周四）+ 右上：layers（P5 起可切叙事层）、钉住、› 缩回。2026-12-30 头像：M 面板头部（34×34）与右缘窄标签 `EdgeHandleView`（28×28）的圆形头像改用她自己画的形象（`mangoz/Resources/Avatar.png`，由形象图裁头部 330×330 → 160×160；`ZTheme.avatarImage` 从 bundle 读，圆裁 + `ZTheme.line` 0.5 描边；统一用 `ZAvatar(size:)`，缺图回退绿圆「Z」）。引导页 `OnboardingView` 顶栏（26）与开场自介（28）的头像同样换成形象图；右下角在线状态点不变。
   - 消息区：你发的靠右绿色气泡；她的回复左对齐纯文本；每轮下面有极小时间（§ 等 P2 接 seq 出处）；空态一行占位文案（P7 统一走查，P1 不雕）。
-  - 消息区（2026-12-29 长回复折叠）：AI 气泡正文自然高 > 300pt 时默认折叠态截到 240pt + 尾行「展开全文 · N 字」；点开后封顶 300pt 在气泡内滚 + 尾行「收起」（不是把气泡拉到全文高度）；展开态按 `message.seq` 记本地视图状态、不改账本；阈值常量 `MView.bubbleFoldThreshold / bubbleCollapsedHeight / bubbleExpandedMaxHeight`（`mangoz/MView.swift`）。2026-12-30 补齐：**用户自己的长输入气泡**同样折叠，但用更短的一套独立阈值（`MView.userBubbleFoldThreshold = 160` / `userBubbleCollapsedHeight = 120` / `userBubbleExpandedMaxHeight = 240`，首帧保护 150 字；不等于 AI 的 300 / 240 / 300）；图片仍在折叠区上方完整显示。
+  - 消息区（2026-12-29 长回复折叠）：AI 气泡正文自然高 > 300pt 时默认折叠态截到 240pt + 尾行「展开全文 · N 字」；点开后封顶 300pt 在气泡内滚 + 尾行「收起」（不是把气泡拉到全文高度）；展开态按 `message.seq` 记本地视图状态、不改账本；阈值常量 `MView.bubbleFoldThreshold / bubbleCollapsedHeight / bubbleExpandedMaxHeight`（`mangoz/MView.swift`）。2026-12-30 补齐：**用户自己的长输入气泡**同样折叠，但用更短的一套独立阈值（`MView.userBubbleFoldThreshold = 160` / `userBubbleCollapsedHeight = 120` / `userBubbleExpandedMaxHeight = 240`，首帧保护 150 字；不等于 AI 的 300 / 240 / 300）；图片仍在折叠区上方完整显示。2026-12-30 老图收起：**消息时间超过 1 小时**（`MView.imageCollapseAge = 3600`）的消息里的图片（AI 生成图 / 用户贴图）默认不展开，只显示一行紧凑按钮「图片 · N 小时前 · 展开」（点开原地显示，底部「收起图片」；展开态按 `message.seq` 记本地 `revealedImages`）；1 小时内的新图照常直接显示。
   - 输入条（P1）：仅 `<input>` + 发送按钮；麦克风 / 图片按钮 P2a 加；发送中禁用输入并显示「在写…」。
   - 底部：左侧权限 chip「替你办 · 先问我」（置灰，P3 开）；右侧「ESC 缩回」。
 - **热键**：`⌥Space` 唤出 / 收起（S 弹出或 M 展开）。

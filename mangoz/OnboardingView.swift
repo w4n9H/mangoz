@@ -84,12 +84,7 @@ struct OnboardingView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            ZStack {
-                Circle().fill(ZTheme.green).frame(width: 26, height: 26)
-                Text("Z")
-                    .font(ZTheme.serif(12, .bold))
-                    .foregroundStyle(Color(hex: 0xF7FBF9))
-            }
+            ZAvatar(size: 26)
             Text(editing ? "完善关系初始" : "认识一下")
                 .font(ZTheme.sans(12.5, .semibold))
                 .foregroundStyle(ZTheme.ink)
@@ -119,12 +114,7 @@ struct OnboardingView: View {
     private var openingContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 8) {
-                ZStack {
-                    Circle().fill(ZTheme.green).frame(width: 28, height: 28)
-                    Text("Z")
-                        .font(ZTheme.serif(12.5, .bold))
-                        .foregroundStyle(Color(hex: 0xF7FBF9))
-                }
+                ZAvatar(size: 28)
                 Text(OnboardingFlow.opening)
                     .font(ZTheme.sans(12.5))
                     .foregroundStyle(ZTheme.ink)

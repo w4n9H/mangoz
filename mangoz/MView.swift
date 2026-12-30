@@ -38,6 +38,8 @@ struct MView: View {
     @State private var quotaHovered = false
     /// 长回复折叠（2026-12-29）：展开态按 message.seq 记本地视图状态（不改账本，重开面板回到折叠态）
     @State private var expandedBubbles: Set<Int64> = []
+    /// 老图展开（2026-12-30）：超过 1 小时的消息里的图片默认收起成一行，点开后按 message.seq 记本地展开态
+    @State private var revealedImages: Set<Int64> = []
     /// AI 气泡正文自然高度（折叠判断用，由 BubbleHeightPreferenceKey 回填）
     @State private var bubbleNaturalHeights: [Int64: CGFloat] = [:]
 
@@ -56,6 +58,8 @@ struct MView: View {
     private static let userBubbleExpandedMaxHeight: CGFloat = 240
     /// 首次量高回填前：>150 字（≈6 行 × 24 字）先按折叠态画。
     private static let userBubbleFoldPresumedChars = 150
+    /// 老图默认收起（2026-12-30）：消息超过 1 小时，图片不直接展开，只占一行「图片 · N 小时前 · 展开」，点开再显示。
+    private static let imageCollapseAge: TimeInterval = 3_600
 
     private var speechBusy: Bool {
         switch speech.state {
@@ -361,13 +365,7 @@ struct MView: View {
         HStack(spacing: 9) {
             HStack(spacing: 10) {
                 ZStack(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(ZTheme.green)
-                        .frame(width: 34, height: 34)
-                    Text("Z")
-                        .font(ZTheme.serif(16, .bold))
-                        .foregroundStyle(Color(hex: 0xF7FBF9))
-                        .frame(width: 34, height: 34)
+                    ZAvatar(size: 34)
                     Circle()
                         .fill(ZTheme.dot)
                         .frame(width: 10, height: 10)
@@ -611,7 +609,14 @@ struct MView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 5) {
                     if let blob = message.blob {
-                        MessageBlobView(ref: blob, root: model.dataRoot)
+                        if isOldImageMessage(message), !revealedImages.contains(message.seq) {
+                            collapsedImageRow(message)
+                        } else {
+                            MessageBlobView(ref: blob, root: model.dataRoot)
+                            if isOldImageMessage(message) {
+                                imageCollapseToggle(message)
+                            }
+                        }
                     }
                     if message.text.isEmpty, message.blob != nil {
                         imageOnlyStamp(message)
@@ -640,13 +645,22 @@ struct MView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     aiName
                     if !images.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(images.enumerated()), id: \.offset) { _, blob in
-                                MessageBlobView(ref: blob, root: model.dataRoot)
+                        if isOldImageMessage(message), !revealedImages.contains(message.seq) {
+                            collapsedImageRow(message)
+                                .padding(.top, 5)
+                                .padding(.bottom, 2)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(images.enumerated()), id: \.offset) { _, blob in
+                                    MessageBlobView(ref: blob, root: model.dataRoot)
+                                }
+                                if isOldImageMessage(message) {
+                                    imageCollapseToggle(message)
+                                }
                             }
+                            .padding(.top, 5)
+                            .padding(.bottom, 6)
                         }
-                        .padding(.top, 5)
-                        .padding(.bottom, 6)
                     }
                     aiBubble(message)
                 }
@@ -658,6 +672,69 @@ struct MView: View {
                 Spacer(minLength: 0)
             }
         }
+    }
+
+    /// 老图默认收起（2026-12-30）：消息时间超过 1 小时（`imageCollapseAge`）即判老图；近期图片照常直接显示。
+    private func isOldImageMessage(_ message: ProjectedMessage) -> Bool {
+        guard let ts = Timestamp.parse(message.ts) else { return false }
+        return Date().timeIntervalSince(ts) >= Self.imageCollapseAge
+    }
+
+    /// 「26 分钟前 / 2 小时前 / 3 天前」。
+    private func imageAgeText(_ message: ProjectedMessage) -> String {
+        guard let ts = Timestamp.parse(message.ts) else { return "较早" }
+        let seconds = max(0, Date().timeIntervalSince(ts))
+        if seconds < 3_600 { return "\(max(1, Int(seconds / 60))) 分钟前" }
+        if seconds < 86_400 { return "\(Int(seconds / 3_600)) 小时前" }
+        return "\(Int(seconds / 86_400)) 天前"
+    }
+
+    /// 折叠态老图：一行紧凑按钮（图标 + 「图片 · N 小时前」+「展开」），点开在原地显示图片。
+    private func collapsedImageRow(_ message: ProjectedMessage) -> some View {
+        Button {
+            revealedImages.insert(message.seq)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "photo")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ZTheme.muted)
+                Text("图片 · \(imageAgeText(message))")
+                    .font(ZTheme.sans(10.5))
+                    .foregroundStyle(ZTheme.ink2)
+                Text("展开")
+                    .font(ZTheme.sans(10, .semibold))
+                    .foregroundStyle(ZTheme.green)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(ZTheme.lineSoft.opacity(0.35))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(ZTheme.line, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("1 小时前的图片默认收起，点开展开")
+        .accessibilityLabel("图片，\(imageAgeText(message))，点开展开")
+    }
+
+    /// 展开后的老图底部「收起图片」。
+    private func imageCollapseToggle(_ message: ProjectedMessage) -> some View {
+        Button {
+            revealedImages.remove(message.seq)
+        } label: {
+            Text("收起图片")
+                .font(ZTheme.sans(10, .semibold))
+                .foregroundStyle(ZTheme.green)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("收起图片")
+        .accessibilityLabel("收起图片")
     }
 
     /// P3.8：回复中的工作行——单行 `工作中...[思考 N 次][工具调用 M 次]`，点击开独立「工作账单」弹窗。

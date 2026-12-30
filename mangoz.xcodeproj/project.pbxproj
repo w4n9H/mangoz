@@ -39,6 +39,7 @@
 		A1000000000000000000005A /* StatusMenuView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000059 /* StatusMenuView.swift */; };
 		A1000000000000000000004F /* ImagePreviewSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004E /* ImagePreviewSupport.swift */; };
 		A10000000000000000000051 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000050 /* AppIcon.icns */; };
+		A1000000000000000000005B /* Avatar.png in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000005C /* Avatar.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -73,6 +74,7 @@
 		A10000000000000000000042 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		A1000000000000000000004E /* ImagePreviewSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePreviewSupport.swift; sourceTree = "<group>"; };
 		A10000000000000000000050 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		A1000000000000000000005C /* Avatar.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Avatar.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -145,6 +147,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000050 /* AppIcon.icns */,
+				A1000000000000000000005C /* Avatar.png */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -218,6 +221,7 @@
 			files = (
 				A10000000000000000000031 /* persona in Resources */,
 				A10000000000000000000051 /* AppIcon.icns in Resources */,
+				A1000000000000000000005B /* Avatar.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
