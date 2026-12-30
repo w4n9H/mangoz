@@ -152,9 +152,30 @@ final class GrowthGateTests: XCTestCase {
         XCTAssertNil(GrowthGate.validateProposal(tool: "procedural_learn", args: .object(["name": .string("x")]), evidence: [12], events: baseEvents))
         XCTAssertNil(GrowthGate.validateProposal(tool: "prospective_add", args: .object(["title": .string("x")]), evidence: [12], events: baseEvents))
         XCTAssertNil(GrowthGate.validateProposal(tool: "relationship_propose", args: .object(["name": .string("x")]), evidence: [12], events: baseEvents))
-        XCTAssertEqual(GrowthGate.proposalToolNames.count, 6)
+        XCTAssertEqual(GrowthGate.proposalToolNames.count, 7)
         XCTAssertFalse(GrowthGate.proposalToolNames.contains("growth_freeze"))
-        XCTAssertEqual(GrowthGate.revisionToolNames.count, 6)
+        XCTAssertEqual(GrowthGate.revisionToolNames.count, 7)
+        // memory_merge：ids 1–20 条互不重复 + 非空 topic / statement
+        let mergeBase: JSONValue = .object([
+            "ids": .array([.string("f_1"), .string("f_2")]),
+            "topic": .string("作息"), "statement": .string("合并后的说法"),
+        ])
+        XCTAssertNil(GrowthGate.validateProposal(tool: "memory_merge", args: mergeBase, evidence: [12], events: baseEvents))
+        XCTAssertNil(GrowthGate.validateProposal(tool: "memory_merge", args: .object([
+            "ids": .array([.string("f_1")]), "topic": .string("作息"), "statement": .string("改写"),
+        ]), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "memory_merge", args: .object([
+            "ids": .array([]), "topic": .string("作息"), "statement": .string("x"),
+        ]), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "memory_merge", args: .object([
+            "ids": .array([.string("f_1"), .string("f_1")]), "topic": .string("作息"), "statement": .string("x"),
+        ]), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "memory_merge", args: .object([
+            "ids": .array([.string("f_1"), .string("f_2")]), "topic": .string("  "), "statement": .string("x"),
+        ]), evidence: [12], events: baseEvents))
+        XCTAssertNotNil(GrowthGate.validateProposal(tool: "memory_merge", args: .object([
+            "ids": .array([.string("f_1"), .string("f_2")]), "topic": .string("作息"), "statement": .string(""),
+        ]), evidence: [12], events: baseEvents))
     }
 
     // MARK: - 4. 冻结门
@@ -166,7 +187,7 @@ final class GrowthGateTests: XCTestCase {
         let frozen = thawed + [
             growthEvent(2, "2026-12-21T09:10:00.000+08:00", op: "freeze", tool: "growth_freeze"),
         ]
-        for tool in ["style_note", "procedural_learn", "question_ask", "prospective_add", "relationship_propose", "user_model_propose"] {
+        for tool in ["style_note", "procedural_learn", "question_ask", "prospective_add", "relationship_propose", "user_model_propose", "memory_merge"] {
             XCTAssertEqual(GrowthGate.freezeError(events: frozen, tool: tool, args: .object([:])), .frozen, tool)
         }
         // 解冻后恢复

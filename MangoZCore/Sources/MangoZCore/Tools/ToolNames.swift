@@ -25,6 +25,7 @@ public enum ToolNames {
         "prospective.add": "prospective_add",
         "relationship.propose": "relationship_propose",
         "user_model.propose": "user_model_propose",
+        "memory.merge": "memory_merge",
         "constitution.update": "constitution_update",
         "seed.update": "seed_update",
         "ledger.edit": "ledger_edit",

@@ -1752,6 +1752,43 @@ public final class Projector: @unchecked Sendable {
                 kind: "fact", refID: id, seq: sourceSeq ?? event.seq, ts: event.ts,
                 toks: Bigram.index(statement)
             )
+        case "memory_merge":
+            // 2026-12-30：合并 / 改写关于你的模型事实（ids 1–20）。旧事实 superseded + 摘旧 FTS；新事实 id = f_<apply seq>。
+            let ids = (args["ids"]?.arrayValue ?? []).compactMap(\.stringValue)
+            guard !ids.isEmpty else { return }
+            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+            let rows = try box.rows("""
+                SELECT id, origin, weight FROM facts
+                WHERE status = 'active' AND about = 'self' AND id IN (\(placeholders));
+                """, ids.map { .text($0) })
+            let active = rows.compactMap { row -> (id: String, origin: String, weight: Double)? in
+                guard let id = row[0].stringValue, let origin = row[1].stringValue,
+                      let weight = row[2].doubleValue else { return nil }
+                return (id, origin, weight)
+            }
+            guard !active.isEmpty else { return }
+            let anyUserSaid = active.contains { $0.origin == "user_said" }
+            let maxWeight = active.map(\.weight).max() ?? 0.4
+            let newID = "f_\(event.seq)"
+            let topic = args.string("topic")
+            let statement = args.string("statement")
+            for old in active {
+                try box.run(
+                    "UPDATE facts SET status='superseded', superseded_by=?, updated_seq=? WHERE id=? AND status='active';",
+                    [.int(event.seq), .int(event.seq), .text(old.id)]
+                )
+                try SQLiteRecallIndex.unindex(box: box, kind: "fact", refID: old.id)
+            }
+            try insertFact(
+                id: newID, about: "self", topic: topic.isEmpty ? nil : topic, statement: statement,
+                origin: anyUserSaid ? "user_said" : "inference",
+                weight: anyUserSaid ? 1.0 : maxWeight,
+                sourceSeq: sourceSeq ?? event.seq, observedAt: event.ts, updatedSeq: event.seq
+            )
+            try replaceFTS(
+                kind: "fact", refID: newID, seq: sourceSeq ?? event.seq, ts: event.ts,
+                toks: Bigram.index(statement)
+            )
         case "procedural_learn":
             let id = "pr_\(event.seq)"
             let name = args.string("name")

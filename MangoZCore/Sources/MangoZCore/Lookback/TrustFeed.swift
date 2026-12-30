@@ -388,6 +388,7 @@ public struct TrustPage: Equatable, Sendable {
         case "prospective_add": return "记下承诺"
         case "relationship_propose": return "记下关系"
         case "user_model_propose": return "记下认识"
+        case "memory_merge": return "合并记忆"
         case "style_note", "procedural_learn": return "记下习惯"
         case "question_ask": return "向你提问"
         case "work_delegate": return "派了工作"

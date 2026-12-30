@@ -50,8 +50,8 @@ public struct ToolRegistryError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// 工具目录（P7.6 工具瘦身 + P8.2 工作台 + P11.1 自记 + P11.2 自唤醒管理）：33 项 = 常驻 18（可调 17：文件读 3 + 文件写 3 + 执行 2 + Web 2
-/// + 问询 1（`ask`）+ 读自己 3（`narrative_read` / `pointer` / `self_note`）+ 唤醒 2（`wake_schedule` / `wake_manage`）+ 生图 1；`approve` 是卡机制不算可调）+ 按需 15（修订 6 + 连接器 2 + 工作台 7）。
+/// 工具目录（P7.6 工具瘦身 + P8.2 工作台 + P11.1 自记 + P11.2 自唤醒管理）：34 项 = 常驻 18（可调 17：文件读 3 + 文件写 3 + 执行 2 + Web 2
+/// + 问询 1（`ask`）+ 读自己 3（`narrative_read` / `pointer` / `self_note`）+ 唤醒 2（`wake_schedule` / `wake_manage`）+ 生图 1；`approve` 是卡机制不算可调）+ 按需 16（修订 7 + 连接器 2 + 工作台 7）。
 ///
 /// 2026-12-24 瘦身前是 33 项：砍掉 `screen_capture` / `screen_act`（不上线占位）、`connector_subscribe`（订阅暂停）、
 /// `ledger_read`（调试用）、`growth_freeze`（设置里已有开关）、`skill_load`（无安装 UI）；`job_start` / `job_status` /
@@ -66,7 +66,7 @@ public enum ToolRegistry {
         "constitution_update", "seed_update", "ledger_edit",
     ]
 
-    /// 修订成长只允许这 6 个工具（不含任何第 7 个入口；`lint` 锁死）。`growth_freeze` 已砍，冻结在设置「成长」页开关。
+    /// 修订成长只允许这 7 个工具（不含任何第 8 个入口；`lint` 锁死）。`growth_freeze` 已砍，冻结在设置「成长」页开关。
     public static let revisionToolNames: [String] = GrowthGate.revisionToolNames
 
     /// P7.4：连接器 2 个按需工具（`group == "连接器"`；`lint` 锁死数量 2 且必须 enabled + 按需）。
@@ -334,7 +334,7 @@ public enum ToolRegistry {
             ],
             required: ["connector", "tool"]
         ),
-        // ── 按需 · 自我修订（6，P6；growth_freeze 已砍，设置「成长」页开关替代）
+        // ── 按需 · 自我修订（7，P6；growth_freeze 已砍，设置「成长」页开关替代）
         item(
             "style_note", group: "自我修订", resident: false,
             effect: .write, gate: .auto, timeout: 10,
@@ -403,6 +403,18 @@ public enum ToolRegistry {
             ],
             required: ["topic", "statement", "evidence"]
         ),
+        item(
+            "memory_merge", group: "自我修订", resident: false,
+            effect: .write, gate: .confirm, timeout: 10,
+            summary: "把关于你的 1–20 条活跃事实合并 / 改写成一条（ids 取自 narrative_read table=facts 的 f_…）；发确认卡；旧的几条不再记得（原文仍在账本），回执带新事实 id。",
+            properties: [
+                "ids": JSONSchema.array(items: .string(minLength: 1, maxLength: 40, description: "现有活跃事实 id（f_…）"), minItems: 1, maxItems: 20),
+                "topic": JSONSchema.string(minLength: 1, maxLength: 80, description: "合并后的主题（简短）"),
+                "statement": JSONSchema.string(minLength: 1, maxLength: 500, description: "合并后的说法（一两句，别丢原有信息）"),
+                "evidence": JSONSchema.array(items: .integer(minimum: 1), minItems: 1, maxItems: 20),
+            ],
+            required: ["ids", "topic", "statement", "evidence"]
+        ),
         // ── 生图（常驻第 15、可调第 15；P3 设计 §8）
         item(
             "generate_image", group: "生图", effect: .external, gate: .confirm, timeout: 620,
@@ -445,9 +457,9 @@ public enum ToolRegistry {
         return true
     }
 
-    /// 用户回合的请求 `tools`：常驻 + 已启用按需（修订 6 + 连接器 2 + 工作台 7 = 15）→ steady / W4 = 32 / 30。
+    /// 用户回合的请求 `tools`：常驻 + 已启用按需（修订 7 + 连接器 2 + 工作台 7 = 16）→ steady / W4 = 33 / 31。
     /// 能力档（P7.4）：W1 关连接器 / 修订 → 常驻 17 / 15 + 工作台 7；W2 / W3 只开连接器读（2）→ 19 / 17 + 7；
-    /// W4 / steady 32 / 30。
+    /// W4 / steady 33 / 31。
     /// 醒来回合用 `wakeSpecs`（常驻 + 只读 `work_status` / `work_diff`）；其余按需在醒来回合由 `rejectWakeTool` 拒。
     public static func userTurnSpecs(
         webEnabled: Bool, capabilities: CapabilityProfile = .steady
@@ -471,17 +483,17 @@ public enum ToolRegistry {
         wakeSpecs(webEnabled: webEnabled).map(\.name)
     }
 
-    /// 15 个按需能力的名字（目录顺序：连接器 2 + 修订 6 + 工作台 7）。
+    /// 16 个按需能力的名字（目录顺序：连接器 2 + 修订 7 + 工作台 7）。
     public static var onDemandNames: [String] {
         catalog.filter { !$0.resident }.map(\.spec.name)
     }
 
-    /// 已启用按需能力（目录顺序；steady = 连接器 2 + 修订 6 = 8）。
+    /// 已启用按需能力（目录顺序；steady = 连接器 2 + 修订 7 = 9）。
     public static var enabledOnDemandNames: [String] {
         enabledOnDemandNames(capabilities: .steady)
     }
 
-    /// 按能力档过滤后的已启用按需能力（W1 = []；W2 / W3 = 连接器 2；W4 / steady = 8）。
+    /// 按能力档过滤后的已启用按需能力（W1 = []；W2 / W3 = 连接器 2；W4 / steady = 9）。
     public static func enabledOnDemandNames(capabilities: CapabilityProfile) -> [String] {
         catalog.compactMap { item -> String? in
             guard isExposedOnDemand(item, capabilities: capabilities) else { return nil }
@@ -530,8 +542,9 @@ public enum ToolRegistry {
             let tail = capabilities.revisionTools ? "；修订只在你说话的回合可调，醒来回合只读。" : "。"
             lines.append("- 按需能力（要用时再取）：\(onDemand.joined(separator: "、"))\(tail)")
             if capabilities.revisionTools {
-                lines.append("- 修订成长只能走这 6 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止（冻结 / 解冻在设置「成长」页）。")
+                lines.append("- 修订成长只能走这 7 个工具；宪法、出厂人格、账本旧行没有工具能改；冻结时全部修订停止（冻结 / 解冻在设置「成长」页）。")
                 lines.append("- 记你认识的人或宠物（朋友 / 同事 / 家人 / 宠物等，说出了名字或关系）用 relationship_propose（name=名字，rel=关系，可附一句说明）；只说自己的情况 / 偏好才用 user_model_propose；回复里别复述 rcpt_… / seq 这类内部编号。")
+                lines.append("- 同一主题（或同一说法）已经有活跃事实时，user_model_propose / style_note 会被拒——别叠新的：要改一条或把几条并成一条，用 memory_merge（ids 取 narrative_read table=facts 的 f_…，topic / statement 写合并后的说法，evidence 给证据 seq；发确认卡）。")
                 lines.append("- 用户给的是多步骤流程（先…再…最后…，或「以后就按这个步骤来」）用 procedural_learn（name / when_to_use / steps 列表）；说话语气、回复长短、用词等个人偏好 / 默契才用 style_note；别把流程记成 style_note。")
             }
         }
@@ -597,8 +610,8 @@ public enum ToolRegistry {
     public static func lint(_ items: [ToolCatalogItem] = ToolRegistry.catalog) -> [String] {
         var issues: [String] = []
         var seen = Set<String>()
-        if revisionToolNames.count != 6 {
-            issues.append("修订工具名单必须恰好 6 个（当前 \(revisionToolNames.count) 个）")
+        if revisionToolNames.count != 7 {
+            issues.append("修订工具名单必须恰好 7 个（当前 \(revisionToolNames.count) 个）")
         }
         if Set(revisionToolNames).count != revisionToolNames.count {
             issues.append("修订工具名单有重名")
@@ -636,7 +649,7 @@ public enum ToolRegistry {
             }
             seen.insert(name)
             if item.group == "自我修订" && !revisionToolNames.contains(name) {
-                issues.append("目录里出现第 7 个修订入口：\(name)")
+                issues.append("目录里出现第 \(revisionToolNames.count + 1) 个修订入口：\(name)")
             }
             if revisionToolNames.contains(name) && item.group != "自我修订" {
                 issues.append("修订工具 \(name) 必须在「自我修订」组")

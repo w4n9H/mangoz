@@ -99,6 +99,7 @@ public struct RevisionBoard: Equatable, Sendable {
         case "prospective_add": "承诺"
         case "relationship_propose": "关系"
         case "user_model_propose": "用户模型"
+        case "memory_merge": "用户模型"
         default: tool
         }
     }
@@ -119,6 +120,9 @@ public struct RevisionBoard: Equatable, Sendable {
             return "记住关系：\(args.string("name"))"
         case "user_model_propose":
             return "记下关于你：\(args.string("topic"))"
+        case "memory_merge":
+            let count = (args["ids"]?.arrayValue ?? []).count
+            return "合并 \(count) 条关于你的记忆：\(args.string("topic"))"
         default:
             return tool
         }

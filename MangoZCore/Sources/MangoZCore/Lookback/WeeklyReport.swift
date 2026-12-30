@@ -177,7 +177,7 @@ public struct WeeklyReport: Equatable, Sendable {
             raw = note.isEmpty ? payload.args.string("trait") : note
         case "procedural_learn":
             raw = payload.args.string("name")
-        case "user_model_propose":
+        case "user_model_propose", "memory_merge":
             raw = payload.args.string("statement")
         case "relationship_propose":
             raw = payload.args.string("name")

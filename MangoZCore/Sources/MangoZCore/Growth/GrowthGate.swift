@@ -14,19 +14,21 @@ public enum GrowthGateError: Error, Equatable, Sendable {
 
 /// 统一证据门 / 提案校验 / 冻结门 / 自动修订周预算（纯函数，读账本事件）。
 public enum GrowthGate {
-    /// 6 个修订工具（与 `ToolRegistry` 自我修订组一致；`growth_freeze` 已砍，冻结走设置开关）。
+    /// 7 个修订工具（与 `ToolRegistry` 自我修订组一致；`growth_freeze` 已砍，冻结走设置开关）。
     public static let revisionToolNames: [String] = [
         "style_note", "procedural_learn", "question_ask",
         "prospective_add", "relationship_propose", "user_model_propose",
+        "memory_merge",
     ]
-    /// 会写 `growth(propose)` 的 6 个工具（不含 `growth_freeze`；`question_ask` 另走问询卡不落提案）。
+    /// 会写 `growth(propose)` 的 7 个工具（不含 `growth_freeze`；`question_ask` 另走问询卡不落提案）。
     public static let proposalToolNames: [String] = [
         "style_note", "procedural_learn", "question_ask",
         "prospective_add", "relationship_propose", "user_model_propose",
+        "memory_merge",
     ]
-    /// 需确认卡的 3 个修订工具。
+    /// 需确认卡的 4 个修订工具。
     public static let confirmToolNames: [String] = [
-        "prospective_add", "relationship_propose", "user_model_propose",
+        "prospective_add", "relationship_propose", "user_model_propose", "memory_merge",
     ]
     /// 自动修订周预算计数的工具（`style_note` + `procedural_learn` 合计）。
     public static let autoRevisionToolNames: [String] = ["style_note", "procedural_learn"]
@@ -71,9 +73,10 @@ public enum GrowthGate {
         return value
     }
 
-    /// 工具 ∈ 6 个可提案工具（不含 `growth_freeze`）；args 非空对象；证据过门；
+    /// 工具 ∈ 7 个可提案工具（不含 `growth_freeze`）；args 非空对象；证据过门；
     /// `style_note` 另守「单次对话不生效」（observed 需 ≥2 条不同 `user_message` seq）；
-    /// `user_model_propose` 只认 `origin ∈ {user_said, inference}`。
+    /// `user_model_propose` 只认 `origin ∈ {user_said, inference}`；
+    /// `memory_merge` 守 `ids`（1–20 条互不重复的 `f_…`）+ 非空 `topic` / `statement`。
     public static func validateProposal(
         tool: String, args: JSONValue, evidence: [Int64], events: [LedgerEvent]
     ) -> GrowthGateError? {
@@ -104,6 +107,18 @@ public enum GrowthGate {
             guard userModelOrigin(args: args) != nil else {
                 return .invalidArgs("origin 只能是 user_said 或 inference")
             }
+        case "memory_merge":
+            let ids = (args["ids"]?.arrayValue ?? []).compactMap(\.stringValue)
+            guard (1...20).contains(ids.count), Set(ids).count == ids.count,
+                  ids.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                return .invalidArgs("ids 需要 1–20 条互不重复的事实 id（如 f_12）")
+            }
+            guard !args.string("topic").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .invalidArgs("topic 不能为空")
+            }
+            guard !args.string("statement").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .invalidArgs("statement 不能为空")
+            }
         default:
             break
         }
@@ -112,7 +127,7 @@ public enum GrowthGate {
 
     // MARK: - 冻结门
 
-    /// 冻结时 6 个修订工具一律 `frozen`（解冻在设置「成长」页开关，不走工具）。
+    /// 冻结时 7 个修订工具一律 `frozen`（解冻在设置「成长」页开关，不走工具）。
     public static func freezeError(
         events: [LedgerEvent], tool: String, args: JSONValue
     ) -> GrowthGateError? {

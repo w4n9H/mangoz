@@ -68,7 +68,7 @@ private final class RevisionMockModel: ModelClient, @unchecked Sendable {
     }
 }
 
-/// P6.3：6 个修订工具的 ToolExecutor 契约、确认卡批准回放、冻结门与预算。
+/// P6.3：7 个修订工具的 ToolExecutor 契约、确认卡批准回放、冻结门与预算。
 /// （P7.6 工具瘦身：`growth_freeze` / `skill_load` 已砍——冻结走设置「成长」页开关，技能无 UI 不做）
 final class RevisionToolsTests: XCTestCase {
     private var base: URL!
@@ -650,7 +650,7 @@ final class RevisionToolsTests: XCTestCase {
         let u2 = try await appendUser("我确实晚上写代码")
         let saidArgs: JSONValue = .object([
             "topic": .string("习惯"),
-            "statement": .string("晚上写代码"),
+            "statement": .string("深夜写代码更专注"),
             "evidence": .array([.int(u2.seq)]),
         ])
         let second = try await execute("user_model_propose", saidArgs)
@@ -695,6 +695,228 @@ final class RevisionToolsTests: XCTestCase {
         XCTAssertEqual(badOrigin.status, .error)
         XCTAssertEqual(badOrigin.errorKind, .toolInvalidArgs)
         XCTAssertEqual(try growthEvents().count, growthBefore)
+    }
+
+    // MARK: - 记忆合并正文（A + C，2026-12-30）
+
+    /// 发起确认型提案 → 用户点头 → 批准回放；返回回执。
+    private func proposeApproveReplay(
+        _ tool: String, _ args: JSONValue, callID: String
+    ) async throws -> ToolExecution {
+        let pending = try await execute(tool, args)
+        XCTAssertEqual(pending.status, .pendingApproval, "\(tool): \(pending.message ?? "")")
+        let approvalID = try XCTUnwrap(pending.approvalID)
+        let approved = try await center.approve(approvalID)
+        return try await executor.executeApproved(
+            approvalID: approvalID, callID: callID, tool: tool,
+            arguments: args, turn: nil, approvalSeq: approved.decidedSeq
+        )
+    }
+
+    /// 最后一条 `growth(apply)` 的 seq（合并 / 用户模型新事实 id 规则：`f_<apply seq>`）。
+    private func lastApplySeq() throws -> Int64 {
+        try XCTUnwrap(try events().last(where: {
+            $0.type == .growth && GrowthPayload(json: $0.payload).op == "apply"
+        })?.seq)
+    }
+
+    private func mergeArgs(
+        ids: [String], topic: String, statement: String, evidence: [Int64]
+    ) -> JSONValue {
+        .object([
+            "ids": .array(ids.map { .string($0) }),
+            "topic": .string(topic),
+            "statement": .string(statement),
+            "evidence": .array(evidence.map { .int($0) }),
+        ])
+    }
+
+    func testMemoryMergeProposeApproveSupersedesOldFactsAndWritesMergedFact() async throws {
+        let u1 = try await appendUser("我一般晚上写代码")
+        let u2 = try await appendUser("周末喜欢安静待着")
+        let first = try await proposeApproveReplay(
+            "user_model_propose",
+            .object([
+                "topic": .string("作息"), "statement": .string("晚上写代码"),
+                "evidence": .array([.int(u1.seq)]), "origin": .string("inference"),
+            ]),
+            callID: "c_f1"
+        )
+        XCTAssertEqual(first.status, .ok, first.message ?? "")
+        let oldOne = "f_\(try lastApplySeq())"
+        let second = try await proposeApproveReplay(
+            "user_model_propose",
+            .object([
+                "topic": .string("周末"), "statement": .string("周末喜欢安静"),
+                "evidence": .array([.int(u2.seq)]),
+            ]),
+            callID: "c_f2"
+        )
+        XCTAssertEqual(second.status, .ok, second.message ?? "")
+        let oldTwo = "f_\(try lastApplySeq())"
+        XCTAssertEqual(try projector.facts(about: "self").count, 2)
+
+        let args = mergeArgs(
+            ids: [oldOne, oldTwo], topic: "作息",
+            statement: "晚上写代码，周末喜欢安静", evidence: [u1.seq, u2.seq]
+        )
+        let pending = try await execute("memory_merge", args)
+        XCTAssertEqual(pending.status, .pendingApproval, pending.message ?? "")
+        let approvalID = try XCTUnwrap(pending.approvalID)
+        let requested = ApprovalPayload(json: try XCTUnwrap(
+            try events().last(where: { $0.type == .approval })?.payload
+        ))
+        XCTAssertEqual(requested.preview.title, "我想把关于你的 2 条合并成一条：作息")
+        XCTAssertEqual(requested.preview.lines, [
+            "· 晚上写代码", "· 周末喜欢安静",
+            "→ 晚上写代码，周末喜欢安静",
+            "证据：seq \(u1.seq)、seq \(u2.seq)",
+        ])
+        XCTAssertTrue(requested.preview.note.contains("旧的几条不再记得"))
+        XCTAssertTrue(requested.tool == "memory_merge")
+        let proposal = try XCTUnwrap(try projector.growthProposal(id: "gp_\(requested.callSeq)"))
+        XCTAssertEqual(proposal.status, "proposed")
+
+        let approved = try await center.approve(approvalID)
+        let replay = try await executor.executeApproved(
+            approvalID: approvalID, callID: "c_merge", tool: "memory_merge",
+            arguments: args, turn: nil, approvalSeq: approved.decidedSeq
+        )
+        XCTAssertEqual(replay.status, .ok, replay.message ?? "")
+        XCTAssertEqual(replay.summary, "合并了 2 条关于你的记忆：作息")
+        let applySeq = try lastApplySeq()
+        let mergedID = "f_\(applySeq)"
+        XCTAssertEqual(replay.meta?.objectValue?["fact_id"]?.stringValue, mergedID)
+        XCTAssertTrue(replay.content.contains("新事实 \(mergedID)"), replay.content)
+
+        let oldOneAfter = try XCTUnwrap(try projector.fact(id: oldOne))
+        XCTAssertEqual(oldOneAfter.status, "superseded")
+        XCTAssertEqual(oldOneAfter.supersededBy, applySeq)
+        XCTAssertEqual(try projector.fact(id: oldTwo)?.status, "superseded")
+        let active = try projector.facts(about: "self")
+        XCTAssertEqual(active.map(\.id), [mergedID])
+        let merged = try XCTUnwrap(active.first)
+        XCTAssertEqual(merged.topic, "作息")
+        XCTAssertEqual(merged.statement, "晚上写代码，周末喜欢安静")
+        XCTAssertEqual(merged.origin, "user_said", "任一条 user_said → 合并后 user_said")
+        XCTAssertEqual(merged.weight, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(merged.sourceSeq, u1.seq)
+        // 旧的几条不再被 narrative_read 列出
+        let listed = try await execute("narrative_read", .object(["table": .string("facts")]))
+        XCTAssertTrue(listed.content.contains(mergedID), listed.content)
+        XCTAssertFalse(listed.content.contains(oldOne))
+        XCTAssertFalse(listed.content.contains(oldTwo))
+    }
+
+    func testMemoryMergeAllInferenceKeepsInferenceAndValidationWritesNothing() async throws {
+        let u = try await appendUser("我大概晚上效率高")
+        let single = try await proposeApproveReplay(
+            "user_model_propose",
+            .object([
+                "topic": .string("作息"), "statement": .string("大概晚上效率高"),
+                "evidence": .array([.int(u.seq)]), "origin": .string("inference"),
+            ]),
+            callID: "c_inf1"
+        )
+        XCTAssertEqual(single.status, .ok, single.message ?? "")
+        let oldID = "f_\(try lastApplySeq())"
+
+        // 不存在的 id / 重复 id / 缺 topic → 拒且零 growth（不出卡）
+        let growthBefore = try growthEvents().count
+        let approvalsBefore = try projector.approvals().count
+        let missing = try await execute(
+            "memory_merge",
+            mergeArgs(ids: [oldID, "f_99999"], topic: "作息", statement: "合并", evidence: [u.seq])
+        )
+        XCTAssertEqual(missing.status, .error)
+        XCTAssertEqual(missing.errorKind, .toolInvalidArgs)
+        XCTAssertTrue(missing.message?.contains("f_99999") ?? false, missing.message ?? "")
+        let duplicate = try await execute(
+            "memory_merge",
+            mergeArgs(ids: [oldID, oldID], topic: "作息", statement: "合并", evidence: [u.seq])
+        )
+        XCTAssertEqual(duplicate.status, .error)
+        XCTAssertEqual(duplicate.errorKind, .toolInvalidArgs)
+        let emptyTopic = try await execute(
+            "memory_merge",
+            mergeArgs(ids: [oldID], topic: "  ", statement: "合并", evidence: [u.seq])
+        )
+        XCTAssertEqual(emptyTopic.status, .error)
+        XCTAssertEqual(try growthEvents().count, growthBefore)
+        XCTAssertEqual(try projector.approvals().count, approvalsBefore)
+
+        // 单条改写：全是 inference → 合并后仍 inference（weight 0.4）
+        let replay = try await proposeApproveReplay(
+            "memory_merge",
+            mergeArgs(ids: [oldID], topic: "效率", statement: "晚上效率更高", evidence: [u.seq]),
+            callID: "c_inf_merge"
+        )
+        XCTAssertEqual(replay.status, .ok, replay.message ?? "")
+        XCTAssertEqual(replay.summary, "合并了 1 条关于你的记忆：效率")
+        let applySeq = try lastApplySeq()
+        let merged = try XCTUnwrap(try projector.fact(id: "f_\(applySeq)"))
+        XCTAssertEqual(merged.origin, "inference")
+        XCTAssertEqual(merged.weight, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(merged.topic, "效率")
+        XCTAssertEqual(merged.statement, "晚上效率更高")
+        XCTAssertEqual(try projector.fact(id: oldID)?.status, "superseded")
+    }
+
+    func testUserModelProposeAndStyleNoteRejectDuplicateTopicAndPointToMerge() async throws {
+        let u1 = try await appendUser("我一般晚上写代码")
+        let u2 = try await appendUser("确实，晚上写")
+        let first = try await proposeApproveReplay(
+            "user_model_propose",
+            .object([
+                "topic": .string("作息"), "statement": .string("晚上写代码"),
+                "evidence": .array([.int(u1.seq)]),
+            ]),
+            callID: "c_dup_seed"
+        )
+        XCTAssertEqual(first.status, .ok, first.message ?? "")
+        let existingID = "f_\(try lastApplySeq())"
+
+        // 同 topic 再叠一条 → 拒（tool_invalid_args），指向现有 id + memory_merge，零 growth
+        let growthBefore = try growthEvents().count
+        let dupModel = try await execute(
+            "user_model_propose",
+            .object([
+                "topic": .string(" 作息 "), "statement": .string("晚上写代码比较多"),
+                "evidence": .array([.int(u2.seq)]),
+            ])
+        )
+        XCTAssertEqual(dupModel.status, .error)
+        XCTAssertEqual(dupModel.errorKind, .toolInvalidArgs)
+        XCTAssertTrue(dupModel.message?.contains(existingID) ?? false, dupModel.message ?? "")
+        XCTAssertTrue(dupModel.message?.contains("memory_merge") ?? false, dupModel.message ?? "")
+
+        // 同说法（statement）也拒：不同 topic 但说法一样
+        let dupStatement = try await execute(
+            "user_model_propose",
+            .object([
+                "topic": .string("别的"), "statement": .string("晚上写代码"),
+                "evidence": .array([.int(u2.seq)]),
+            ])
+        )
+        XCTAssertEqual(dupStatement.status, .error)
+        XCTAssertTrue(dupStatement.message?.contains(existingID) ?? false, dupStatement.message ?? "")
+
+        // style_note 同 trait 也拒
+        let dupStyle = try await execute(
+            "style_note",
+            styleArgs(trait: "作息", note: "晚上写代码多一点", evidence: [u1.seq, u2.seq], conf: "explicit")
+        )
+        XCTAssertEqual(dupStyle.status, .error)
+        XCTAssertEqual(dupStyle.errorKind, .toolInvalidArgs)
+        XCTAssertTrue(dupStyle.message?.contains("memory_merge") ?? false, dupStyle.message ?? "")
+        XCTAssertEqual(try growthEvents().count, growthBefore, "去重拒绝零 growth 写入")
+
+        // 被拒后走 memory_merge 改写同一 id → 出卡（改写是合法出路）
+        let rewrite = try await execute(
+            "memory_merge",
+            mergeArgs(ids: [existingID], topic: "作息", statement: "晚上写代码比较多", evidence: [u2.seq])
+        )
+        XCTAssertEqual(rewrite.status, .pendingApproval, rewrite.message ?? "")
     }
 
     // MARK: - 24h 拒绝记忆
@@ -760,6 +982,11 @@ final class RevisionToolsTests: XCTestCase {
             ("prospective_add", .object(["kind": .string("promise"), "title": .string("冻着还能记吗")])),
             ("relationship_propose", .object(["name": .string("冻"), "rel": .string("测试")])),
             ("user_model_propose", .object([
+                "topic": .string("冻"), "statement": .string("冻结中"),
+                "evidence": .array([.int(u1.seq)]),
+            ])),
+            ("memory_merge", .object([
+                "ids": .array([.string("f_1"), .string("f_2")]),
                 "topic": .string("冻"), "statement": .string("冻结中"),
                 "evidence": .array([.int(u1.seq)]),
             ])),
@@ -846,7 +1073,7 @@ final class RevisionToolsTests: XCTestCase {
         let result = try await runtime.send("以后回我短一点")
         XCTAssertEqual(result.reply, "好。")
         let firstRequest = try XCTUnwrap(model.requests.first)
-        XCTAssertEqual(firstRequest.tools.count, 30, "用户回合：常驻 15 + 按需 15（连接器 2 + 修订 6 + 工作台 7，无 DeepSeek key）")
+        XCTAssertEqual(firstRequest.tools.count, 31, "用户回合：常驻 15 + 按需 16（连接器 2 + 修订 7 + 工作台 7，无 DeepSeek key）")
         let toolNames = firstRequest.tools.compactMap {
             $0.objectValue?["function"]?.objectValue?["name"]?.stringValue
         }

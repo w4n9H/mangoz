@@ -198,7 +198,8 @@ public enum ToolFeed {
         if status == .error || status == .denied || status == .timeout, !message.isEmpty {
             switch tool {
             case "style_note", "procedural_learn", "question_ask", "prospective_add",
-                 "relationship_propose", "user_model_propose", "growth_freeze", "skill_load":
+                 "relationship_propose", "user_model_propose", "memory_merge",
+                 "growth_freeze", "skill_load":
                 return message
             default:
                 break
@@ -229,6 +230,10 @@ public enum ToolFeed {
             let topic = args.string("topic")
             if !topic.isEmpty { return "记下关于你：\(topic)" }
             return summary.isEmpty ? "记下关于你" : summary
+        case "memory_merge":
+            let topic = args.string("topic")
+            if !topic.isEmpty { return "合并记忆：\(topic)" }
+            return summary.isEmpty ? "合并记忆" : summary
         case "growth_freeze":
             if !summary.isEmpty { return summary }
             return args.bool("frozen") ? "冻结成长" : "解冻成长"

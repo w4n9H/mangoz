@@ -621,7 +621,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return try await performQuestionAsk(
                 args: args, callID: callID, callSeq: callSeq
             )
-        case "prospective_add", "relationship_propose", "user_model_propose":
+        case "prospective_add", "relationship_propose", "user_model_propose", "memory_merge":
             return try await performConfirmRevision(
                 tool: tool, args: args, callID: callID, callSeq: callSeq,
                 approved: approved, approvalID: approvalID
@@ -2217,6 +2217,9 @@ public final class ToolExecutor: ToolRunning, Sendable {
             return "记住关系：\(args.string("name"))"
         case "user_model_propose":
             return "记下关于你：\(args.string("topic"))"
+        case "memory_merge":
+            let count = (args["ids"]?.arrayValue ?? []).count
+            return "合并了 \(count) 条关于你的记忆：\(args.string("topic"))"
         default:
             return tool
         }
@@ -2231,7 +2234,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
     }
 
     private static func confirmPreview(
-        tool: String, args: JSONValue, evidence: [Int64]
+        tool: String, args: JSONValue, evidence: [Int64], oldStatements: [String] = []
     ) -> ApprovalPreview {
         switch tool {
         case "prospective_add":
@@ -2265,6 +2268,19 @@ public final class ToolExecutor: ToolRunning, Sendable {
                 effect: "write",
                 note: "确认后记为事实；推断不会自动升格，除非你明说；30 分钟不点默认拒"
             )
+        case "memory_merge":
+            let topic = args.string("topic")
+            let statement = args.string("statement")
+            let evidenceText = evidence.map { "seq \($0)" }.joined(separator: "、")
+            var lines = oldStatements.map { "· \($0)" }
+            lines.append("→ \(statement)")
+            lines.append("证据：\(evidenceText)")
+            return ApprovalPreview(
+                title: "我想把关于你的 \(oldStatements.count) 条合并成一条：\(topic)",
+                lines: lines,
+                effect: "write",
+                note: "确认后旧的几条不再记得（原文仍在账本）；30 分钟不点默认拒"
+            )
         default:
             return ApprovalPreview(
                 title: tool, lines: [], effect: "write", note: "30 分钟不点默认拒"
@@ -2290,6 +2306,15 @@ public final class ToolExecutor: ToolRunning, Sendable {
             tool: tool, args: args, evidence: evidence, events: try evidenceEvents(for: evidence)
         ) {
             return Self.revisionOutcome(for: error)
+        }
+        if tool == "style_note" {
+            let trait = args.string("trait")
+            let note = args.string("note")
+            if let duplicate = try duplicateFactOutcome(
+                topic: trait, statement: note.isEmpty ? trait : note
+            ) {
+                return duplicate
+            }
         }
         let proposalID = GrowthGate.proposalID(callSeq: callSeq)
         let allowed: Bool
@@ -2378,7 +2403,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             )
         }
         let evidence: [Int64]
-        if tool == "user_model_propose" {
+        if tool == "user_model_propose" || tool == "memory_merge" {
             evidence = args.int64Array("evidence")
         } else if let seq = try projector.lastEvent(type: .userMessage)?.seq {
             evidence = [seq]
@@ -2390,13 +2415,22 @@ public final class ToolExecutor: ToolRunning, Sendable {
         ) {
             return Self.revisionOutcome(for: error)
         }
+        if let precheck = try revisionPrecheck(tool: tool, args: args) { return precheck }
+        let oldStatements: [String]
+        if tool == "memory_merge" {
+            oldStatements = try mergeFactsLookup(args).facts.map(\.statement)
+        } else {
+            oldStatements = []
+        }
         let proposalID = GrowthGate.proposalID(callSeq: callSeq)
         let proposeEvent = try await writer.appendGrowth(
             op: "propose", tool: tool, proposalID: proposalID,
             args: args, evidence: evidence, source: .assistant
         )
         try projector.apply(proposeEvent)
-        let preview = Self.confirmPreview(tool: tool, args: args, evidence: evidence)
+        let preview = Self.confirmPreview(
+            tool: tool, args: args, evidence: evidence, oldStatements: oldStatements
+        )
         let id = idGen.entityID(prefix: "appr_")
         let expires = Timestamp.string(from: clock.now().addingTimeInterval(approvalTTL))
         let approval = ApprovalPayload(
@@ -2416,7 +2450,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
     ) async throws -> ToolOutcome {
         // P10.5 补（M3）：只查所需事件（最新 user_message + 证据 seq），不再全量读账本
         let evidence: [Int64]
-        if tool == "user_model_propose" {
+        if tool == "user_model_propose" || tool == "memory_merge" {
             evidence = args.int64Array("evidence")
         } else if let seq = try projector.lastEvent(type: .userMessage)?.seq {
             evidence = [seq]
@@ -2428,6 +2462,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
         ) {
             return Self.revisionOutcome(for: error)
         }
+        if let precheck = try revisionPrecheck(tool: tool, args: args) { return precheck }
         let proposalID = GrowthGate.proposalID(callSeq: callSeq)
         let proposeEvent = try await writer.appendGrowth(
             op: "propose", tool: tool, proposalID: proposalID,
@@ -2439,17 +2474,7 @@ public final class ToolExecutor: ToolRunning, Sendable {
             args: args, evidence: evidence, source: .assistant
         )
         try projector.apply(applyEvent)
-        let summary = Self.revisionAppliedSummary(tool: tool, args: args)
-        if tool == "prospective_add" {
-            let prospectID = "p_\(applyEvent.seq)"
-            return ToolOutcome(
-                status: .ok,
-                content: "\(summary)（承诺 \(prospectID)）",
-                summary: summary,
-                meta: .object(["prospect_id": .string(prospectID)])
-            )
-        }
-        return ToolOutcome(status: .ok, content: summary, summary: summary)
+        return try appliedRevisionOutcome(tool: tool, args: args, applySeq: applyEvent.seq)
     }
 
     private func applyConfirmRevision(
@@ -2469,18 +2494,108 @@ public final class ToolExecutor: ToolRunning, Sendable {
             args: args, evidence: evidence, source: .user
         )
         try projector.apply(applyEvent)
+        // 落账即投影出 `p_<growth apply seq>` / `f_<growth apply seq>`；回执带 id，模型随后 wake_schedule 用 prospective_id 绑定而不是再用 title 新建 / 记住新事实 id
+        return try appliedRevisionOutcome(tool: tool, args: args, applySeq: applyEvent.seq)
+    }
+
+    /// 写 propose 前的额外校验（零写入）：
+    /// C 写入端去重 —— `user_model_propose` 同 topic / 同 statement 已有活跃事实 → 拒并指向 `memory_merge`；
+    /// A —— `memory_merge` 的 ids 必须全是活跃的 about=self 事实。
+    private func revisionPrecheck(tool: String, args: JSONValue) throws -> ToolOutcome? {
+        switch tool {
+        case "user_model_propose":
+            return try duplicateFactOutcome(
+                topic: args.string("topic"), statement: args.string("statement")
+            )
+        case "memory_merge":
+            return try mergeFactsLookup(args).failure
+        default:
+            return nil
+        }
+    }
+
+    /// 写入端去重：同主题（归一化后）或同说法已有 active 事实 → 拒，提示模型改走 `memory_merge`。
+    private func duplicateFactOutcome(topic: String, statement: String) throws -> ToolOutcome? {
+        let normalizedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedStatement = statement.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for fact in try projector.facts(about: "self") {
+            let factTopic = (fact.topic ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let factStatement = fact.statement.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let sameTopic = !normalizedTopic.isEmpty && factTopic == normalizedTopic
+            let sameStatement = !normalizedStatement.isEmpty && factStatement == normalizedStatement
+            guard sameTopic || sameStatement else { continue }
+            let snippet = fact.statement.count > 80
+                ? String(fact.statement.prefix(80)) + "…"
+                : fact.statement
+            return ToolOutcome(
+                status: .error, errorKind: .toolInvalidArgs,
+                message: "已经有一条同类事实 \(fact.id)（\(snippet)）。别叠新的：要改写或合并已有记忆，用 memory_merge（ids 带上 \(fact.id)）"
+            )
+        }
+        return nil
+    }
+
+    /// `memory_merge` 目标事实校验：每条 id 必须是存在的、active 的关于自己的事实；返回命中列表或失败结果。
+    private func mergeFactsLookup(
+        _ args: JSONValue
+    ) throws -> (facts: [ProjectedFact], failure: ToolOutcome?) {
+        let ids = (args["ids"]?.arrayValue ?? []).compactMap(\.stringValue)
+        var facts: [ProjectedFact] = []
+        for id in ids {
+            guard let fact = try projector.fact(id: id) else {
+                return ([], ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs,
+                    message: "事实 \(id) 不存在（从 narrative_read table=facts 取 f_… 现存的 id）"
+                ))
+            }
+            guard fact.status == "active" else {
+                return ([], ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs,
+                    message: "事实 \(id) 已不在活跃状态（\(fact.status)），不能合并"
+                ))
+            }
+            guard fact.about == "self" else {
+                return ([], ToolOutcome(
+                    status: .error, errorKind: .toolInvalidArgs,
+                    message: "memory_merge 只能合并关于你的模型事实（\(id) 的 about=\(fact.about)）"
+                ))
+            }
+            facts.append(fact)
+        }
+        return (facts, nil)
+    }
+
+    /// 修订工具生效后的回执：`prospective_add` 带 `prospect_id`、`memory_merge` 带 `fact_id`。
+    private func appliedRevisionOutcome(
+        tool: String, args: JSONValue, applySeq: Int64
+    ) throws -> ToolOutcome {
         let summary = Self.revisionAppliedSummary(tool: tool, args: args)
-        if tool == "prospective_add" {
-            // 落账即投影出 `p_<growth apply seq>`；回执带 id，模型随后 wake_schedule 用 prospective_id 绑定而不是再用 title 新建
-            let prospectID = "p_\(applyEvent.seq)"
+        switch tool {
+        case "prospective_add":
+            let prospectID = "p_\(applySeq)"
             return ToolOutcome(
                 status: .ok,
                 content: "\(summary)（承诺 \(prospectID)）",
                 summary: summary,
                 meta: .object(["prospect_id": .string(prospectID)])
             )
+        case "memory_merge":
+            let factID = "f_\(applySeq)"
+            guard try projector.fact(id: factID) != nil else {
+                return ToolOutcome(
+                    status: .error, errorKind: .toolFailed,
+                    message: "要合并的记忆已经不在，没合并"
+                )
+            }
+            return ToolOutcome(
+                status: .ok,
+                content: "\(summary)（新事实 \(factID)）",
+                summary: summary,
+                meta: .object(["fact_id": .string(factID)])
+            )
+        default:
+            return ToolOutcome(status: .ok, content: summary, summary: summary)
         }
-        return ToolOutcome(status: .ok, content: summary, summary: summary)
     }
 
     // MARK: - 问询卡 ask（P3.5）

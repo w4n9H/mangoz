@@ -187,7 +187,7 @@ final class AgentRuntimeTests: XCTestCase {
         let request = try XCTUnwrap(mock.requests.first)
         XCTAssertEqual(request.model, "MiniMax-M4")
         XCTAssertTrue(request.stream, "P3.4：runTurn 走 stream")
-        XCTAssertEqual(request.tools.count, 30, "用户回合：常驻 15 + 按需 15（连接器 2 + 修订 6 + 工作台 7，无 DeepSeek key）")
+        XCTAssertEqual(request.tools.count, 31, "用户回合：常驻 15 + 按需 16（连接器 2 + 修订 7 + 工作台 7，无 DeepSeek key）")
         XCTAssertEqual(request.messages.map(\.role), ["system", "user"])
         XCTAssertEqual(request.messages[1].content, "【此刻】\(Timestamp.minuteString(from: fixedDate)) · 渠道 S\n\n【用户说】早")
 
