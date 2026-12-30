@@ -2,6 +2,21 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [0.3.3] - 2026-12-30
+
+本版为 0.3.2 后的体验补丁（纯 App 目标 UI 与文档，Core 无改动）：老图默认收起与折叠条、MangoZ 形象头像。`xcodebuild` Debug BUILD SUCCEEDED、零 warning；Core 单测沿用 0.3.2 的 1211 例（本次未改 Core）。
+
+### Added
+
+- **老图默认收起**：消息时间超过 1 小时（`MView.imageCollapseAge = 3600`）里的图片（AI 生成图 / 用户贴图）默认不展开，只显示一条整行通栏按钮「图片 · N 小时前 · 展开」（铺满气泡内容宽）；点开在通栏条下方原地显示图片，同一条按钮变为「图片 · N 小时前 · 收起」，再点收回；展开态按 `message.seq` 记本地 `revealedImages`，不改账本；1 小时内的新图照常直接显示。
+- **MangoZ 形象头像**：新增 `mangoz/Resources/Avatar.png`（她自己画的形象，由形象图裁头部 330×330 → 160×160，已加入 Xcode 工程 Resources），统一 `ZAvatar(size:)`（圆裁 + `ZTheme.line` 0.5 描边，缺图回退绿圆「Z」）；M 面板头部（34）、右缘窄标签（28）、引导页顶栏（26）与开场自介（28）的绿色圆 Z 全部换成形象头像，状态点与待确认角标不变。
+
+### Verification
+
+- `xcodebuild` Debug（`.build-app`）：BUILD SUCCEEDED、0 warning，包内 `Contents/Resources/Avatar.png` 存在。
+- Core 本次未改动，未重跑单测；发布 workflow 仍会复跑 `scripts/gate.sh`。
+- 真机手测（老图收起 / 展开再收起、头像）未逐项做。
+
 ## [0.3.2] - 2026-12-30
 
 本版为 0.3.1 后的体验与记忆整理补丁：M 面板长回复气泡折叠、用户模型习惯卡可改 / 可删、输入框多行与焦点修复、记忆合并 `memory_merge` 与写入端去重。全量冒烟 Core 单测 **1211 例**（2 例既有 skip、0 失败）+ `xcodebuild` BUILD SUCCEEDED 零 warning。
