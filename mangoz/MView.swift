@@ -15,6 +15,8 @@ struct MView: View {
     let onOpenWorkBill: (String) -> Void
 
     @State private var draft = ""
+    /// 输入框高度（随正文行数增长 28 → 112pt；2026-12-30 多行输入）
+    @State private var composerHeight: CGFloat = ComposerField.minHeight
     @State private var sendHovered = false
     @State private var inputFocused = false
     @StateObject private var speech = SpeechInput()
@@ -1383,7 +1385,7 @@ struct MView: View {
             pendingChipRow
             answeringBar
             speechBar
-            HStack(spacing: 4) {
+            HStack(alignment: .bottom, spacing: 4) {
                 imageButton
                 micButton
 
@@ -1400,6 +1402,7 @@ struct MView: View {
                     ComposerField(
                         text: $draft,
                         isFocused: $inputFocused,
+                        contentHeight: $composerHeight,
                         isDisabled: model.isWriting,
                         focusTick: model.focusTick,
                         bridge: model.composerBridge,
@@ -1411,9 +1414,10 @@ struct MView: View {
                         }
                     )
                 }
-                .frame(height: 28)
+                .frame(height: composerHeight)
                 .padding(.horizontal, 2)
                 .accessibilityLabel("跟\(model.selfProfile.pronoun)说点什么")
+                .help("Enter 发送 · Shift+Enter 换行")
 
                 if model.isWriting {
                     stopButton

@@ -55,6 +55,9 @@ final class ComposerBridge {
     /// 有挂起的聚焦请求且 textView 已进窗口 → 立刻设第一响应者并清掉请求。
     func applyFocusIfPossible() {
         guard wantsFocus, let textView, let window = textView.window else { return }
+        // 面板是 `.nonactivatingPanel`：App 不在前台时也能接键盘，但插入点只在 App 激活时才闪。
+        // 聚焦的同时把 App 拉回前台，避免「能打字但看不到光标」。
+        if !NSApp.isActive { NSApp.activate() }
         if window.firstResponder !== textView {
             window.makeFirstResponder(textView)
         }
@@ -74,9 +77,15 @@ final class ComposerBridge {
 }
 
 /// 输入框 NSTextView：⌘V 先问图片粘贴（P2a §7 双路由：paste(_:) + 快捷键），无图放行文本粘贴；
-/// Return 交回 `onSubmit`（不换行）。
+/// Enter 交回 `onSubmit`（发送），Shift / Option + Enter 插入换行（2026-12-30 多行输入）。
 final class ComposerTextView: NSTextView {
     var onPasteImage: (() -> Bool)?
+
+    /// 非激活面板上点输入框：先激活 App，否则插入点不闪（能打字但看不到竖线）。
+    override func mouseDown(with event: NSEvent) {
+        if !NSApp.isActive { NSApp.activate() }
+        super.mouseDown(with: event)
+    }
 
     override func paste(_ sender: Any?) {
         if onPasteImage?() == true { return }
@@ -94,15 +103,32 @@ final class ComposerTextView: NSTextView {
 }
 
 /// 主输入框（P2a §8）：外观照旧，但暴露选区 / 光标，供语音结果插入与图片粘贴拦截。
+/// 2026-12-30：随内容自动增高（28pt 单行 → 至多 112pt，再高框内滚）；Shift / Option + Enter 换行。
 struct ComposerField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
+    /// 输入框高度由正文行数算出来回写给 MView（`minHeight`–`maxHeight`）
+    @Binding var contentHeight: CGFloat
     let isDisabled: Bool
     let focusTick: Int
     let bridge: ComposerBridge
     let onSubmit: () -> Void
     var onPasteImage: (() -> Bool)? = nil
     var onUserEdit: (() -> Void)? = nil
+
+    /// 单行高度（13pt 字体行高约 16 + 上下 inset 6×2 = 28）
+    static let minHeight: CGFloat = 28
+    /// 封顶约 6 行；超过不再增高，框内滚动
+    static let maxHeight: CGFloat = 112
+
+    static func desiredHeight(for textView: NSTextView) -> CGFloat {
+        guard let layoutManager = textView.layoutManager,
+              let container = textView.textContainer else { return minHeight }
+        layoutManager.ensureLayout(for: container)
+        let used = layoutManager.usedRect(for: container).height
+        let raw = ceil(used + textView.textContainerInset.height * 2)
+        return min(max(raw, minHeight), maxHeight)
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -179,6 +205,8 @@ struct ComposerField: NSViewRepresentable {
                 window.makeFirstResponder(textView)
             }
         }
+        // 外部改字（提交后清空 / 语音插入 / 失败回填）也会走这里；下一 runloop 回写高度，避免在更新中改状态
+        context.coordinator.publishHeight(textView)
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -196,9 +224,11 @@ struct ComposerField: NSViewRepresentable {
             if parent.text != textView.string {
                 parent.text = textView.string
             }
+            publishHeight(textView)
         }
 
         func textDidBeginEditing(_ notification: Notification) {
+            if !NSApp.isActive { NSApp.activate() }
             if !parent.isFocused { parent.isFocused = true }
         }
 
@@ -206,9 +236,32 @@ struct ComposerField: NSViewRepresentable {
             if parent.isFocused { parent.isFocused = false }
         }
 
+        /// 按当前正文排完版后把输入框目标高度回写；值没变不写，避免循环。
+        func publishHeight(_ textView: NSTextView) {
+            let target = ComposerField.desiredHeight(for: textView)
+            let binding = parent.$contentHeight
+            guard abs(binding.wrappedValue - target) > 0.5 else { return }
+            DispatchQueue.main.async {
+                if abs(binding.wrappedValue - target) > 0.5 { binding.wrappedValue = target }
+            }
+        }
+
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            // 输入法拼写中（有 marked text）的 Return 交给输入法确认候选，不在这里拦
+            if textView.hasMarkedText() { return false }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let flags = NSApp.currentEvent?.modifierFlags ?? []
+                if flags.contains(.shift) || flags.contains(.option) {
+                    textView.insertText("\n", replacementRange: textView.selectedRange())
+                    return true
+                }
                 parent.onSubmit()
+                return true
+            }
+            // Shift+Return（部分键盘布局 / AppKit 绑定落到这两个 selector）：同样插换行，不提交
+            if commandSelector == #selector(NSResponder.insertLineBreak(_:))
+                || commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+                textView.insertText("\n", replacementRange: textView.selectedRange())
                 return true
             }
             return false

@@ -169,6 +169,7 @@ mangoz/
 ## 8. 交互规格（M 面板增量）
 
 - 输入条：左侧两枚小图标（图片 / 麦克风，stroke 同 `Icons.swift` 风格），中间输入框换成 `ComposerField`（外观、占位「跟她说点什么…」、`onSubmit` 发送、禁用态照旧），右侧「发送」不变；`model.isWriting` 时两枚图标一并禁用。
+- 输入条后补（2026-12-30）：`ComposerField` 随内容自动增高（`ComposerField.minHeight` 28pt 单行 → `maxHeight` 112pt 约 6 行，再高框内滚；高度由 `NSTextView` 排版 `usedRect` 算出来经 `contentHeight` 绑定回写 `MView`）；Enter 发送、Shift / Option + Enter 换行（输入法组合有 marked text 时 Return 让给输入法；`insertLineBreak` / `insertNewlineIgnoringFieldEditor` 也按换行处理）；输入条按钮 `HStack(alignment: .bottom)` 随输入框变高贴底。非激活面板（`.nonactivatingPanel`）上点击 / 聚焦输入框时先 `NSApp.activate()`（`ComposerTextView.mouseDown` / `textDidBeginEditing` / `applyFocusIfPossible`）——修 App 在后台时「能打字但插入点竖线不闪」。
 - 录音 / 识别期间：输入条下方状态条显示录音态三件套（红灯 stop 图标、电平条、计时）或识别态「正在识别…」或失败文案 + 「重试 / 放弃」；成功无提示，字直接落草稿。
 - 图片按钮 tooltip「贴一张图（也可以直接粘贴或拖进来）」；麦克风 tooltip 随状态：「点一下开始」「点一下结束并识别」「正在识别…」「点一下重试」「没有可用的麦克风」「还没配 key，先配置」。
 - 待发图片 chip 在输入条上方，带 ×；发送成功清草稿 + 清 chip；发送失败保留两者。
