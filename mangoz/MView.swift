@@ -49,6 +49,13 @@ struct MView: View {
     private static let bubbleExpandedMaxHeight: CGFloat = 300
     /// 首次量高回填前的保护：字数明显超一屏的（≈15 行 × 24 字）先按折叠态画，避免首帧闪一下全高。
     private static let bubbleFoldPresumedChars = 360
+    /// 用户输入气泡单独一套更短的阈值（2026-12-30）：人打的字默认只露约 6 行（120pt），超过 160pt 就折；
+    /// 展开封顶 240pt 框内滚（比 AI 的 300pt 矮）；不等于 AI 气泡的 300 / 240 / 300。
+    private static let userBubbleFoldThreshold: CGFloat = 160
+    private static let userBubbleCollapsedHeight: CGFloat = 120
+    private static let userBubbleExpandedMaxHeight: CGFloat = 240
+    /// 首次量高回填前：>150 字（≈6 行 × 24 字）先按折叠态画。
+    private static let userBubbleFoldPresumedChars = 150
 
     private var speechBusy: Bool {
         switch speech.state {
@@ -609,7 +616,7 @@ struct MView: View {
                     if message.text.isEmpty, message.blob != nil {
                         imageOnlyStamp(message)
                     } else {
-                        bubbleText(message, baseColor: ZTheme.userText)
+                        userBubble(message)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -818,6 +825,44 @@ struct MView: View {
             )
     }
 
+    /// 长用户输入气泡（2026-12-30）：比 AI 气泡更短的独立阈值——自然高 ≤160pt 原样；超过折叠到 120pt + 尾行「展开全文 · N 字」，
+    /// 点开封顶 240pt 框内滚 +「收起」。图片仍完整显示在折叠区上方，不裁。
+    @ViewBuilder
+    private func userBubble(_ message: ProjectedMessage) -> some View {
+        let natural = bubbleNaturalHeights[message.seq] ?? 0
+        let folded = natural > Self.userBubbleFoldThreshold
+            || (natural == 0 && message.text.count > Self.userBubbleFoldPresumedChars)
+        let expanded = expandedBubbles.contains(message.seq)
+        if folded && !expanded {
+            measuredUserText(message)
+                .frame(height: Self.userBubbleCollapsedHeight, alignment: .top)
+                .clipped()
+            bubbleFoldTail(message, expanded: false)
+        } else if folded && expanded {
+            ScrollView(.vertical) {
+                measuredUserText(message)
+            }
+            .frame(height: Self.userBubbleExpandedMaxHeight)
+            .scrollIndicators(.visible)
+            bubbleFoldTail(message, expanded: true)
+        } else {
+            measuredUserText(message)
+        }
+    }
+
+    private func measuredUserText(_ message: ProjectedMessage) -> some View {
+        bubbleText(message, baseColor: ZTheme.userText)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: BubbleHeightPreferenceKey.self,
+                        value: [message.seq: proxy.size.height]
+                    )
+                }
+            )
+    }
+
     private func bubbleFoldTail(_ message: ProjectedMessage, expanded: Bool) -> some View {
         Button {
             if expanded {
@@ -833,8 +878,8 @@ struct MView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(expanded ? "收起长回复" : "在气泡里看全文（框内可滚，可选中复制）")
-        .accessibilityLabel(expanded ? "收起长回复" : "展开全文")
+        .help(expanded ? "收起" : "在气泡里看全文（框内可滚，可选中复制）")
+        .accessibilityLabel(expanded ? "收起" : "展开全文")
     }
 
     private func inlineBubble(
