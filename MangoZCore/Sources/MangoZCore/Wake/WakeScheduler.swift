@@ -2748,8 +2748,7 @@ public actor WakeScheduler: WakeScheduling {
                 let result = doneResult(
                     wakeID: existing.wakeID, prospectiveID: existing.prospectiveID,
                     selfNoteID: existing.selfNoteID, dueAt: existing.dueAt,
-                    firesRemaining: existing.firesRemaining,
-                    clamped: false, effectiveAfterSec: existing.effectiveAfterSec
+                    effectiveAfterSec: existing.effectiveAfterSec
                 )
                 if let approvalID { processedApprovalResults[approvalID] = result }
                 return result
@@ -2894,7 +2893,7 @@ public actor WakeScheduler: WakeScheduling {
             guard let target = WakeTime.parseAt(atRaw, now: now, timeZone: timeZone) else {
                 return .failed(
                     status: .error, kind: .toolInvalidArgs,
-                    message: "at 格式不对（ISO8601 或本地 HH:MM）"
+                    message: "at 格式不对（HH:MM、YYYY-MM-DD HH:MM 或带时区 ISO8601）"
                 )
             }
             requestedInterval = target.timeIntervalSince(now)
@@ -2902,120 +2901,22 @@ public actor WakeScheduler: WakeScheduling {
             requestedInterval = WakeLimits.defaultWakeInterval
         }
 
-        // owner 链：promise（现有逻辑逐例不变）/ self_note（P11.2 §5.2：≤3 armed、≥30min 间隔、同 due 替换、退避只对 fire 后再次登记）
+        // owner 链：2026-12-31 放开唤醒限制——不限制单目标连续次数、不强制退避抬升；
+        // 自记只保留「同 due 替换」语义。
         let sourceOrigin = approved ? approvalSeq : callSeq
-        var effective = WakeSchedule.Interval(interval: requestedInterval, clamped: false)
-        var targetBase = requestedInterval
-        var previousFires = 0
-        var dueAt = now.addingTimeInterval(requestedInterval)
+        let dueAt = now.addingTimeInterval(requestedInterval)
         var sameDueArmedID: String?
         if hasSelfNote {
             let chain = ((try? projector.wakes()) ?? []).filter {
                 $0.ownerKind == WakeOwnerKind.selfNote.rawValue && $0.selfNoteID == selfNoteArg
             }
-            let rawDue = dueAt
-            let sameDue = chain.first { wake in
+            sameDueArmedID = chain.first { wake in
                 guard wake.status == "armed", let due = Timestamp.parse(wake.dueAt) else { return false }
-                return abs(due.timeIntervalSince(rawDue)) < 0.5
-            }
-            sameDueArmedID = sameDue?.id
-            let live = chain.filter { wake in
-                guard wake.status != "cancelled", wake.id != sameDue?.id else { return false }
-                if let raw = wake.expireAt, let expire = Timestamp.parse(raw) { return expire > now }
-                return true
-            }
-            previousFires = live.count
-            guard WakeSchedule.canScheduleMoreFires(previousFires: previousFires) else {
-                return .failed(
-                    status: .error, kind: .toolFailed,
-                    message: "target_fires_exceeded：同一自记最多连续 \(WakeLimits.targetMaxFires) 次自唤醒"
-                )
-            }
-            if let first = live.min(by: { $0.createdSeq < $1.createdSeq }) {
-                let stored = TimeInterval(first.baseInterval)
-                targetBase = stored > 0 ? stored : requestedInterval
-            }
-            let hasFired = live.contains { $0.fires > 0 || $0.status == "fired" || $0.status == "done" }
-            if hasFired {
-                guard let scheduled = WakeSchedule.effectiveScheduleInterval(
-                    requested: requestedInterval, baseInterval: targetBase, previousFires: previousFires
-                ) else {
-                    return .failed(
-                        status: .error, kind: .toolFailed,
-                        message: "target_fires_exceeded：同一自记最多连续 \(WakeLimits.targetMaxFires) 次自唤醒"
-                    )
-                }
-                effective = scheduled
-                dueAt = now.addingTimeInterval(scheduled.interval)
-                sameDueArmedID = chain.first { wake in
-                    guard wake.status == "armed", let due = Timestamp.parse(wake.dueAt) else { return false }
-                    return abs(due.timeIntervalSince(dueAt)) < 0.5
-                }?.id
-            }
-            let armedOthers = chain.filter { $0.status == "armed" && $0.id != sameDueArmedID }
-            if sameDueArmedID == nil && armedOthers.count >= WakeLimits.selfNoteMaxArmed {
-                return .failed(
-                    status: .error, kind: .toolFailed,
-                    message: "self_note_armed_exceeded：同一自记同时最多 \(WakeLimits.selfNoteMaxArmed) 条自唤醒，先用 wake_manage 取消几条"
-                )
-            }
-            for old in armedOthers {
-                guard let oldDue = Timestamp.parse(old.dueAt) else { continue }
-                if abs(oldDue.timeIntervalSince(dueAt)) < WakeLimits.selfNoteArmedMinGap {
-                    let label = Timestamp.hhmm(from: oldDue, timeZone: timeZone)
-                    return .failed(
-                        status: .error, kind: .toolFailed,
-                        message: "self_note_gap_too_small：和已有自唤醒（\(label)）至少隔 \(Int(WakeLimits.selfNoteArmedMinGap / 60)) 分钟"
-                    )
-                }
-            }
-        } else {
-            // 单目标连续上限（已受理的 arm / 已 fire 都计入）；退避基准也只看这条连续链
-            let boundProspectiveID: String? = hasProspective ? prospectiveArg : reusedProspectiveID
-            let targetWakes: [ProjectedWake]
-            if let boundProspectiveID {
-                targetWakes = ((try? projector.wakes()) ?? [])
-                    .filter { $0.prospectiveID == boundProspectiveID }
-            } else {
-                targetWakes = []
-            }
-            // 已过 expire_at 的旧条（一直没触发、窗口已作废，哪怕还没来得及被 tick 标 expired）
-            // 不算「连续自醒」，既不占次数也不触发 3× / 6× 退避
-            let liveWakes = targetWakes.filter { wake in
-                guard let raw = wake.expireAt, let expire = Timestamp.parse(raw) else { return true }
-                return expire > now
-            }
-            previousFires = liveWakes.count
-            guard WakeSchedule.canScheduleMoreFires(previousFires: previousFires) else {
-                return .failed(
-                    status: .error, kind: .toolFailed,
-                    message: "target_fires_exceeded：同一前瞻最多连续 \(WakeLimits.targetMaxFires) 次自唤醒"
-                )
-            }
-            // 退避：基准 = 该目标连续链里首次成功 schedule 的请求间隔
-            if let first = liveWakes.min(by: { $0.createdSeq < $1.createdSeq }) {
-                let stored = TimeInterval(first.baseInterval)
-                targetBase = stored > 0 ? stored : requestedInterval
-            }
-            guard let scheduled = WakeSchedule.effectiveScheduleInterval(
-                requested: requestedInterval, baseInterval: targetBase, previousFires: previousFires
-            ) else {
-                return .failed(
-                    status: .error, kind: .toolFailed,
-                    message: "target_fires_exceeded：同一前瞻最多连续 \(WakeLimits.targetMaxFires) 次自唤醒"
-                )
-            }
-            effective = scheduled
-            dueAt = now.addingTimeInterval(scheduled.interval)
+                return abs(due.timeIntervalSince(dueAt)) < 0.5
+            }?.id
         }
 
-        let maxFires = arguments.optionalInt("max_fires") ?? WakeLimits.targetMaxFires
-        guard (1...WakeLimits.targetMaxFires).contains(maxFires) else {
-            return .failed(
-                status: .error, kind: .toolInvalidArgs,
-                message: "max_fires 只能是 1…\(WakeLimits.targetMaxFires)"
-            )
-        }
+        let maxFires = max(1, arguments.optionalInt("max_fires") ?? WakeLimits.targetMaxFires)
         let onReady = arguments.optionalString("on_ready") ?? "speak"
         guard onReady == "speak" || onReady == "quiet" else {
             return .failed(
@@ -3024,23 +2925,41 @@ public actor WakeScheduler: WakeScheduling {
             )
         }
 
-        // 时间窗校验（默认 expire = now + 3h；被抬到更晚时至少留 30 min）
+        // 时间窗：默认 expire = now+3h（due 更晚时 due+30min）；绑定承诺时不超过承诺截止，超过直接说清
+        let boundProspectiveID: String? = hasProspective ? prospectiveArg : reusedProspectiveID
+        let promiseExpire: Date? = boundProspectiveID
+            .flatMap { prospectRow(id: $0)?.expireAt }
+            .flatMap { Timestamp.parse($0) }
+        if let promiseExpire, dueAt >= promiseExpire {
+            return .failed(
+                status: .error, kind: .toolInvalidArgs,
+                message: "wake_window_exceeded：醒来时间 \(Timestamp.hhmm(from: dueAt, timeZone: timeZone)) "
+                    + "已到或超过承诺截止 \(Timestamp.hhmm(from: promiseExpire, timeZone: timeZone))，这条承诺里约不上了"
+            )
+        }
         let explicitExpire = arguments.optionalString("expire_at")?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var expireDate: Date?
         if !explicitExpire.isEmpty {
-            guard let parsed = Timestamp.parse(explicitExpire) else {
+            guard let parsed = WakeTime.parseDateTime(explicitExpire, timeZone: timeZone) else {
                 return .failed(
                     status: .error, kind: .toolInvalidArgs,
-                    message: "invalid_expire：expire_at 不是 ISO8601 时间"
+                    message: "invalid_expire：expire_at 不是合法时间（ISO8601 或 YYYY-MM-DD HH:MM）"
+                )
+            }
+            if let promiseExpire, parsed > promiseExpire {
+                return .failed(
+                    status: .error, kind: .toolInvalidArgs,
+                    message: "wake_window_exceeded：expire_at 晚于承诺截止 "
+                        + "\(Timestamp.hhmm(from: promiseExpire, timeZone: timeZone))"
                 )
             }
             expireDate = parsed
         } else {
             let standard = WakeSchedule.defaultExpireAt(now: now, timeZone: timeZone)
-            if dueAt >= standard {
-                expireDate = dueAt.addingTimeInterval(WakeLimits.defaultWakeInterval)
-            }
+            var candidate = dueAt >= standard ? dueAt.addingTimeInterval(WakeLimits.defaultWakeInterval) : standard
+            if let promiseExpire { candidate = min(candidate, promiseExpire) }
+            expireDate = candidate
         }
         let window: WakeSchedule.Window
         switch WakeSchedule.validateWindow(
@@ -3060,31 +2979,13 @@ public actor WakeScheduler: WakeScheduling {
                     status: .error, kind: .toolInvalidArgs,
                     message: "invalid_expire：expire_at 必须晚于醒来时间"
                 )
-            case .dueBeyondHorizon:
-                return .failed(
-                    status: .error, kind: .toolInvalidArgs,
-                    message: "too_far：醒来时间不能超过 24 小时"
-                )
-            case .expireBeyondHorizon:
-                return .failed(
-                    status: .error, kind: .toolInvalidArgs,
-                    message: "invalid_expire：expire_at 不能超过 24 小时"
-                )
             }
         }
 
-        // 每日上限预算：超出起不直接受理，出审批卡；批准后只建这一次（计入溢出）
-        // 同 due 替换旧 armed（自记）不算新增，不扣预算
+        // 计数（只记不断）：同 due 替换旧 armed（自记）不算新增
         let approvedOverflow = approved
         if !approved, sameDueArmedID == nil {
-            let consumed = await usageMeter.tryConsume("self_wake")
-            guard consumed else {
-                return .pendingApproval(approvalPreview(
-                    prospectiveArg: prospectiveArg, title: title,
-                    selfNoteArg: selfNoteArg,
-                    because: because, check: check, dueAt: window.dueAt
-                ))
-            }
+            await usageMeter.record("self_wake")
         }
 
         // 归属 / 用户消息（新建前瞻绑定当前 user_message.seq）
@@ -3170,7 +3071,7 @@ public actor WakeScheduler: WakeScheduling {
             op: "schedule", id: wakeID, prospectiveID: targetProspectiveID,
             source: "self_scheduled", because: because, check: check,
             dueAt: dueString, expireAt: expireString, onReady: onReady,
-            maxFires: maxFires, fires: 0, baseInterval: Int(targetBase),
+            maxFires: maxFires, fires: 0, baseInterval: Int(requestedInterval),
             approvedOverflow: approvedOverflow ? true : nil,
             ownerKind: hasSelfNote ? WakeOwnerKind.selfNote.rawValue : nil,
             selfNoteID: hasSelfNote ? selfNoteArg : nil
@@ -3187,13 +3088,11 @@ public actor WakeScheduler: WakeScheduling {
                 message: "tool_failed：写调度失败（\(error.localizedDescription)）"
             )
         }
-        let firesRemaining = max(0, WakeLimits.targetMaxFires - (previousFires + 1))
         let result = doneResult(
             wakeID: wakeID, prospectiveID: targetProspectiveID,
             selfNoteID: hasSelfNote ? selfNoteArg : nil,
             dueAt: dueString,
-            firesRemaining: firesRemaining, clamped: effective.clamped,
-            effectiveAfterSec: Int(effective.interval)
+            effectiveAfterSec: Int(requestedInterval)
         )
         if approved, sameDueArmedID == nil {
             await usageMeter.record("self_wake")
@@ -3259,7 +3158,6 @@ public actor WakeScheduler: WakeScheduling {
         guard reason.count <= 40 else {
             return .failed(status: .error, kind: .toolInvalidArgs, message: "reason 最多 40 字")
         }
-        let inWakeTurn = activeWakeProspectiveID != nil || activeWakeSelfNoteID != nil
         let armed = (try? projector.armedWakes()) ?? []
         var targets: [ProjectedWake] = []
         if !wakeArg.isEmpty {
@@ -3272,12 +3170,6 @@ public actor WakeScheduler: WakeScheduling {
             guard wake.status == "armed" else {
                 let remaining = armed.map { wakeLine($0, now: now) }
                 return cancelWakeResult(cancelled: [], remaining: remaining)
-            }
-            if inWakeTurn, wake.ownerKind != WakeOwnerKind.selfNote.rawValue {
-                return .failed(
-                    status: .error, kind: .toolFailed,
-                    message: "wake_cancel_forbidden：醒来回合只能取消自记的唤醒（\(wakeArg) 挂在承诺 \(wake.prospectiveID) 上）"
-                )
             }
             targets = [wake]
         } else if !noteArg.isEmpty {
@@ -3411,13 +3303,11 @@ public actor WakeScheduler: WakeScheduling {
 
     private func doneResult(
         wakeID: String, prospectiveID: String, selfNoteID: String? = nil, dueAt: String,
-        firesRemaining: Int, clamped: Bool, effectiveAfterSec: Int
+        effectiveAfterSec: Int
     ) -> WakeScheduleToolResult {
         var receiptObject: [String: JSONValue] = [
             "id": .string(wakeID),
             "due_at": .string(dueAt),
-            "fires_remaining": .int(Int64(firesRemaining)),
-            "clamped": .bool(clamped),
             "effective_after_sec": .int(Int64(effectiveAfterSec)),
         ]
         if let selfNoteID {
@@ -3431,32 +3321,7 @@ public actor WakeScheduler: WakeScheduling {
             Timestamp.minuteString(from: $0, timeZone: timeZone)
         } ?? dueAt
         let summary = "约好 \(dueDisplay) 醒来"
-            + (clamped ? "（已抬到 \(max(1, effectiveAfterSec / 60)) 分钟）" : "")
         return .done(content: content, summary: summary, meta: receipt)
-    }
-
-    private func approvalPreview(
-        prospectiveArg: String, title: String, selfNoteArg: String = "",
-        because: String, check: String, dueAt: Date
-    ) -> ApprovalPreview {
-        let ownerLine: String
-        if !prospectiveArg.isEmpty {
-            ownerLine = "前瞻：\(prospectiveArg) · \(because)"
-        } else if !selfNoteArg.isEmpty {
-            ownerLine = "自记：\(selfNoteArg) · \(because)"
-        } else {
-            ownerLine = "新建前瞻：\(title) · \(because)"
-        }
-        return ApprovalPreview(
-            title: "第 \(WakeLimits.selfWakeDailyLimit + 1) 次自定唤醒",
-            lines: [
-                ownerLine,
-                "醒来时间：\(Timestamp.minuteString(from: dueAt, timeZone: timeZone))",
-                "检查：\(check)",
-            ],
-            effect: "write",
-            note: "每天第 \(WakeLimits.selfWakeDailyLimit + 1) 次起需你点头；批准后只建这一次，30 分钟不点默认拒"
-        )
     }
 
     private func prospectRow(id: String) -> (status: String, title: String, expireAt: String?)? {
@@ -3478,7 +3343,7 @@ public actor WakeScheduler: WakeScheduling {
 
     private func existingApprovedSchedule(
         approvalID: String?, approvalSeq: Int64?
-    ) -> (wakeID: String, prospectiveID: String, selfNoteID: String?, dueAt: String, firesRemaining: Int, effectiveAfterSec: Int)? {
+    ) -> (wakeID: String, prospectiveID: String, selfNoteID: String?, dueAt: String, effectiveAfterSec: Int)? {
         guard let approvalSeq else { return nil }
         let events = (try? projector.events(type: .wake, originSeq: approvalSeq)) ?? []
         for event in events.reversed() {
@@ -3487,23 +3352,9 @@ public actor WakeScheduler: WakeScheduling {
             guard event.originSeq == approvalSeq else { continue }
             let dueAt = payload.dueAt ?? ""
             let effectiveAfter = payload.baseInterval ?? Int(WakeLimits.defaultWakeInterval)
-            let priorCount: Int
-            if let selfNoteID = payload.selfNoteID, !selfNoteID.isEmpty {
-                priorCount = ((try? projector.wakes()) ?? [])
-                    .filter {
-                        $0.ownerKind == WakeOwnerKind.selfNote.rawValue
-                            && $0.selfNoteID == selfNoteID && $0.id != payload.id
-                    }
-                    .count
-            } else {
-                priorCount = ((try? projector.wakes()) ?? [])
-                    .filter { $0.prospectiveID == (payload.prospectiveID ?? "") && $0.id != payload.id }
-                    .count
-            }
             return (
                 wakeID: payload.id, prospectiveID: payload.prospectiveID ?? "",
                 selfNoteID: payload.selfNoteID, dueAt: dueAt,
-                firesRemaining: max(0, WakeLimits.targetMaxFires - (priorCount + 1)),
                 effectiveAfterSec: effectiveAfter
             )
         }

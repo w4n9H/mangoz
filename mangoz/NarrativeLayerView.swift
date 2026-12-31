@@ -2359,7 +2359,7 @@ struct NarrativeLayerView: View {
         VStack(alignment: .leading, spacing: 9) {
             sectionHeader(
                 "自唤醒",
-                subtitle: "今日已受理 \(model.selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit) · 她自己定的醒来时间"
+                subtitle: "今日已受理 \(model.selfWakeUsedToday) 次 · 她自己定的醒来时间"
             )
             if model.armedWakes.isEmpty {
                 emptyState("还没有约下的自唤醒")

@@ -391,7 +391,7 @@ final class ContextAssemblerTests: XCTestCase {
                 + "【这次要做的】check: CI 跑完没有\n"
                 + "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule 沿用本次承诺（prospective_id=p_ci，省略也默认沿用）\n"
                 + "【门禁】可开口；有结果且说得出处才说\n"
-                + "【今日额度】自唤醒 0 / 10 · 随口说 0 / 4 · 自记新记 0 / 12"
+                + "【今日额度】自唤醒 0 次 · 随口说 0 / 4 · 自记新记 0 / 12"
         )
         XCTAssertFalse(ctx.dynamic.contains("【用户说】"), "醒来回合不拼用户消息段")
         XCTAssertEqual(ctx.input, "")
@@ -441,7 +441,7 @@ final class ContextAssemblerTests: XCTestCase {
         【来自你的自记】想问他昨晚说的方案后来咋样了（由头 seq 127）
         【约束】只读检查；有由头才说（用自记的出处）；像随口说一句，不写汇报、不列点、不编；不想说/没意思就 silent；觉得后面约得太频繁可用 wake_manage 取消；自记是你自己的，不用向用户提起
         【门禁】可开口；有结果且说得出处才说
-        【今日额度】自唤醒 3 / 10 · 随口说 0 / 4 · 自记新记 0 / 12
+        【今日额度】自唤醒 3 次 · 随口说 0 / 4 · 自记新记 0 / 12
         【接下来已约的自唤醒】（用 wake_manage 可改/可取消）
         - wk_2  11:00 自记 sn_abc「想问他昨晚说的方案后来咋样了」· 因为想问他方案
         - wk_3  12:00 自记 sn_abc「想问他昨晚说的方案后来咋样了」· 因为想问他方案
@@ -458,7 +458,7 @@ final class ContextAssemblerTests: XCTestCase {
             "【约束】只读检查（read / web_search / web_fetch）；真查到值得说的才说，带链接或出处；查不到就 silent 或再约；不写工作区；自记是你自己的，不用向用户提起"
         ))
         XCTAssertFalse(look.rendered.contains("【接下来已约的自唤醒】"), "没有已约的不输出空段")
-        XCTAssertTrue(look.rendered.contains("【今日额度】自唤醒 0 / 10 · 随口说 0 / 4 · 自记新记 0 / 12"),
+        XCTAssertTrue(look.rendered.contains("【今日额度】自唤醒 0 次 · 随口说 0 / 4 · 自记新记 0 / 12"),
                       "没有已约自唤醒也照常输出今日额度")
 
         let prospectUpcoming = WakeInjection(
@@ -480,6 +480,6 @@ final class ContextAssemblerTests: XCTestCase {
             path: .heartbeat, wakeID: "wk_q", because: "心跳巡查",
             shareUsedToday: 2, shareLimitToday: 8, selfNoteCreatedToday: 5, selfNoteDailyLimit: 12
         )
-        XCTAssertTrue(quota.rendered.contains("【今日额度】自唤醒 0 / 10 · 随口说 2 / 8 · 自记新记 5 / 12"))
+        XCTAssertTrue(quota.rendered.contains("【今日额度】自唤醒 0 次 · 随口说 2 / 8 · 自记新记 5 / 12"))
     }
 }

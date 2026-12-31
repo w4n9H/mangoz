@@ -20,7 +20,7 @@ public struct UsagePolicy: Equatable, Sendable {
 /// 用量计（actor，内存）：按 kind 记次数，按自然日 / ISO 周分桶（跨日 / 跨周自动重置）。
 ///
 /// P3.4 先接 `ask` 2 次/天（预算判定留给 P3.5 的问询卡执行体；这里只做计数 / 预检）；
-/// 自醒 10 次/天（P4，2026-12-29 放宽）、修订 3 次/周（P6）到时往 `policies` 里加即可。
+/// 自唤醒（2026-12-31 起不设上限，`self_wake` 只计数不登记 policy）、修订 3 次/周（P6）到时往 `policies` 里加即可。
 /// 未登记 policy 的 kind：照常计数（`used` 可读）但不设上限（`remaining == nil`）。
 public actor UsageMeter {
     public static let askDailyLimit = 2
@@ -30,8 +30,6 @@ public actor UsageMeter {
     public static let autoRevisionPolicy = UsagePolicy(
         limit: GrowthGate.autoRevisionWeeklyLimit, period: .week
     )
-    /// P4：自定唤醒（超出日上限起走审批卡，批准后计入溢出仍计数）。
-    public static let selfWakePolicy = UsagePolicy(limit: WakeLimits.selfWakeDailyLimit, period: .day)
     /// P4：主动开口预算（`proactive` + `brief` 合计 3/天）。
     public static let proactiveSpeakPolicy = UsagePolicy(limit: WakeLimits.proactiveSpeakDailyLimit, period: .day)
     /// P4：清晨简报 1 份/天。
@@ -41,7 +39,6 @@ public actor UsageMeter {
 
     public static let defaultPolicies: [String: UsagePolicy] = [
         "ask": askPolicy,
-        "self_wake": selfWakePolicy,
         "proactive_speak": proactiveSpeakPolicy,
         "morning_brief": morningBriefPolicy,
         "urgent_reminder": urgentReminderPolicy,

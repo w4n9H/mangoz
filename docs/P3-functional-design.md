@@ -123,7 +123,7 @@ MangoZCore/Tests/MangoZCoreTests/
 | | `approve` | — | — | — | ✅ P3.5：**卡机制（`.mechanism`），不是可调工具**；模型调它 → `error(tool_invalid_args)` |
 | 读自己（2，常驻） | `narrative_read` | read | auto | 30 s | ✅ P3.3（P7.6 合并：给 `table` 列投影表 facts / people / prospects / episodes / procedures（可带 `query` 过滤、空表 `没有记录`）；给 `query` 回忆检索（top 8、带 seq、quote ≤ 240 字）；两者都没给 → `tool_invalid_args`） |
 | | `pointer` | read（pin = 只追加） | auto | 30 s | ✅ P3.3（pin / verify；表 `pointers`；文件改了 / 没了 → `ok:false, changed:true`） |
-| 唤醒（1，常驻） | `wake_schedule` | write | auto（有预算） | 10 s | ✅ P4.4（`WakeScheduler`；5 次/天、单目标 ≤3、退避 1×/3×/6×、第 6 次审批卡、醒来回合只读；P4.7 已接 App `WakeLoop`） |
+| 唤醒（1，常驻） | `wake_schedule` | write | auto（有预算） | 10 s | ✅ P4.4（`WakeScheduler`；日上限 / 单目标上限 / 退避 / 审批卡已于 2026-12-31 放开（现只计数，醒来回合只读；P4.7 已接 App `WakeLoop`）） |
 | 生图（1，常驻 · 可调第 15） | `generate_image` | external | confirm（每张一张卡带预览） | 档位等待 + 20 s（fast 140 s / best 620 s） | ✅ P3.6（§8） |
 | 连接器（按需 2） | `connector_list` / `connector_call` | read / external | read auto / 写 confirm | 20 s / 30 s | ✅ P7.4（`connector_subscribe` P7.6 已砍） |
 | 修订（按需 6） | `style_note` / `procedural_learn` / `question_ask` / `prospective_add` / `relationship_propose` / `user_model_propose` | write | auto / confirm | 5–10 s | ✅ P6（`growth_freeze` P7.6 已砍，冻结走设置「成长」页开关） |

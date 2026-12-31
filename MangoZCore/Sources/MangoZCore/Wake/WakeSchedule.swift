@@ -4,17 +4,6 @@ import Foundation
 public enum WakeSchedule {
     // MARK: - 结果类型
 
-    /// 退避后的有效间隔与实际是否被抬升。
-    public struct Interval: Equatable, Sendable {
-        public let interval: TimeInterval
-        public let clamped: Bool
-
-        public init(interval: TimeInterval, clamped: Bool) {
-            self.interval = interval
-            self.clamped = clamped
-        }
-    }
-
     /// 校验通过后的调度时间窗。
     public struct Window: Equatable, Sendable {
         public let dueAt: Date
@@ -29,8 +18,6 @@ public enum WakeSchedule {
     public enum WindowError: Error, Equatable, Sendable {
         case dueInPast
         case expireNotAfterDue
-        case dueBeyondHorizon
-        case expireBeyondHorizon
     }
 
     /// 到期前瞻（补账输入）。
@@ -188,30 +175,7 @@ public enum WakeSchedule {
         return candidate
     }
 
-    // MARK: - 自定唤醒退避与次数
-
-    /// 同一目标连续自唤醒上限：< 3 次可继续，≥ 3 次拒绝。
-    public static func canScheduleMoreFires(previousFires: Int) -> Bool {
-        previousFires < WakeLimits.targetMaxFires
-    }
-
-    /// 第 1 次按请求间隔（至少 1× 基准）、第 2 次至少 3×、第 3 次至少 6×；
-    /// 请求更短 → 抬到最小并标 `clamped`；同目标第 4 次 / 非法基准或次数 → nil。
-    public static func effectiveScheduleInterval(
-        requested: TimeInterval,
-        baseInterval: TimeInterval,
-        previousFires: Int
-    ) -> Interval? {
-        guard baseInterval > 0, previousFires >= 0, canScheduleMoreFires(previousFires: previousFires) else {
-            return nil
-        }
-        let multiplier = WakeLimits.backoffMultipliers[
-            min(previousFires, WakeLimits.backoffMultipliers.count - 1)
-        ]
-        let minimum = baseInterval * TimeInterval(multiplier)
-        let actual = max(requested, minimum)
-        return Interval(interval: actual, clamped: actual > requested)
-    }
+    // MARK: - 自定唤醒（2026-12-31 放开：不再限制连续次数、不再强制退避抬升）
 
     // MARK: - 时间窗
 
@@ -220,7 +184,7 @@ public enum WakeSchedule {
         now.addingTimeInterval(WakeLimits.defaultExpireAfter)
     }
 
-    /// 校验时间窗：due 必须在未来且 < now + 24h；expire 必须 > due 且 ≤ now + 24h。
+    /// 校验时间窗：due 必须在未来；expire 必须 > due（2026-12-31 放开：去掉 24 小时上限）。
     public static func validateWindow(
         dueAt: Date,
         expireAt: Date?,
@@ -228,11 +192,8 @@ public enum WakeSchedule {
         timeZone: TimeZone = .current
     ) -> Result<Window, WindowError> {
         let expire = expireAt ?? defaultExpireAt(now: now, timeZone: timeZone)
-        let horizon = now.addingTimeInterval(WakeLimits.maxScheduleHorizon)
         if dueAt <= now { return .failure(.dueInPast) }
         if expire <= dueAt { return .failure(.expireNotAfterDue) }
-        if dueAt > horizon { return .failure(.dueBeyondHorizon) }
-        if expire > horizon { return .failure(.expireBeyondHorizon) }
         return .success(Window(dueAt: dueAt, expireAt: expire))
     }
 

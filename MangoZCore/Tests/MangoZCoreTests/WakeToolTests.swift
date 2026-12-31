@@ -2,7 +2,7 @@ import XCTest
 import MangoZKit
 @testable import MangoZCore
 
-/// P4.4：`wake_schedule` 工具点亮（预算 / 单目标 3 / 退避 / expire / 超限审批卡 / 批准幂等）。
+/// P4.4：`wake_schedule` 工具点亮（计数 / 替换 / 不退避 / expire / 时间格式 / 醒来回合限制）。
 final class WakeToolTests: XCTestCase {
     private let tz = TimeZone(secondsFromGMT: 8 * 3600)!
     private var root: URL!
@@ -213,8 +213,7 @@ final class WakeToolTests: XCTestCase {
         let conventions = ToolRegistry.conventions(webEnabled: true)
         XCTAssertTrue(conventions.contains("wake_schedule"))
         XCTAssertTrue(conventions.contains("wake_manage"))
-        XCTAssertTrue(conventions.contains("10 次/天"))
-        XCTAssertTrue(conventions.contains("1×→3×→6×"))
+        XCTAssertTrue(conventions.contains("不限次数"))
         XCTAssertTrue(conventions.contains("随口说（share）"))
         XCTAssertTrue(conventions.contains("安静 2 / 适度 4 / 积极 8"))
         XCTAssertTrue(conventions.contains("【今日额度】"))
@@ -277,10 +276,9 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(receipt["id"]?.stringValue, wake.id)
         XCTAssertEqual(receipt["prospective_id"]?.stringValue, prospect.id)
         XCTAssertEqual(receipt["due_at"]?.stringValue, "2026-12-21T14:30:00.000+08:00")
-        XCTAssertEqual(receipt["fires_remaining"]?.intValue, 2)
-        XCTAssertEqual(receipt["clamped"]?.boolValue, false)
+        XCTAssertNil(receipt["fires_remaining"], "2026-12-31 起回执不再有次数余量")
+        XCTAssertNil(receipt["clamped"], "2026-12-31 起不再退避抬升")
         XCTAssertEqual(receipt["effective_after_sec"]?.intValue, 1800)
-        XCTAssertEqual(result.meta?["clamped"]?.boolValue, false)
     }
 
     /// 同名 open 前瞻（例如刚批准 `prospective_add`）在用户回合用 `title` 排唤醒时直接复用，不再新建第二条。
@@ -318,9 +316,9 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(created.title, "京东买一盒巧克力")
     }
 
-    // MARK: - 已有前瞻 / 退避 / 替换 / 单目标 3
+    // MARK: - 已有前瞻 / 不限次数 / 不退避 / 替换
 
-    func testExistingProspectBackoffClampSupersedeAndTargetLimit() async throws {
+    func testExistingProspectRescheduleSupersedesAndNoLimits() async throws {
         _ = try await appendUser("看着 CI")
         try await appendOpenProspect(id: "p_open")
 
@@ -329,66 +327,58 @@ final class WakeToolTests: XCTestCase {
         let first = try await execute(args(prospectiveID: "p_open"), callID: "c1")
         XCTAssertEqual(first.status, .ok)
         var receipt = try self.receipt(first)
-        XCTAssertEqual(receipt["clamped"]?.boolValue, false)
         XCTAssertEqual(receipt["effective_after_sec"]?.intValue, 1800)
-        XCTAssertEqual(receipt["fires_remaining"]?.intValue, 2)
+        XCTAssertNil(receipt["fires_remaining"])
+        XCTAssertNil(receipt["clamped"])
         let firstWakeID = try XCTUnwrap(receipt["id"]?.stringValue)
         XCTAssertEqual(try payloads(op: "schedule").first?.baseInterval, 1800)
         XCTAssertEqual(try payloads(op: "schedule").first?.dueAt, "2026-12-21T14:30:00.000+08:00")
         XCTAssertEqual(try events().filter { $0.type == .prospect }.count, prospectsBefore, "引用已有前瞻不新建 prospect")
 
-        // 第 2 次：请求 30m 被抬到 3× · 1.5h；旧 armed 标 cancelled(superseded)
-        let second = try await execute(args(prospectiveID: "p_open"), callID: "c2")
+        // 第 2 次：按请求 1h 排（不退避），旧 armed 标 cancelled(superseded)
+        let second = try await execute(args(prospectiveID: "p_open", after: "1h"), callID: "c2")
         XCTAssertEqual(second.status, .ok)
         receipt = try self.receipt(second)
-        XCTAssertEqual(receipt["clamped"]?.boolValue, true)
-        XCTAssertEqual(receipt["effective_after_sec"]?.intValue, 5400)
-        XCTAssertEqual(receipt["fires_remaining"]?.intValue, 1)
-        XCTAssertEqual(receipt["due_at"]?.stringValue, "2026-12-21T15:30:00.000+08:00")
+        XCTAssertEqual(receipt["effective_after_sec"]?.intValue, 3600)
+        XCTAssertEqual(receipt["due_at"]?.stringValue, "2026-12-21T15:00:00.000+08:00")
         let cancels = try payloads(op: "cancel")
         XCTAssertEqual(cancels.count, 1)
         XCTAssertEqual(cancels[0].id, firstWakeID)
         XCTAssertEqual(cancels[0].reason, "superseded")
-        XCTAssertEqual(try payloads(op: "schedule").last?.baseInterval, 1800, "基准仍是首次成功 schedule 的请求间隔")
         let secondWakeID = try XCTUnwrap(receipt["id"]?.stringValue)
         let afterSecond = Dictionary(uniqueKeysWithValues: try projector.wakes().map { ($0.id, $0) })
         XCTAssertEqual(afterSecond[firstWakeID]?.status, "cancelled")
         XCTAssertEqual(afterSecond[secondWakeID]?.status, "armed")
 
-        // 第 3 次：抬到 6× · 3h；默认 expire 仍晚于 due
-        let third = try await execute(args(prospectiveID: "p_open"), callID: "c3")
+        // 第 3 次：请求 30m 仍按 30m（不退避）
+        let third = try await execute(args(prospectiveID: "p_open", after: "30m"), callID: "c3")
         XCTAssertEqual(third.status, .ok)
         receipt = try self.receipt(third)
-        XCTAssertEqual(receipt["clamped"]?.boolValue, true)
-        XCTAssertEqual(receipt["effective_after_sec"]?.intValue, 10800)
-        XCTAssertEqual(receipt["fires_remaining"]?.intValue, 0)
-        XCTAssertEqual(receipt["due_at"]?.stringValue, "2026-12-21T17:00:00.000+08:00")
-        let thirdWake = try XCTUnwrap(try projector.wakes().first { $0.id == (receipt["id"]?.stringValue ?? "") })
-        XCTAssertEqual(thirdWake.expireAt, "2026-12-21T17:30:00.000+08:00")
+        XCTAssertEqual(receipt["effective_after_sec"]?.intValue, 1800)
+        XCTAssertEqual(receipt["due_at"]?.stringValue, "2026-12-21T14:30:00.000+08:00")
 
-        // 第 4 次：单目标上限
-        let fourth = try await execute(args(prospectiveID: "p_open"), callID: "c4")
-        XCTAssertEqual(fourth.status, .error)
-        XCTAssertEqual(fourth.errorKind, .toolFailed)
-        XCTAssertTrue(fourth.message?.contains("target_fires_exceeded") ?? false)
-        XCTAssertEqual(try payloads(op: "schedule").count, 3)
-        XCTAssertEqual(try projector.wakes().count, 3, "第 4 次不建新 schedule")
+        // 第 4、5 次：单目标不再有 3 次上限
+        for (index, after) in ["2h", "30m"].enumerated() {
+            let more = try await execute(args(prospectiveID: "p_open", after: after), callID: "c\(index + 4)")
+            XCTAssertEqual(more.status, .ok, more.message ?? "")
+        }
+        XCTAssertEqual(try payloads(op: "schedule").count, 5)
+        XCTAssertEqual(try projector.armedWakes().filter { $0.prospectiveID == "p_open" }.count, 1, "同时只留 1 条 armed")
         let used = await meter.used("self_wake")
-        XCTAssertEqual(used, 3, "被拒的不扣预算")
+        XCTAssertEqual(used, 5)
 
-        // 请求更长按他的来（新目标，请求 2h → clamped=false）
-        try await appendOpenProspect(id: "p_long")
-        let long = try await execute(args(prospectiveID: "p_long", after: "2h"), callID: "c5")
-        XCTAssertEqual(long.status, .ok)
+        // 默认 expire：due 晚于 now+3h 时取 due+30min
+        let long = try await execute(args(prospectiveID: "p_open", after: "5h"), callID: "c6")
+        XCTAssertEqual(long.status, .ok, long.message ?? "")
         let longReceipt = try self.receipt(long)
-        XCTAssertEqual(longReceipt["clamped"]?.boolValue, false)
-        XCTAssertEqual(longReceipt["effective_after_sec"]?.intValue, 7200)
-        XCTAssertEqual(longReceipt["due_at"]?.stringValue, "2026-12-21T16:00:00.000+08:00")
+        XCTAssertEqual(longReceipt["effective_after_sec"]?.intValue, 18_000)
+        XCTAssertEqual(longReceipt["due_at"]?.stringValue, "2026-12-21T19:00:00.000+08:00")
+        let longWake = try XCTUnwrap(try projector.wakes().first { $0.id == (longReceipt["id"]?.stringValue ?? "") })
+        XCTAssertEqual(longWake.expireAt, "2026-12-21T19:30:00.000+08:00")
     }
 
-    /// 已过 expire_at 的旧唤醒（一直没真正触发、窗口已作废）不算「连续自醒」：
-    /// 再约 1 分钟后的自醒按请求的 1 分钟排，不被 3× 退避抬到 5 分钟，也不占该目标的 3 次上限。
-    func testExpiredPreviousWakeResetsBackoffAndCount() async throws {
+    /// 已过 expire_at 的旧唤醒不再触发退避：再约 1 分钟后的自醒按请求排。
+    func testExpiredPreviousWakeDoesNotCauseBackoff() async throws {
         _ = try await appendUser("定一个 1 分钟后的自醒")
         try await appendOpenProspect(id: "p_open")
 
@@ -407,11 +397,12 @@ final class WakeToolTests: XCTestCase {
         let second = try await execute(args(prospectiveID: "p_open", after: "1m"), callID: "x2")
         XCTAssertEqual(second.status, .ok, second.message ?? "")
         let receipt = try self.receipt(second)
-        XCTAssertEqual(receipt["clamped"]?.boolValue, false, "过期的旧唤醒不该触发退避抬升")
         XCTAssertEqual(receipt["effective_after_sec"]?.intValue, 60)
         XCTAssertEqual(receipt["due_at"]?.stringValue, "2026-12-21T14:11:00.000+08:00")
-        XCTAssertEqual(receipt["fires_remaining"]?.intValue, 2, "旧条不计入连续上限")
+        XCTAssertNil(receipt["clamped"])
         XCTAssertEqual(try payloads(op: "schedule").last?.baseInterval, 60)
+        let used = await meter.used("self_wake")
+        XCTAssertEqual(used, 2)
 
         let cancels = try payloads(op: "cancel")
         XCTAssertEqual(cancels.map(\.id), [firstWakeID])
@@ -512,6 +503,7 @@ final class WakeToolTests: XCTestCase {
             XCTAssertTrue(result.message?.contains("after") ?? false)
         }
 
+        // expire 早于 due → invalid_expire
         let beforeExpire = try await execute(
             args(prospectiveID: "p_t", after: "30m", expireAt: "2026-12-21T14:20:00.000+08:00"),
             callID: "t2"
@@ -519,23 +511,43 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(beforeExpire.status, .error)
         XCTAssertTrue(beforeExpire.message?.contains("invalid_expire") ?? false)
 
+        // expire 格式不对 → invalid_expire
+        let badExpire = try await execute(
+            args(prospectiveID: "p_t", after: "30m", expireAt: "明天下午"),
+            callID: "t2b"
+        )
+        XCTAssertEqual(badExpire.status, .error)
+        XCTAssertTrue(badExpire.message?.contains("invalid_expire") ?? false)
+
+        // 2026-12-31 起不限 24h 窗口：跨天也能约
         let farDue = try await execute(
             args(prospectiveID: "p_t", after: nil, at: "2026-12-22T15:00:00.000+08:00"),
             callID: "t3"
         )
-        XCTAssertEqual(farDue.status, .error)
-        XCTAssertTrue(farDue.message?.contains("too_far") ?? false)
+        XCTAssertEqual(farDue.status, .ok, farDue.message ?? "")
+        XCTAssertEqual(try receipt(farDue)["due_at"]?.stringValue, "2026-12-22T15:00:00.000+08:00")
 
         let farExpire = try await execute(
             args(prospectiveID: "p_t", after: "30m", expireAt: "2026-12-22T15:00:00.000+08:00"),
             callID: "t4"
         )
-        XCTAssertEqual(farExpire.status, .error)
-        XCTAssertTrue(farExpire.message?.contains("invalid_expire") ?? false)
+        XCTAssertEqual(farExpire.status, .ok, farExpire.message ?? "")
+        let farWake = try XCTUnwrap(try projector.wakes().first { $0.id == (try? receipt(farExpire)["id"]?.stringValue) })
+        XCTAssertEqual(farWake.expireAt, "2026-12-22T15:00:00.000+08:00")
 
-        XCTAssertEqual(try payloads(op: "schedule").count, before)
-        let used = await meter.used("self_wake")
-        XCTAssertEqual(used, 0, "校验失败不扣预算")
+        // 超出所属承诺 expire_at → wake_window_exceeded（due 与 expire_at 都校验）
+        try await appendOpenProspect(id: "p_soon", expireAt: "2026-12-21T14:20:00.000+08:00")
+        let beyondDue = try await execute(args(prospectiveID: "p_soon", after: "30m"), callID: "t4b")
+        XCTAssertEqual(beyondDue.status, .error)
+        XCTAssertTrue(beyondDue.message?.contains("wake_window_exceeded") ?? false)
+        let beyondExpire = try await execute(
+            args(prospectiveID: "p_t", after: "30m", expireAt: "2026-12-22T19:00:00.000+08:00"),
+            callID: "t4c"
+        )
+        XCTAssertEqual(beyondExpire.status, .error)
+        XCTAssertTrue(beyondExpire.message?.contains("wake_window_exceeded") ?? false)
+
+        XCTAssertEqual(try payloads(op: "schedule").count, before + 2)
 
         // 90s：最小 1 min 生效不触发；生效间隔 90s
         try await appendOpenProspect(id: "p_90s")
@@ -557,6 +569,36 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(at.status, .ok)
         XCTAssertEqual(try receipt(at)["due_at"]?.stringValue, "2026-12-21T14:30:00.000+08:00")
 
+        // 本地 YYYY-MM-DD HH:MM 与无时区 ISO（按本地时区解析）
+        try await appendOpenProspect(id: "p_local")
+        let local = try await execute(
+            args(prospectiveID: "p_local", after: nil, at: "2026-12-21 15:30"), callID: "t7b"
+        )
+        XCTAssertEqual(local.status, .ok, local.message ?? "")
+        XCTAssertEqual(try receipt(local)["due_at"]?.stringValue, "2026-12-21T15:30:00.000+08:00")
+        try await appendOpenProspect(id: "p_local_iso")
+        let localISO = try await execute(
+            args(prospectiveID: "p_local_iso", after: nil, at: "2026-12-21T16:00:00"), callID: "t7c"
+        )
+        XCTAssertEqual(localISO.status, .ok, localISO.message ?? "")
+        XCTAssertEqual(try receipt(localISO)["due_at"]?.stringValue, "2026-12-21T16:00:00.000+08:00")
+        // 非法日期（02-31）被拒
+        let badDate = try await execute(
+            args(prospectiveID: "p_local_iso", after: nil, at: "2026-02-31 10:00"), callID: "t7d"
+        )
+        XCTAssertEqual(badDate.status, .error)
+
+        // expire_at 也接受本地 YYYY-MM-DD HH:MM
+        try await appendOpenProspect(id: "p_local_exp")
+        let localExpire = try await execute(
+            args(prospectiveID: "p_local_exp", after: "30m", expireAt: "2026-12-21 16:00"), callID: "t7e"
+        )
+        XCTAssertEqual(localExpire.status, .ok, localExpire.message ?? "")
+        let localExpireWake = try XCTUnwrap(try projector.wakes().first {
+            $0.id == (try? receipt(localExpire)["id"]?.stringValue)
+        })
+        XCTAssertEqual(localExpireWake.expireAt, "2026-12-21T16:00:00.000+08:00")
+
         // at 已过时刻 → 次日
         clock.advance(3600)
         try await appendOpenProspect(id: "p_next")
@@ -565,114 +607,26 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(try receipt(next)["due_at"]?.stringValue, "2026-12-22T14:30:00.000+08:00")
     }
 
-    // MARK: - 每日上限 + 超限审批卡 + 批准 / 拒绝 / 过期
+    // MARK: - 2026-12-31 起自唤醒不限次数：超过 10 次照常受理、不出审批卡
 
-    func testSixthScheduleUsesApprovalCardAndApprovedCreatesOnce() async throws {
+    func testScheduleBeyondTenPerDayStillSucceedsWithoutApprovalCard() async throws {
         _ = try await appendUser("把这几件都盯着")
-        let limit = WakeLimits.selfWakeDailyLimit
-        for index in 1...limit {
+        for index in 1...12 {
             try await appendOpenProspect(id: "p_\(index)")
             let result = try await execute(args(prospectiveID: "p_\(index)"), callID: "f\(index)")
             XCTAssertEqual(result.status, .ok, "第 \(index) 次应受理：\(result.message ?? "")")
+            XCTAssertNil(result.approvalID, "不出审批卡")
         }
-        let usedAfterLimit = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterLimit, limit)
-        XCTAssertEqual(try payloads(op: "schedule").count, limit)
-
-        // 第 \(limit + 1) 次：不直接受理，出审批卡
-        let args6 = args(title: "第六件事", because: "第六次", check: "看第六件")
-        let sixth = try await execute(args6, callID: "f6")
-        XCTAssertEqual(sixth.status, .pendingApproval)
-        let approvalID = try XCTUnwrap(sixth.approvalID)
-        XCTAssertTrue(approvalID.hasPrefix("appr_"))
-        XCTAssertEqual(try payloads(op: "schedule").count, limit, "出卡时不建 schedule")
-        let usedAfterPending = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterPending, limit, "出卡不扣预算")
-
-        // 卡上的 preview：超限确认卡
-        let approvalPayloads = try events().filter { $0.type == .approval }.map { ApprovalPayload(json: $0.payload) }
-        let card = try XCTUnwrap(approvalPayloads.first { $0.id == approvalID })
-        XCTAssertEqual(card.tool, "wake_schedule")
-        XCTAssertEqual(card.status, .requested)
-        XCTAssertEqual(card.preview.title, "第 \(limit + 1) 次自定唤醒")
-        XCTAssertEqual(card.preview.lines.count, 3)
-        XCTAssertTrue(card.preview.lines.contains { $0.contains("第六件事") || $0.contains("看第六件") || $0.contains("14:30") })
-        let toolResult = try XCTUnwrap(try events().last { $0.type == .toolResult })
-        let resultPayload = ToolResultPayload(json: toolResult.payload)
-        XCTAssertEqual(resultPayload.status, .pendingApproval)
-        XCTAssertEqual(resultPayload.approval, approvalID)
-        let prospectsBeforeApproval = try projector.box.scalar("SELECT COUNT(*) FROM prospects;").intValue ?? 0
-        XCTAssertEqual(prospectsBeforeApproval, Int64(limit), "出卡不新建前瞻")
-
-        // 批准 → 建一次（成对写 prospect(add) + wake(schedule, approved_overflow)）
-        let approved = try await approvals.approve(approvalID)
-        XCTAssertEqual(approved.status, ApprovalStatus.approved.rawValue)
-        let approvalSeq = try XCTUnwrap(try events().last {
-            $0.type == .approval && ApprovalPayload(json: $0.payload).id == approvalID
-        }).seq
-        let approvedExecution = try await executor.executeApproved(
-            approvalID: approvalID, callID: "f6_approved", tool: "wake_schedule",
-            arguments: args6, turn: "t_0002", approvalSeq: approvalSeq
-        )
-        XCTAssertEqual(approvedExecution.status, .ok, "\(approvedExecution.message ?? "")")
-        let schedulesAfter = try payloads(op: "schedule")
-        XCTAssertEqual(schedulesAfter.count, limit + 1)
-        let approvedWake = try XCTUnwrap(schedulesAfter.last)
-        XCTAssertEqual(approvedWake.approvedOverflow, true)
-        XCTAssertEqual(approvedWake.because, "第六次")
-        let usedAfterApproval = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterApproval, limit + 1, "批准后计入溢出")
-        let prospectRow = try XCTUnwrap(projector.box.rows(
-            "SELECT id, source_seq FROM prospects WHERE title = ?;", [.text("第六件事")]
-        ).first)
-        let sixthProspectID = try XCTUnwrap(prospectRow[0].stringValue)
-        XCTAssertEqual(approvedWake.prospectiveID, sixthProspectID)
-        // 批准后的回执带 receipt_id
-        let approvedResult = try XCTUnwrap(try events().last { $0.type == .toolResult })
-        XCTAssertEqual(
-            ToolResultPayload(json: approvedResult.payload).receiptID,
-            "rcpt_\(approvalID)"
-        )
-
-        // 同一 approval 幂等：再执行不重复建
-        let repeatExecution = try await executor.executeApproved(
-            approvalID: approvalID, callID: "f6_approved_again", tool: "wake_schedule",
-            arguments: args6, turn: "t_0003", approvalSeq: approvalSeq
-        )
-        XCTAssertEqual(repeatExecution.status, .ok)
-        XCTAssertEqual(try payloads(op: "schedule").count, limit + 1, "同一 approval 不重复建")
-        let prospectCount = try projector.box.scalar(
-            "SELECT COUNT(*) FROM prospects WHERE title = '第六件事';"
-        ).intValue
-        XCTAssertEqual(prospectCount, 1)
-        let usedAfterRepeat = await meter.used("self_wake")
-        XCTAssertEqual(usedAfterRepeat, limit + 1)
-
-        // 下一次仍出卡（仅这一次放宽，不永久放行）；拒绝 → 不建
-        let args7 = args(title: "第七件事", because: "第七次", check: "看第七件")
-        let seventh = try await execute(args7, callID: "f7")
-        XCTAssertEqual(seventh.status, .pendingApproval)
-        let seventhID = try XCTUnwrap(seventh.approvalID)
-        _ = try await approvals.reject(seventhID)
-        XCTAssertEqual(try payloads(op: "schedule").count, limit + 1, "拒绝不建 schedule")
-        let prospectCountAfterReject = try projector.box.scalar(
-            "SELECT COUNT(*) FROM prospects WHERE title = '第七件事';"
-        ).intValue
-        XCTAssertEqual(prospectCountAfterReject, 0)
-
-        // 过期：也不建
-        let args8 = args(title: "第八件事", because: "第八次", check: "看第八件")
-        let eighth = try await execute(args8, callID: "f8")
-        XCTAssertEqual(eighth.status, .pendingApproval)
-        let eighthID = try XCTUnwrap(eighth.approvalID)
-        let expired = try await approvals.expire(eighthID)
-        XCTAssertEqual(expired?.status, ApprovalStatus.expired.rawValue)
-        XCTAssertEqual(try payloads(op: "schedule").count, limit + 1, "过期不建 schedule")
+        let used = await meter.used("self_wake")
+        XCTAssertEqual(used, 12, "只计数、不设上限")
+        XCTAssertEqual(try payloads(op: "schedule").count, 12)
+        XCTAssertEqual(try projector.armedWakes().count, 12)
+        XCTAssertTrue(try events().filter { $0.type == .approval }.isEmpty, "自唤醒不产生 approval 事件")
     }
 
     // MARK: - P11.2 自记归属：wake_schedule(self_note_id)
 
-    func testSelfNoteScheduleValidationGapAndClosedOrExpired() async throws {
+    func testSelfNoteScheduleValidationClosedOrExpired() async throws {
         let user = try await appendUser("聊聊那个方案")
         try await appendSelfNote(id: "sn_1", sourceSeq: user.seq)
         try await appendOpenProspect(id: "p_open")
@@ -710,25 +664,24 @@ final class WakeToolTests: XCTestCase {
         XCTAssertNil(firstReceipt["prospective_id"]?.stringValue)
         XCTAssertEqual(firstReceipt["due_at"]?.stringValue, "2026-12-21T15:00:00.000+08:00")
 
-        // 最小间隔 5 分钟
-        let tooClose = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:04"), callID: "s6")
-        XCTAssertEqual(tooClose.status, .error)
-        XCTAssertTrue(tooClose.message?.contains("self_note_gap_too_small") ?? false)
-        let okGap = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:05"), callID: "s7")
-        XCTAssertEqual(okGap.status, .ok, okGap.message ?? "")
+        // 2026-12-31 起取消最小间隔 5 分钟：15:04 / 15:05 都能约
+        let closeOne = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:04"), callID: "s6")
+        XCTAssertEqual(closeOne.status, .ok, closeOne.message ?? "")
+        let sameOne = try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:05"), callID: "s7")
+        XCTAssertEqual(sameOne.status, .ok, sameOne.message ?? "")
 
         let payload = try XCTUnwrap(try payloads(op: "schedule").last)
         XCTAssertEqual(payload.ownerKind, "self_note")
         XCTAssertEqual(payload.selfNoteID, "sn_1")
         XCTAssertEqual(payload.prospectiveID, "")
         let wakes = try projector.wakes()
-        XCTAssertEqual(wakes.count, 2)
+        XCTAssertEqual(wakes.count, 3)
         XCTAssertTrue(wakes.allSatisfy { $0.ownerKind == "self_note" && $0.selfNoteID == "sn_1" })
-        let usedTwo = await meter.used("self_wake")
-        XCTAssertEqual(usedTwo, 2)
+        let usedThree = await meter.used("self_wake")
+        XCTAssertEqual(usedThree, 3)
     }
 
-    func testSelfNoteThreeArmedSameDueReplacesAndBackoffOnlyAfterFire() async throws {
+    func testSelfNoteSameDueReplacesAndMultipleAllowedWithoutLimit() async throws {
         let user = try await appendUser("方案的事")
         try await appendSelfNote(id: "sn_1", sourceSeq: user.seq)
         let r1 = try receipt(try await execute(args(selfNoteID: "sn_1", after: nil, at: "15:00"), callID: "a1"))
@@ -751,12 +704,14 @@ final class WakeToolTests: XCTestCase {
         used = await meter.used("self_wake")
         XCTAssertEqual(used, 3, "同 due 替换不扣预算")
 
-        // 第 4 条：自醒链上限 3 已满 → 拒
+        // 2026-12-31 起自记链不再有 3 条上限：第 4 条照常受理
         let fourth = try await execute(args(selfNoteID: "sn_1", after: nil, at: "18:00"), callID: "a5")
-        XCTAssertEqual(fourth.status, .error)
-        XCTAssertTrue(fourth.message?.contains("target_fires_exceeded") ?? false)
+        XCTAssertEqual(fourth.status, .ok, fourth.message ?? "")
+        XCTAssertEqual(try projector.armedWakes().count, 4)
+        used = await meter.used("self_wake")
+        XCTAssertEqual(used, 4)
 
-        // 模拟 15:00 那条 fire 过；取消 17:00 那条腾位置 → 再约才按 previousFires 退避
+        // 模拟 15:00 那条 fire 过；取消 17:00 那条 → 再约按请求时间，不退避
         let fire = try await writer.appendWake(
             WakePayload(
                 op: "fire", id: w1, prospectiveID: "", source: "self_scheduled", fires: 1,
@@ -770,13 +725,12 @@ final class WakeToolTests: XCTestCase {
         )
         XCTAssertEqual(cancelled.status, .ok, cancelled.message ?? "")
 
-        // 链首 baseInterval = 1h；previousFires = 2 → 6× = 6h；请求 4h（18:00）被抬到 20:00
-        let boosted = try await execute(args(selfNoteID: "sn_1", after: nil, at: "18:00"), callID: "a7")
-        XCTAssertEqual(boosted.status, .ok, boosted.message ?? "")
-        let boostedReceipt = try receipt(boosted)
-        XCTAssertEqual(boostedReceipt["due_at"]?.stringValue, "2026-12-21T20:00:00.000+08:00")
-        XCTAssertEqual(boostedReceipt["clamped"]?.boolValue, true)
-        XCTAssertEqual(boostedReceipt["effective_after_sec"]?.intValue, 21_600)
+        let next = try await execute(args(selfNoteID: "sn_1", after: nil, at: "19:00"), callID: "a7")
+        XCTAssertEqual(next.status, .ok, next.message ?? "")
+        let nextReceipt = try receipt(next)
+        XCTAssertEqual(nextReceipt["due_at"]?.stringValue, "2026-12-21T19:00:00.000+08:00")
+        XCTAssertNil(nextReceipt["clamped"])
+        XCTAssertNil(nextReceipt["fires_remaining"])
     }
 
     func testWakeManageListAndCancelScopes() async throws {
@@ -858,7 +812,7 @@ final class WakeToolTests: XCTestCase {
         XCTAssertEqual(emptyList.content, "没有已约的自唤醒")
     }
 
-    func testWakeManageWakeTurnOnlySelfNoteAndCannotTouchProspect() async throws {
+    func testWakeManageWakeTurnCanCancelAnyArmedWake() async throws {
         let user = try await appendUser("聊聊")
         try await appendOpenProspect(id: "p_open", title: "看 CI")
         try await appendSelfNote(id: "sn_1", sourceSeq: user.seq)
@@ -867,25 +821,30 @@ final class WakeToolTests: XCTestCase {
         let wProspect = try XCTUnwrap(r1["id"]?.stringValue)
         let wSelf = try XCTUnwrap(r2["id"]?.stringValue)
 
+        // 2026-12-31 起醒来回合也能取消承诺的 armed（只取消闹钟，不动承诺本身）
         await scheduler.beginWakeTurn(prospectiveID: "p_open")
-        let forbidden = try await manage(
+        let cancelledProspect = try await manage(
             .object(["action": .string("cancel"), "wake_id": .string(wProspect)]), callID: "w1"
         )
-        XCTAssertEqual(forbidden.status, .error)
-        XCTAssertTrue(forbidden.message?.contains("wake_cancel_forbidden") ?? false)
+        XCTAssertEqual(cancelledProspect.status, .ok, cancelledProspect.message ?? "")
+        XCTAssertEqual(try projector.armedWakes().map(\.id), [wSelf])
+        XCTAssertEqual(try projector.prospects().first { $0.id == "p_open" }?.status, "open", "取消闹钟不关承诺")
         let allowed = try await manage(
             .object(["action": .string("cancel"), "wake_id": .string(wSelf)]), callID: "w2"
         )
         XCTAssertEqual(allowed.status, .ok, allowed.message ?? "")
         await scheduler.endWakeTurn()
+        XCTAssertTrue(try projector.armedWakes().isEmpty)
 
-        // 醒来回合取消 `all` 也只动自记的，承诺的保留
+        // 醒来回合取消 `all` 仍只动自记的（承诺的保留）
+        let again = try await execute(args(prospectiveID: "p_open", after: nil, at: "17:00"), callID: "m3")
+        let wProspect2 = try XCTUnwrap(try receipt(again)["id"]?.stringValue)
         await scheduler.beginWakeTurn(selfNoteID: "sn_1")
         let all = try await manage(.object(["action": .string("cancel"), "all": .bool(true)]), callID: "w3")
         XCTAssertEqual(all.status, .ok, all.message ?? "")
-        XCTAssertEqual(try projector.armedWakes().map(\.id), [wProspect], "承诺的唤醒不被醒来回合动到")
+        XCTAssertEqual(try projector.armedWakes().map(\.id), [wProspect2], "all 只取消自记的")
         await scheduler.endWakeTurn()
 
-        XCTAssertEqual(try projector.armedWakes().map(\.id), [wProspect])
+        XCTAssertEqual(try projector.armedWakes().map(\.id), [wProspect2])
     }
 }

@@ -21,15 +21,15 @@ P4 之后她有时间感，但自主性仍然被三件事锁死：**没有地方
 3. **开口仍要有着落**：门 3 证据纪律不变。变化只在门 1——「由头」可以是自记（自记创建时就必须带账上存在的 `source_seqs`），所以不是回到「随便说」，而是「有由头才准说」。
 4. **额度是天花板不是任务**：一天 0 条自记、0 次自唤醒、0 句 share 合法；她不欠每天一句问候。
 5. **时间表透明**：她约的所有自唤醒在设置里看得见、可取消；她自己在醒来时也看得见接下来约了什么、能自己取消。
-6. **边界不动**：醒来回合仍不写用户工作区、不出审批卡（`wake_schedule` 超日上限出审批卡不变；2026-12-29 上限放宽为 10 次/天，第 11 次起出卡）；静默 23:30–08:00、刚聊过 1h（自定唤醒豁免）、`userBusy`、对外动作审批都不变。
+6. **边界不动**：醒来回合仍不写用户工作区、不出审批卡（2026-12-31 起自唤醒不限次数、取消审批卡；`wake_manage` 醒来回合可取消任何 armed，含承诺的）；静默 23:30–08:00、刚聊过 1h（自定唤醒豁免）、`userBusy`、对外动作审批都不变。
 
 **验收（可测）**
 
 1. **自记**：她能在醒着的回合（用户回合、心跳/自唤起等醒来回合）创建自记（`self_note add`，必填 `kind` / `text` / 有效 `source_seqs`）；能 `close`；过期按 `expire_at` 判失效。自记不出现在承诺板、清晨到期清单、心跳到期候选。
-2. **自唤醒挂自记**：`wake_schedule` 支持 `self_note_id` 归属（不再只能挂用户前瞻）；醒来回合可对同一自记追加排期、可建新自记；同一自记同时最多 3 条 armed（支持 10 / 11 / 12 点），同一自记自醒链 ≤3 次、日自唤醒 ≤10 次（与承诺共享）。
+2. **自唤醒挂自记**：`wake_schedule` 支持 `self_note_id` 归属（不再只能挂用户前瞻）；醒来回合可对同一自记追加排期、可建新自记；同一自记可约多条、同 due 替换、不限条数 / 不限自醒链 / 不限日次数（2026-12-31 放开）。
 3. **10–12 点场景（硬验收）**：给她一条自记排 10:00 / 11:00 / 12:00 三条 armed → 10:00 醒来，注入里列出 11:00 / 12:00 两条（id、时间、理由）；她在本回合调 `wake_manage` 取消这两条 → 写两条 `wake(cancel)`（reason `self_pruned`）；11:00 / 12:00 不再触发、不写 `assistant_message`；已消耗的自唤醒次数不退还。
 4. **随口说**：自记驱动的开口写 `assistant_message(kind:"share")`，`grounding.evidence_seqs` 非空且每条在账本 / 本轮工具结果中（主要来自自记 `source_seqs`）；缺证据 → 门 3 拒、写 `decision(gate:"evidence", passed:false)`、不写消息。`kind:"share"` 不计入事务开口额度，单独计 `share` 额度。
-5. **时间表可见**：设置 → 记忆与成长 新增「自唤醒」块，按 `due_at` 升序列出全部 armed（HH:mm、自记/承诺、because）；空态有文案；取消后该行消失且写 `wake(cancel)`；今日已受理次数 X / 10 可见。
+5. **时间表可见**：设置 → 记忆与成长 新增「自唤醒」块，按 `due_at` 升序列出全部 armed（HH:mm、自记/承诺、because）；空态有文案；取消后该行消失且写 `wake(cancel)`；今日已受理次数 `N 次` 可见（不设上限）。
 6. **不加第八条路 / 不加固定问候**：`WakePath.allCases == 7` 不变；无 `morning_greeting` / `share` 之类路径；「早上好」由她自己在自记里写、自己排（或心跳捞起），不是代码排的 cron。
 7. **预算口径**：`brief` / `weekly` / `work` 不再计入事务开口额度（各自原限不变：brief 1/天、weekly 1/周、work 事件驱动）；自记 `share` 单独一条额度（档位见 §8.2）；任意主动消息静默时段 0 条不变。
 8. **迁移**：schema v4 → v5（新增 `self_notes` 表 + `wakes.owner_kind/self_note_id` 两列）；旧 `wakes` 行默认 `owner_kind='prospect'`、行为逐例不变；删库重建与原地迁移逐表相等。新增第 16 类事件 `self_note`（需同步 P0「15 类事件」口径）。
@@ -176,20 +176,18 @@ CREATE INDEX idx_self_notes_open ON self_notes(status, expire_at);
 
 现状：同一前瞻同时只允许 1 条 armed（旧的 `cancel(superseded)`）。P11 区分两种 owner：
 
-| 规则 | 承诺（prospect） | 自记（self-note） |
+| 规则（2026-12-31 放开后） | 承诺（prospect） | 自记（self-note） |
 |---|---|---|
-| 同时 armed 数 | ≤1（不变；新排取消旧的） | **≤3**（同自记可一次排 10/11/12）；同 `due_at` 重复登记 → 替换旧的（`superseded`），不算新增 |
-| 同一自记 armed 最小间隔 | — | ≥5 min（`selfNoteArmedMinGap`；2026-12-29 由 30min 放宽；10/11/12 合规） |
-| 同一 owner 自醒链上限 | 3 次（`targetMaxFires`，不变） | 3 次（链 = 该自记未过期且未取消的 wakes，armed + fired + done 都算；cancel 不算） |
-| 退避 1×/3×/6× | 按现有连续链逻辑 | **只对「醒来后再次登记」生效**：已在 10:00 fire 过的，再约 13:00 以 `previousFires` 抬间隔；一次性预排的 10/11/12 不受退避影响（否则排不出 11/12） |
-| 每日自唤醒总上限 | **共享 10 次/天**（`selfWakeDailyLimit`；prospect + self_note 一起算；第 11 次出审批卡；2026-12-29 由 5 放宽） | 同左 |
-| `max_fires` | 1–3（不变） | 1–3（默认 1；表示「这一条 armed 最多被触发的次数」；self_note 多 armed 与它叠加时以自醒链 3 次封顶） |
+| 同时 armed 数 | ≤1（不变；新排取消旧的） | 不限（同 `due_at` 重复登记 → 替换旧的 `superseded`，不算新增） |
+| 同一自记 armed 最小间隔 | — | 无限制 |
+| 同一 owner 自醒链上限 | 无限制 | 无限制 |
+| 退避 1×/3×/6× | 无（按请求间隔排） | 无（按请求间隔排） |
+| 每日自唤醒总上限 | 不设上限（`self_wake` 只计数不设 policy，不再出审批卡） | 同左 |
+| `max_fires` | 1+（默认 3，仅作 `wakes.max_fires` 字段落库） | 1+（默认 3） |
 
 限额常量（`WakeLimits` 追加，代码写死，她不能自己调）：
 
 ```swift
-static let selfNoteMaxArmed = 3
-static let selfNoteArmedMinGap: TimeInterval = 5 * 60
 static let selfNoteDailyCreateLimit = 12
 static let selfNoteMaxOpen = 20
 static let selfNoteSayTTL: TimeInterval = 24 * 3600
@@ -198,7 +196,7 @@ static let selfNoteLookTTL: TimeInterval = 72 * 3600
 static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
 ```
 
-（2026-12-29 拍板：自记新建 12/天、open 20；自唤醒 10/天共享、第 11 次出审批卡；share 安静 2 / 适度 4 / 积极 8。同自记 armed ≤3、自醒链 ≤3 不变；间隔 ≥30min 后于同日放宽为 ≥5min。）
+（2026-12-31 放开：删除 `selfNoteMaxArmed` / `selfNoteArmedMinGap` / `selfWakeDailyLimit`，自唤醒不限条数 / 次数 / 链长、不强制退避、不出审批卡；`self_wake` 只计数。保留：自记新建 12/天、open 20、share 额度、静默时段、门 3 证据。）
 
 ### 5.3 取消：新工具 `wake_manage`（新增常驻，可调）
 
@@ -208,7 +206,7 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
 | 动作 | `action ∈ list | cancel` |
 | `list` | 返回全部 armed 自唤醒：id / due（本地 `HH:mm` 或 ISO）/ 自记或承诺 / because（截 40 字）/ 自记 text（若有）。按 `due_at` 升序，最多 20 条 |
 | `cancel` | 二选一：`wake_id`（单条）或 `self_note_id`（该自记全部 armed）；`all: true`（只取消 self-note-owned 的全部未来自唤醒，不动承诺的）；`reason` 可选（默认 `self_pruned`） |
-| 可取消范围 | **醒来回合**：只能取消 self-note-owned 的 armed（不能擅自取消用户承诺的提醒）；**用户回合**：任何 armed 都可（用户说「别提醒了」时用），写 cancel 记 `source: assistant`（或用户直接操作走 `.user`） |
+| 可取消范围 | **任何回合**：任何 armed 都可（含承诺的；只取消闹钟，不动承诺本身；`all` 仍只取消 self-note-owned 的全部未来自唤醒）；写 cancel 记 `source: assistant`（或用户直接操作走 `.user`）；2026-12-31 起醒来回合不再限制 `wake_cancel_forbidden` |
 | 取消效果 | 追加 `wake(cancel)` 事件（带 id / owner / reason / source / turn），Projector 置 `status='cancelled'`；**不退还**已消耗的自唤醒次数；**不自动关闭自记**（自记可继续被心跳捞起/改约/`self_note close`） |
 | 取消与自记 | 若该自记已无 armed 且 `self_note` 仍 open → 保持 open；若她连说都不想说了，另调 `self_note close`（`dropped`） |
 | 回执 | `wake_cancelled · 2 条` + 剩余 armed 列表（一行一条） |
@@ -255,7 +253,7 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
    - 醒来回合：`tools = wakeSpecs`（含 `self_note` / `wake_manage` / `wake_schedule`；仍无工作区写、无 `work_delegate`）。
    - 结果：
      - **speak**（audience：`say`/`followup` 直接说；`look` 查完有结论才说）：`AgentRuntime.runWake` 写 `assistant_message(kind:"share")`，`grounding.evidence_seqs` = 自记 source seqs ∪ 本轮工具结果 seqs（她必须引至少一条）；`WakeRunOutcome` 增 `selfNoteID`；scheduler 收尾：`self_note(close, spoken)` + 同自记剩余 armed 自动 `wake(cancel, reason:self_note_spoken)` + `wake(done)`。
-     - **quiet**（沉默 / 查无结论 / 不想说）：写 `wake(result)`（或 `wake(done)`）；自记保持 open；如果是 `look` 且她决定再等（`wake_schedule` 同 self_note 再次登记）→ 按退避链处理。
+     - **quiet**（沉默 / 查无结论 / 不想说）：写 `wake(result)`（或 `wake(done)`）；自记保持 open；如果是 `look` 且她决定再等（`wake_schedule` 同 self_note 再次登记）→ 按请求间隔直接排（2026-12-31 起不退避）。
      - **门 3 未过**：写 `decision(gate:"evidence", passed:false)` + `wake(done, "没说出处，没开口")`（同现有 evidenceRejected 处理），不写 `assistant_message`。
    - 触发时不再自动 `closeProspectDone`；self_note 关闭规则见上。
 
@@ -379,7 +377,7 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
   ```
   - 每行：时间（今天 `HH:mm`；跨日 `明天 HH:mm`）· 归属（`自记` / `承诺`）· `because`（截 18 字，hover `.help` 全文，含 `check` 与自记 text）· 右侧「取消」钮（样式同其它行内 ghost 小钮）。
   - 空态：`还没有约下的自唤醒`（单行，不写解释性长文）。
-  - 计数：今日已受理 = 当日已受理的 `wake(schedule)` 次数（含已触发 / 已取消；与 `UsageMeter self_wake` 同口径），`/ 5` 为常量上限。
+  - 计数：今日已受理 = 当日已受理的 `wake(schedule)` 次数（含已触发 / 已取消；与 `UsageMeter self_wake` 同口径）；2026-12-31 起不设上限，只显示「今日已受理 N 次」。
   - 非 `armed` 的不列（fired / done / expired / cancelled 不进设置）。
 - 取消：点「取消」→ `AppModel.cancelArmedWake(id:)` → `LookbackActions` 风格写 `wake(cancel)`（`source: .user`, `reason: "user_cancelled"`）→ `projector.apply` → 刷新 `armedWakes`；行消失。不做二次确认（不是外部动作；账本可审计；可再约）。Q3：是否同时提供「今天别再自醒」总开关（建议先不做，看使用情况）。
 - 说明文字：不写长解释，最多一行 `这是她自己定的醒来时间；取消不影响她别的自记。`（符合界面准则：不重复按钮名）。
@@ -508,7 +506,7 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
 
 **手测（真机）**
 
-1. 设置 → 记忆与成长：给一条自记排 10 / 11 / 12 三个唤醒（DEBUG 时钟偏移或真实等），设置块按 11→12 排序、显示「今日已受理 3 / 10」；点取消某行 → 行消失、账本出现 `wake(cancel, reason:user_cancelled)`；重启后仍在/已消失一致。
+1. 设置 → 记忆与成长：给一条自记排 10 / 11 / 12 三个唤醒（DEBUG 时钟偏移或真实等），设置块按 11→12 排序、显示「今日已受理 3 次」；点取消某行 → 行消失、账本出现 `wake(cancel, reason:user_cancelled)`；重启后仍在/已消失一致。
 2. 10:00 醒来：M 气泡 / 工作账单里能看到 share 消息带出处；若在醒来回合调 `wake_manage cancel`，11 / 12 点无消息；「觉得太频繁」确实能停。
 3. 自然感抽检：一天内 0 条「机械问候」也合法；她留自记后可能在下一次心跳自己提起（不是固定 8 点必弹）；随口说 1 句读起来像人话、不是汇报。
 4. 静默 23:30–08:00 无 share；用户正在打字/回合中不打断；刚聊完 1h 内自定唤醒豁免仍生效。
@@ -516,4 +514,4 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
 
 ---
 
-- **2026-12-31 补（承诺醒来续约修复）**：承诺 `self_scheduled` 醒来时 `WakeInjection.prospectiveID` 写进注入头（`【你为什么醒】self_scheduled · 承诺 p_… · 账本 seq …`），`【约束】` 直接带 `prospective_id=p_…`（不再只写「同一 prospective_id」让模型猜）；醒来回合 `wake_schedule` 省略归属（无 `prospective_id` / `title` / `self_note_id`）默认沿用本次承诺，闸门仍拒绝 `title` 新建与换绑别的 `prospective_id`。
+- **2026-12-31 补（承诺醒来续约修复 + 放开唤起限制）**：承诺 `self_scheduled` 醒来时 `WakeInjection.prospectiveID` 写进注入头（`【你为什么醒】self_scheduled · 承诺 p_… · 账本 seq …`），`【约束】` 直接带 `prospective_id=p_…`；醒来回合 `wake_schedule` 省略归属默认沿用本次承诺，闸门仍拒绝 `title` 新建与换绑别的 `prospective_id`。同日放开排期类限制：自唤醒不限次数 / 不限自记 armed 条数 / 不退避 / 不出审批卡；`at` / `expire_at` 接受本地 `YYYY-MM-DD HH:MM[:SS]` 与无时区 ISO，超承诺 `expire_at` → `wake_window_exceeded`；醒来回合 `wake_manage` 可取消承诺 armed（`all` 仍只取消自记的）；回执去 `fires_remaining` / `clamped`。

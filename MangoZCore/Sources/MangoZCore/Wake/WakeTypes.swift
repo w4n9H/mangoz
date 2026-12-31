@@ -76,18 +76,12 @@ public enum WakeLimits {
     public static let quietEndMinute = 8 * 60
     /// 刚聊过冷却：1 小时。
     public static let chatCooldown: TimeInterval = 3600
-    /// 自定唤醒 / 天上限（第 11 次起出审批卡）。
-    public static let selfWakeDailyLimit = 10
-    /// 单目标连续自唤醒上限。
+    /// `max_fires` 缺省值（2026-12-31 放开唤醒限制后仅作默认落库值，不再限制次数）。
     public static let targetMaxFires = 3
-    /// 退避倍数：第 1 / 2 / 3 次分别至少 1× / 3× / 6× 基准。
-    public static let backoffMultipliers = [1, 3, 6]
     /// `after` 缺省唤醒间隔：30 分钟。
     public static let defaultWakeInterval: TimeInterval = 30 * 60
     /// `expire_at` 缺省：now + 3h。
     public static let defaultExpireAfter: TimeInterval = 3 * 3600
-    /// 调度时间窗上限：now + 24h。
-    public static let maxScheduleHorizon: TimeInterval = 24 * 3600
     /// 主动开口预算：3 次 / 天。
     public static let proactiveSpeakDailyLimit = 3
     /// 清晨简报：1 份 / 天。
@@ -104,12 +98,8 @@ public enum WakeLimits {
         return 8
     }
 
-    // MARK: P11 自记限额（写死，她不能自己调）
+    // MARK: P11 自记限额（写死，她不能自己调；2026-12-31 放开 armed 数量 / 间隔限制）
 
-    /// 同一自记同时 armed 上限（支持 10 / 11 / 12 三条）。
-    public static let selfNoteMaxArmed = 3
-    /// 同一自记 armed 最小间隔：5 分钟（2026-12-29 由 30 分钟放宽）。
-    public static let selfNoteArmedMinGap: TimeInterval = 5 * 60
     /// 每天新建自记上限。
     public static let selfNoteDailyCreateLimit = 12
     /// 同时 open 的自记上限。
@@ -168,10 +158,6 @@ public struct WakeBudgetSnapshot: Equatable, Sendable {
 
     public var urgentReminderRemaining: Int {
         max(0, WakeLimits.urgentReminderDailyLimit - urgentReminderUsed)
-    }
-
-    public var selfWakeRemaining: Int {
-        max(0, WakeLimits.selfWakeDailyLimit - selfWakeUsed)
     }
 
     public var shareRemaining: Int {

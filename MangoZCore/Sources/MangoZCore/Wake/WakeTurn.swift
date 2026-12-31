@@ -156,7 +156,7 @@ public struct WakeInjection: Equatable, Sendable {
 
     /// 今日额度一行（无论有没有已约自唤醒都渲染）。
     public var quotaLine: String {
-        "【今日额度】自唤醒 \(selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit)"
+        "【今日额度】自唤醒 \(selfWakeUsedToday) 次"
             + " · 随口说 \(shareUsedToday) / \(shareLimitToday)"
             + " · 自记新记 \(selfNoteCreatedToday) / \(selfNoteDailyLimit)"
     }

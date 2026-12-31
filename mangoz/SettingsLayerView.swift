@@ -1112,11 +1112,11 @@ struct SettingsLayerView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 blockTitle("自唤醒")
                 Spacer(minLength: 6)
-                Text("今日已受理 \(model.selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit)")
+                Text("今日已受理 \(model.selfWakeUsedToday) 次")
                     .font(ZTheme.mono(8.5))
                     .foregroundStyle(ZTheme.muted)
-                    .help("今日约下的自唤醒次数（含已触发 / 已取消），每天最多 \(WakeLimits.selfWakeDailyLimit) 次")
-                    .accessibilityLabel("今日已受理 \(model.selfWakeUsedToday) / \(WakeLimits.selfWakeDailyLimit) 次自唤醒")
+                    .help("今日约下的自唤醒次数（含已触发 / 已取消）；不设每日上限")
+                    .accessibilityLabel("今日已受理 \(model.selfWakeUsedToday) 次自唤醒")
             }
 
             if model.armedWakes.isEmpty {

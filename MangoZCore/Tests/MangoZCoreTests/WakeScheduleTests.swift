@@ -109,43 +109,7 @@ final class WakeScheduleTests: XCTestCase {
         )
     }
 
-    // MARK: - 自定唤醒退避与次数
-
-    func testBackoffOneThreeSixAndClamp() {
-        let base: TimeInterval = 1800
-        XCTAssertEqual(
-            WakeSchedule.effectiveScheduleInterval(requested: 1800, baseInterval: base, previousFires: 0),
-            .init(interval: 1800, clamped: false)
-        )
-        XCTAssertEqual(
-            WakeSchedule.effectiveScheduleInterval(requested: 1800, baseInterval: base, previousFires: 1),
-            .init(interval: 5400, clamped: true),
-            "第 2 次至少 3×"
-        )
-        XCTAssertEqual(
-            WakeSchedule.effectiveScheduleInterval(requested: 1800, baseInterval: base, previousFires: 2),
-            .init(interval: 10800, clamped: true),
-            "第 3 次至少 6×"
-        )
-        XCTAssertEqual(
-            WakeSchedule.effectiveScheduleInterval(requested: 7200, baseInterval: base, previousFires: 1),
-            .init(interval: 7200, clamped: false),
-            "请求更长就按他的来"
-        )
-        XCTAssertNil(WakeSchedule.effectiveScheduleInterval(requested: 1800, baseInterval: base, previousFires: 3),
-                     "同一目标最多连续 3 次")
-        XCTAssertNil(WakeSchedule.effectiveScheduleInterval(requested: 1800, baseInterval: 0, previousFires: 0))
-        XCTAssertNil(WakeSchedule.effectiveScheduleInterval(requested: 1800, baseInterval: base, previousFires: -1))
-        XCTAssertEqual(
-            WakeSchedule.effectiveScheduleInterval(requested: 600, baseInterval: 600, previousFires: 2),
-            .init(interval: 3600, clamped: true),
-            "基准取首次成功 schedule 的间隔"
-        )
-        XCTAssertFalse(WakeSchedule.canScheduleMoreFires(previousFires: 3))
-        XCTAssertTrue(WakeSchedule.canScheduleMoreFires(previousFires: 2))
-    }
-
-    // MARK: - 时间窗校验
+    // MARK: - 时间窗校验（2026-12-31：不限 24h 窗口，只校验 due > now、expire > due）
 
     func testDefaultExpireAndWindowValidation() {
         let now = date(2026, 12, 21, 14, 0)
@@ -178,22 +142,23 @@ final class WakeScheduleTests: XCTestCase {
             WakeSchedule.validateWindow(dueAt: due, expireAt: date(2026, 12, 21, 14, 0), now: now),
             .failure(.expireNotAfterDue)
         )
+        // 2026-12-31 起不限 24h 窗口：超过 now + 24h 也能约
         XCTAssertEqual(
             WakeSchedule.validateWindow(
                 dueAt: date(2026, 12, 22, 14, 0).addingTimeInterval(1),
                 expireAt: date(2026, 12, 22, 14, 0).addingTimeInterval(2),
                 now: now
             ),
-            .failure(.dueBeyondHorizon),
-            "due 超过 now + 24h 不行"
+            .success(.init(dueAt: date(2026, 12, 22, 14, 0).addingTimeInterval(1),
+                           expireAt: date(2026, 12, 22, 14, 0).addingTimeInterval(2)))
         )
         XCTAssertEqual(
             WakeSchedule.validateWindow(
                 dueAt: due,
-                expireAt: now.addingTimeInterval(24 * 3600 + 1),
+                expireAt: now.addingTimeInterval(48 * 3600),
                 now: now
             ),
-            .failure(.expireBeyondHorizon)
+            .success(.init(dueAt: due, expireAt: now.addingTimeInterval(48 * 3600)))
         )
     }
 
