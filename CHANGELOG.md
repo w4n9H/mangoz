@@ -2,11 +2,25 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
-## [Unreleased]
+## [0.3.5] - 2026-12-31
+
+本版为自唤醒排期放开与许可变更：放开自唤醒的次数 / 间隔 / 退避 / 窗口限制，`wake_schedule` 接受自然时间格式，醒来回合可取消任意 armed；许可证改为 MIT + NO CLAUDE License（MITNC-1.0）。门禁 `./scripts/gate.sh` → `GATE GREEN`（Core 单测 1208 cases、App 构建 warnings=0）。
 
 ### Changed
 
+- **放开自唤醒排期限制**：
+  - 删除每日 10 次上限与第 11 次审批卡（`self_wake` 只计数不设 policy，`UsageMeter.record` 照常累计）；删除退避 1×→3×→6×、单目标连续 3 次上限、自记 armed ≤3 / 间隔 ≥5 分钟 / 自醒链 ≤3、调度 24h 窗口上限（保留 `due > now`、默认 `expire = now + 3h`）。
+  - `at` / `expire_at` 支持本地 `YYYY-MM-DD HH:MM[:SS]`（空格或 `T` 分隔）与无时区 ISO8601；绑定承诺时 `due_at >= 承诺 expire_at` 或 `expire_at > 承诺 expire_at` 报 `wake_window_exceeded`，默认 expire clamp 到承诺截止。
+  - 醒来回合 `wake_manage` 可取消任何 armed（含承诺的，不动承诺本身；`all` 仍只取消自记的）；回执去掉 `fires_remaining` / `clamped`；醒来注入今日额度改 `自唤醒 N 次`；设置 / 叙事层显示「今日已受理 N 次」。
+  - 保留：静默时段 23:30–08:00 只读、主动开口 / 随口说日额度、门 3 证据、醒来回合不能 `title` 新建承诺、同承诺同时只留 1 条 armed（新排 superseded）。
 - **许可证由 Apache-2.0 改为 MIT + NO CLAUDE License（MITNC-1.0）**：`LICENSE` 替换为 MITNC-1.0 全文（版权行 `Copyright (c) 2026 moofs`，SPDX `LicenseRef-MITNC-1.0`；非 OSI 开源，属 source-available；排除 Anthropic, PBC 及其关联方、代理与自动化系统）。README 英文 / 中文许可段同步；`mangoz/Info.plist` 增加 `NSHumanReadableCopyright`；Release 附件随附 `LICENSE`（`.github/workflows/release.yml`）。截至 0.3.4（含）的已发布版本仍按发布时的 Apache-2.0 授权，新许可只覆盖本次提交及之后版本。
+- **README 重写**：`README.md` 改为英文项目介绍（定位 / 特性 / 架构 / 数据目录 / 模型 / 构建 / 安装 / 开发约定 / 边界），新增对应中文版 `README.zh-CN.md`；版本增量流水记录改由本文件承接。
+
+### Verification
+
+- `./scripts/gate.sh` → `GATE GREEN`（step1 PASS · 1208 cases；step2 PASS · warnings=0）。
+- 测试：`WakeToolTests` / `WakeSchedulerTests` / `WakeScheduleTests` / `WakeTableTests` / `WakeGateTests` / `UsageMeterTests` / `ContextAssemblerTests` 同步改写（超 10 次无审批卡、自记不限条数 / 不限次数、醒来回合可取消承诺 armed、本地时间格式与越窗报错等）。
+- `plutil -lint mangoz/Info.plist`、`release.yml` YAML 解析通过；Release 附件随附 `LICENSE` 待 CI 验证。
 
 ## [0.3.4] - 2026-12-31
 

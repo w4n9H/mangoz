@@ -6,7 +6,7 @@
 
 MangoZ 是 Mango 家族的第三代：**MangoX**（面向任务与回合的 AI 工作台）→ **MangoY**（被问才答的画布与知识库）→ **MangoZ**（以关系与时间为主轴、连续一生的个人助理）。它不是带「会话列表」的聊天应用——没有「新建对话」，只有一条连续的生命流：所有事件写入账本，再由账本投影出你看到的一切。
 
-当前版本：**0.3.4**；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本：**0.3.5**；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ---
 
@@ -145,7 +145,7 @@ GitHub Releases 提供未签名、本地 ad-hoc 重签的 arm64 `.app` zip、`ch
 
 ```bash
 shasum -a 256 -c checksums.txt
-bash MangoZ-0.3.4-install.sh MangoZ-0.3.4-arm64.zip
+bash MangoZ-0.3.5-install.sh MangoZ-0.3.5-arm64.zip
 ```
 
 安装脚本会解包、清除 quarantine、ad-hoc 重签、校验签名、检查同名副本，默认安装到 `~/Applications`。推送 `v*` tag 会触发 `.github/workflows/release.yml`：跑门禁 → 编 Release arm64 → 断言架构 / bundle id / 版本 / 图标 → 冒烟安装脚本 → 打 zip → 按 `CHANGELOG.md` 对应版本段创建 GitHub Release。

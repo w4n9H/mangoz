@@ -6,7 +6,7 @@
 
 MangoZ is the third generation of the Mango family: **MangoX** (an AI workbench for tasks and turns) → **MangoY** (a canvas and knowledge base that answers when asked) → **MangoZ** (a long-lived personal assistant built around relationship and time). It is not a chat app with sessions. There is no "new conversation" button — just one continuous life stream, recorded as events, projected into everything you see.
 
-Current release: **0.3.4** — see [`CHANGELOG.md`](CHANGELOG.md) for the full history.
+Current release: **0.3.5** — see [`CHANGELOG.md`](CHANGELOG.md) for the full history.
 
 ---
 
@@ -145,7 +145,7 @@ GitHub Releases ship an unsigned, ad-hoc signed arm64 `.app` zip, a `checksums.t
 
 ```bash
 shasum -a 256 -c checksums.txt
-bash MangoZ-0.3.4-install.sh MangoZ-0.3.4-arm64.zip
+bash MangoZ-0.3.5-install.sh MangoZ-0.3.5-arm64.zip
 ```
 
 The installer unpacks, clears the quarantine attribute, re-signs ad-hoc, verifies the signature, checks for duplicates, and installs to `~/Applications` by default. Pushing a `v*` tag triggers `.github/workflows/release.yml`: it runs the gate, builds a Release arm64 app, asserts architecture/bundle id/version/icon, smoke-tests the installer, zips the app, and creates the GitHub Release from the matching `CHANGELOG.md` section.
