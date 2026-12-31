@@ -2,6 +2,22 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [0.3.4] - 2026-12-31
+
+本版为自唤醒续约修复补丁（Core）：承诺型 `self_scheduled` 醒来后再次调用 `wake_schedule` 续约失败的问题。门禁 `./scripts/gate.sh` → `GATE GREEN`（Core 单测 1209 cases、App 构建 warnings=0）。
+
+### Fixed
+
+- **自唤醒续约失败（12:00 事件）**：承诺型醒来回合里模型不知道当前承诺 id，凭 `seq 2089` 把 `prospective_id` 猜成 `p_2089` → 被闸门拒 `no_owner：醒来回合只能沿用本次前瞻 p_2088`；模型未重试即收尾静默，承诺被标 done，后续检查链断掉。修复：
+  - **醒来注入带承诺 id（A）**：`WakeInjection` 新增 `prospectiveID`；承诺 `self_scheduled` / `prospective_due` 注入头写 `【你为什么醒】self_scheduled · 承诺 p_… · 账本 seq …`，`【约束】` 直接给 `prospective_id=p_…`（「沿用本次承诺（prospective_id=p_…，省略也默认沿用）」）。
+  - **省略归属默认沿用（B）**：醒来回合 `wake_schedule` 不给 `prospective_id` / `title` / `self_note_id` 时默认沿用本次承诺 `p_…`；闸门仍拒绝 `title` 新建承诺与换绑别的 `prospective_id`。
+  - 工具约定文案补「省略 prospective_id 默认沿用本次承诺」；`docs/P4-functional-design.md`、`docs/P11-functional-design.md` 同步。
+
+### Verification
+
+- `./scripts/gate.sh` → `GATE GREEN`（step1 PASS · 1209 cases；step2 PASS · warnings=0）。
+- 测试：`ContextAssemblerTests` 注入头 / 约束带承诺 id 断言；`WakeSchedulerTests` 醒来回合续约改为省略 `prospective_id`，验证落回 `p_again` 且注入含 `承诺 p_again`；`WakeToolTests` 醒来回合显式 id 与省略归属都落回 `p_open`（换绑 / 新建仍 `no_owner`）。
+
 ## [0.3.3] - 2026-12-30
 
 本版为 0.3.2 后的体验补丁（纯 App 目标 UI 与文档，Core 无改动）：老图默认收起与折叠条、MangoZ 形象头像。`xcodebuild` Debug BUILD SUCCEEDED、零 warning；Core 单测沿用 0.3.2 的 1211 例（本次未改 Core）。
