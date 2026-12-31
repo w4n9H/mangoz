@@ -484,10 +484,15 @@ final class WakeToolTests: XCTestCase {
         // 醒来回合沿用同一前瞻可以
         let same = try await execute(args(prospectiveID: "p_open"), callID: "e7")
         XCTAssertEqual(same.status, .ok)
+        // 2026-12-31（B）：省略归属默认沿用本次承诺 p_open
+        let inherited = try await execute(args(), callID: "e8")
+        XCTAssertEqual(inherited.status, .ok, inherited.message ?? "")
         await scheduler.endWakeTurn()
         let scheduleEvents = try wakeEvents(op: "schedule")
-        XCTAssertEqual(scheduleEvents.count, 1)
-        XCTAssertEqual(WakePayload(json: scheduleEvents[0].payload).prospectiveID, "p_open")
+        XCTAssertEqual(scheduleEvents.count, 2)
+        XCTAssertEqual(
+            scheduleEvents.map { WakePayload(json: $0.payload).prospectiveID }, ["p_open", "p_open"]
+        )
     }
 
     // MARK: - 时间解析 / 时间窗

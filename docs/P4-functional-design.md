@@ -167,16 +167,16 @@ scripts/gate.sh                       不变（swift test → xcodebuild build �
 - **新建前瞻**：写 `prospect(op:"add", id:"p_…", kind:"promise", title, due_at, expire_at)`，`source_seq = 当前 user_message.seq`（谁的要求谁做主，不是她自己冒出来的）；紧接着写 `wake(schedule, prospective_id: 新 id)`。两步同一条调用链、同一 `turn`；任一步失败都不留 armed schedule。P2 §5 留下的 `prospect(add)` 写入者即此（`prospective_add` 修订工具仍是 P6 的自主提案入口，需确认卡，不在 P4；P6 设计稿 §5.3：确认卡批准后 `growth(apply)` 折 `prospect(add)`）。
 
 - **时间解析**：`after` 支持 `30m` / `2h` / `90s`（5 s–24 h，最小 1 min 生效）；`at` 支持 ISO8601 或本地 `HH:MM`（下一次到来的该时刻）；都缺省 = 30 min；同时给两个 → `tool_invalid_args`。请求 `due_at >= expire_at` 或超过 `now + 24h` → `invalid_expire` / `too_far`。
-- **受理顺序**：① 归属校验：`prospective_id` 存在且 open，或（仅用户回合）`title` 非空且可建新前瞻；醒来回合只允许 `prospective_id == 本次醒来的 prospective_id`（不产生无主新唤醒，也不改挂到别的目标）；② 同一前瞻同时只允许 1 条 `armed`——新建即把旧 `armed` 标 `wake(cancel, reason:"superseded")`；③ 单目标连续 ≤ 3（已 fire 次数 + 已受理的 arm 计入）；④ 每日 5 次预算（`UsageMeter.tryConsume("self_wake")`；第 6 次不消耗、出审批卡；批准后创建且计入当日溢出）；⑤ 退避抬升；⑥ 需要时先写 `prospect(add)`，再写主账 `wake(op:"schedule", id:"wk_…", prospective_id, because, check, due_at, expire_at, max_fires, on_ready, base_interval)` + 投影 `wakes`。
+- **受理顺序**：① 归属校验：`prospective_id` 存在且 open，或（仅用户回合）`title` 非空且可建新前瞻；醒来回合只允许 `prospective_id == 本次醒来的 prospective_id`（不产生无主新唤醒，也不改挂到别的目标）；**2026-12-31 补**：承诺醒来回合**省略归属**（不给 `prospective_id` / `title` / `self_note_id`）默认沿用本次承诺，闸门仍禁止新建 / 改挂；注入头写 `· 承诺 p_…`，约束行直接给 `prospective_id=p_…`；② 同一前瞻同时只允许 1 条 `armed`——新建即把旧 `armed` 标 `wake(cancel, reason:"superseded")`；③ 单目标连续 ≤ 3（已 fire 次数 + 已受理的 arm 计入）；④ 每日 5 次预算（`UsageMeter.tryConsume("self_wake")`；第 6 次不消耗、出审批卡；批准后创建且计入当日溢出）；⑤ 退避抬升；⑥ 需要时先写 `prospect(add)`，再写主账 `wake(op:"schedule", id:"wk_…", prospective_id, because, check, due_at, expire_at, max_fires, on_ready, base_interval)` + 投影 `wakes`。
 - **工具返回**：`{id, prospective_id, due_at, fires_remaining, clamped: Bool, effective_after_sec?}`；模型在回复里应当把实际约好的时间说出来（例如「我 23:20 自己醒一次来看」），该回复按普通回合落 `assistant_message(kind:"chat")`（这是她对你说话，不是主动开口，不计预算）。
 - **到点醒来（`self_scheduled`）**：
   1. `WakeScheduler.tick(now:)` 发现 `armed && due_at <= now`；先过门 1（schedule 仍有效、前瞻仍 open、未过期）→ 门 2（静默时段允许只读检查、不开口；其余按 §5.2）。
   2. 写主账 `wake(op:"fire", id, prospective_id, fires+1, origin_seq:scheduleSeq)`（只有真的执行醒来回合才写；门 1 不过只写侧账）。
   3. `AgentRuntime.runWake`：上下文每轮层注入（不改稳定层 / 不改七块名）：
      ```
-     【你为什么醒】self_scheduled · 账本 seq <scheduleSeq>：30 分钟前你定了「看 CI 跑完没有」
+     【你为什么醒】self_scheduled · 承诺 p_<prospectiveID> · 账本 seq <scheduleSeq>：30 分钟前你定了「看 CI 跑完没有」
      【这次要做的】check: <check>
-     【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule（同一 prospective_id）
+     【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule 沿用本次承诺（prospective_id=p_<prospectiveID>，省略也默认沿用）
      ```
   4. 出口三选一（工具结果决定）：
      - **有结果**：`on_ready == speak` → 过门 3 → `assistant_message(kind:"proactive")`，随后 `wake(op:"done", id, result:"…", evidence:[…])` + `prospect(op:"done", id)`（自动收口该前瞻）；`on_ready == quiet` → 不写 `assistant_message`，写 `wake(op:"done", result, evidence)` + `prospect(op:"done")`。

@@ -513,3 +513,7 @@ static let shareBudgetByLevel: [String: Int] = ... // 见 §8.2
 3. 自然感抽检：一天内 0 条「机械问候」也合法；她留自记后可能在下一次心跳自己提起（不是固定 8 点必弹）；随口说 1 句读起来像人话、不是汇报。
 4. 静默 23:30–08:00 无 share；用户正在打字/回合中不打断；刚聊完 1h 内自定唤醒豁免仍生效。
 5. 设置页「取消」后不弹任何二次确认；空态文案；不出现长解释段落。
+
+---
+
+- **2026-12-31 补（承诺醒来续约修复）**：承诺 `self_scheduled` 醒来时 `WakeInjection.prospectiveID` 写进注入头（`【你为什么醒】self_scheduled · 承诺 p_… · 账本 seq …`），`【约束】` 直接带 `prospective_id=p_…`（不再只写「同一 prospective_id」让模型猜）；醒来回合 `wake_schedule` 省略归属（无 `prospective_id` / `title` / `self_note_id`）默认沿用本次承诺，闸门仍拒绝 `title` 新建与换绑别的 `prospective_id`。

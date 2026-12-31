@@ -1977,6 +1977,7 @@ public actor WakeScheduler: WakeScheduling {
             fireSeq: fireEvent.seq, because: wake.because, check: wake.check,
             evidenceSeqs: prospect.sourceSeq > 0 ? [prospect.sourceSeq] : [],
             quietOnly: quietOnly,
+            prospectiveID: wake.prospectiveID,
             upcoming: upcomingWakes(now: now),
             selfWakeUsedToday: await usageMeter.used("self_wake"),
             shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
@@ -2634,6 +2635,7 @@ public actor WakeScheduler: WakeScheduling {
             check: "", evidenceSeqs: prospect.sourceSeq > 0 ? [prospect.sourceSeq] : [],
             quietOnly: quietOnly,
             detail: "到期前瞻：\(prospect.title)",
+            prospectiveID: prospect.id,
             upcoming: upcomingWakes(now: now),
             selfWakeUsedToday: await usageMeter.used("self_wake"),
             shareUsedToday: quota.shareUsed, shareLimitToday: quota.shareLimit,
@@ -2763,12 +2765,17 @@ public actor WakeScheduler: WakeScheduling {
             )
         }
 
-        let prospectiveArg = arguments.optionalString("prospective_id")?
+        var prospectiveArg = arguments.optionalString("prospective_id")?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let title = arguments.optionalString("title")?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let selfNoteArg = arguments.optionalString("self_note_id")?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // 2026-12-31（B）：承诺醒来回合省略归属时默认沿用本次前瞻，不靠模型抄 id
+        if prospectiveArg.isEmpty, title.isEmpty, selfNoteArg.isEmpty,
+           let active = activeWakeProspectiveID {
+            prospectiveArg = active
+        }
         let hasProspective = !prospectiveArg.isEmpty
         let hasTitle = !title.isEmpty
         let hasSelfNote = !selfNoteArg.isEmpty

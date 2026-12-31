@@ -369,7 +369,8 @@ final class ContextAssemblerTests: XCTestCase {
         )
         let wake = WakeInjection(
             path: .selfScheduled, wakeID: "wk_1", originSeq: 12, fireSeq: 20,
-            because: "看 CI", check: "CI 跑完没有", evidenceSeqs: [3], quietOnly: false
+            because: "看 CI", check: "CI 跑完没有", evidenceSeqs: [3], quietOnly: false,
+            prospectiveID: "p_ci"
         )
         let ctx = assembler.build(
             input: "", channel: "wake", history: [], profile: profile,
@@ -386,9 +387,9 @@ final class ContextAssemblerTests: XCTestCase {
         XCTAssertEqual(
             ctx.dynamic,
             "【此刻】2026-12-21 14:30 · 渠道 WAKE\n\n"
-                + "【你为什么醒】self_scheduled · 账本 seq 12：看 CI\n"
+                + "【你为什么醒】self_scheduled · 承诺 p_ci · 账本 seq 12：看 CI\n"
                 + "【这次要做的】check: CI 跑完没有\n"
-                + "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule（同一 prospective_id）\n"
+                + "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule 沿用本次承诺（prospective_id=p_ci，省略也默认沿用）\n"
                 + "【门禁】可开口；有结果且说得出处才说\n"
                 + "【今日额度】自唤醒 0 / 10 · 随口说 0 / 4 · 自记新记 0 / 12"
         )

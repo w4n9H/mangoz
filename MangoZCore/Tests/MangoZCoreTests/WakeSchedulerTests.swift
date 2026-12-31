@@ -389,11 +389,11 @@ final class WakeSchedulerTests: XCTestCase {
         XCTAssertEqual(requests.count, 2)
         let dynamic = try XCTUnwrap(requests[0].messages.last?.content)
         XCTAssertTrue(dynamic.contains(
-            "【你为什么醒】self_scheduled · 账本 seq \(scheduleEvent.seq)：盯着 CI"
+            "【你为什么醒】self_scheduled · 承诺 p_ci · 账本 seq \(scheduleEvent.seq)：盯着 CI"
         ))
         XCTAssertTrue(dynamic.contains("【这次要做的】check: 看 CI 跑完没有"))
         XCTAssertTrue(dynamic.contains(
-            "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule（同一 prospective_id）"
+            "【约束】只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule 沿用本次承诺（prospective_id=p_ci，省略也默认沿用）"
         ))
         XCTAssertTrue(dynamic.contains("【门禁】可开口；有结果且说得出处才说"))
         XCTAssertFalse(dynamic.contains("【用户说】"), "醒来回合不拼用户消息段")
@@ -700,7 +700,7 @@ final class WakeSchedulerTests: XCTestCase {
                 return ModelResponse(
                     text: "", finishReason: "tool_calls",
                     toolCalls: [Self.toolCall("c_resched", "wake_schedule", .object([
-                        "prospective_id": .string("p_again"),
+                        // 2026-12-31（B）：醒来回合省略 prospective_id，默认沿用本次承诺
                         "because": .string("再等等 CI"),
                         "check": .string("再跑一次看"),
                         "after": .string("30m"),
@@ -729,7 +729,12 @@ final class WakeSchedulerTests: XCTestCase {
         let used = await meter.used("self_wake")
         XCTAssertEqual(used, 2)
         let message = try XCTUnwrap(model.requests.first?.messages.last?.content)
-        XCTAssertTrue(message.contains("只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule"))
+        XCTAssertTrue(message.contains(
+            "【你为什么醒】self_scheduled · 承诺 p_again · 账本 seq "), message
+        )
+        XCTAssertTrue(message.contains(
+            "再次调用 wake_schedule 沿用本次承诺（prospective_id=p_again，省略也默认沿用）"), message
+        )
     }
 
     // MARK: - 过期：wake(expired) + prospect(expire) + 「没赶上，不追了」

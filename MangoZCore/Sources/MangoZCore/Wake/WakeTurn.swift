@@ -46,6 +46,8 @@ public struct WakeInjection: Equatable, Sendable {
     public let quietOnly: Bool
     /// 其它路径的补充说明（如到期前瞻标题 / connector 标题）。
     public let detail: String
+    /// 承诺唤醒的归属前瞻 id（`self_scheduled` / `prospective_due`；写进注入头，模型续约时照着填）。
+    public let prospectiveID: String?
     /// P11：归属（`prospect` 缺省 / `self_note`）与触发自记（自记身份 / 内容）。
     public let ownerKind: WakeOwnerKind
     public let selfNoteID: String?
@@ -71,6 +73,7 @@ public struct WakeInjection: Equatable, Sendable {
         evidenceSeqs: [Int64] = [],
         quietOnly: Bool = false,
         detail: String = "",
+        prospectiveID: String? = nil,
         ownerKind: WakeOwnerKind = .prospect,
         selfNoteID: String? = nil,
         selfNoteKind: String? = nil,
@@ -93,6 +96,7 @@ public struct WakeInjection: Equatable, Sendable {
         self.evidenceSeqs = evidenceSeqs
         self.quietOnly = quietOnly
         self.detail = detail
+        self.prospectiveID = prospectiveID
         self.ownerKind = ownerKind
         self.selfNoteID = selfNoteID
         self.selfNoteKind = selfNoteKind
@@ -112,6 +116,8 @@ public struct WakeInjection: Equatable, Sendable {
         if ownerKind == .selfNote, let selfNoteID {
             let kindLabel = selfNoteKind.map { " [\($0)]" } ?? ""
             head += " · 自记 \(selfNoteID)\(kindLabel)"
+        } else if let prospectiveID, !prospectiveID.isEmpty {
+            head += " · 承诺 \(prospectiveID)"
         }
         if let originSeq {
             head += " · 账本 seq \(originSeq)"
@@ -182,7 +188,15 @@ public struct WakeInjection: Equatable, Sendable {
             }
             return "只读检查；有由头才说（用自记的出处）；像随口说一句，不写汇报、不列点、不编；不想说/没意思就 silent；觉得后面约得太频繁可用 wake_manage 取消；自记是你自己的，不用向用户提起"
         }
+        if path == .selfScheduled, let prospectiveID, !prospectiveID.isEmpty {
+            return Self.selfScheduledConstraint(prospectiveID: prospectiveID)
+        }
         return Self.constraint(path)
+    }
+
+    /// 承诺唤醒的约束：直接写出当前承诺 id（2026-12-31：不再让模型自己猜）。
+    private static func selfScheduledConstraint(prospectiveID: String) -> String {
+        "只读检查；有结果才说；没结果且还要追，就再次调用 wake_schedule 沿用本次承诺（prospective_id=\(prospectiveID)，省略也默认沿用）"
     }
 
     private static func selfNoteTask(_ kind: String?) -> String {
