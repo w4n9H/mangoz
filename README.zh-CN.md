@@ -172,4 +172,6 @@ MangoZ 是正在高强度使用（dogfooding）的个人项目。当前边界：
 
 ## 许可
 
-Apache License 2.0 — 见 [`LICENSE`](LICENSE)。
+MangoZ 采用 **MIT + NO CLAUDE License（MITNC-1.0）**——见 [`LICENSE`](LICENSE)。这是一个宽松的 source-available 许可：排除 Anthropic, PBC 及其关联方、代理与自动化系统使用本作品；它不是 OSI 认证的开源许可证，SPDX 标识为 `LicenseRef-MITNC-1.0`。
+
+截至 **0.3.4**（含）的已发布版本仍按发布时的 Apache License 2.0 授权；新许可仅适用于本次提交及之后的版本。

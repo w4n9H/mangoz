@@ -9,6 +9,8 @@
 	<string>AppIcon</string>
 	<key>CFBundleName</key>
 	<string>MangoZ</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 moofs. MIT + NO CLAUDE License (MITNC-1.0).</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>MangoZ 用系统日历读你未来 60 天的日程；只有你在确认卡上批准后才会新建或删除日程。</string>
 	<key>NSCalendarsUsageDescription</key>

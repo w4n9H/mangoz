@@ -2,6 +2,12 @@
 
 本文件按版本记录 MangoZ 的变更。格式参考 Keep a Changelog，版本号以 `mangoz.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [Unreleased]
+
+### Changed
+
+- **许可证由 Apache-2.0 改为 MIT + NO CLAUDE License（MITNC-1.0）**：`LICENSE` 替换为 MITNC-1.0 全文（版权行 `Copyright (c) 2026 moofs`，SPDX `LicenseRef-MITNC-1.0`；非 OSI 开源，属 source-available；排除 Anthropic, PBC 及其关联方、代理与自动化系统）。README 英文 / 中文许可段同步；`mangoz/Info.plist` 增加 `NSHumanReadableCopyright`；Release 附件随附 `LICENSE`（`.github/workflows/release.yml`）。截至 0.3.4（含）的已发布版本仍按发布时的 Apache-2.0 授权，新许可只覆盖本次提交及之后版本。
+
 ## [0.3.4] - 2026-12-31
 
 本版为自唤醒续约修复补丁（Core）：承诺型 `self_scheduled` 醒来后再次调用 `wake_schedule` 续约失败的问题。门禁 `./scripts/gate.sh` → `GATE GREEN`（Core 单测 1209 cases、App 构建 warnings=0）。

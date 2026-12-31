@@ -172,4 +172,6 @@ MangoZ is a personal project under active development and dogfooding. Current bo
 
 ## License
 
-Apache License 2.0 — see [`LICENSE`](LICENSE).
+MangoZ is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)** — see [`LICENSE`](LICENSE). It is a permissive, source-available license that excludes Anthropic, PBC and its affiliates, agents and automated systems from using the work. It is not an OSI-approved open source license; SPDX identifier: `LicenseRef-MITNC-1.0`.
+
+Releases up to and including **0.3.4** remain available under the Apache License 2.0 they were published with; the new license applies to this commit and later releases.

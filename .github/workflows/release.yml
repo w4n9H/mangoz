@@ -250,6 +250,8 @@ jobs:
           ver="${GITHUB_REF_NAME#v}"
           cp scripts/install-from-release.sh "dist/MangoZ-$ver-install.sh"
           chmod +x "dist/MangoZ-$ver-install.sh"
+          # 许可全文随 Release 附件发布（zip 内只放 .app，不塞别的文件）。
+          cp LICENSE dist/LICENSE
           ls -lh dist/
 
       - name: 生成 checksums.txt
